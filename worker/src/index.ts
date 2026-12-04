@@ -13,14 +13,16 @@
 import { getR2, getR2Json, r2Response, r2Prefix, putR2Json, IMMUTABLE, SECURITY_HEADERS, contentTypeFor, listR2 } from "./r2.js";
 import { toSWEREF } from "./sweref.js";
 import { encodePng } from "./png.js";
-import { bakeWeatherCron, getLiveFactor } from "./smhi.js";
-import { reportSignal, leaderboard, leaderboardData, myScore, deleteDevice, resolveEnts, setEnts, getEnts } from "./d1.js";
+import { bakeWeatherCron, getLiveFactor, loadLiveContext, computeLiveFactor } from "./smhi.js";
+import { reportSignal, leaderboard, leaderboardData, myScore, deleteDevice, resolveEnts, setEnts, getEnts, registerReferralCode, claimReferral, referralStatus, redeemReferralReward } from "./d1.js";
 import type { Env, ExecutionContextLike } from "./cf-types.js";
+import { handleBasemapMask, handleBasemapStyle, handleBasemapTile } from "./basemap.js";
 
 const SWEDEN = { minLon: 10.5, minLat: 55.0, maxLon: 24.5, maxLat: 69.5 };
 const BLOCK_M = 10000;
 const MACRO_SPAN = 1.5;
 const MAXP_MACRO = 180;
+const MAXP_CLOSE = 520;
 
 interface CatalogSpecies { id: string; label: string; season: [number, number]; pack: string | null; protected: boolean; rainWindowDays: number; eatScore: number; }
 function tileRev(env: Env): string {
@@ -71,21 +73,21 @@ async function catalog(env: Env): Promise<Catalog | null> {
 // Enkel unlock-logik portad från src/habitat.ts (klassiker vid årskort/pro, annars pack/all/species:/reward:)
 function unlockedIds(cat: Catalog, ents: Set<string>): Set<string> {
   const out = new Set<string>();
-  const klassikerActive = ents.has("pro") || ents.has("topspots") || [...ents].some((e) => e.startsWith("topspots:"));
+  const klassikerActive = ents.has("pro") || ents.has("topspots") || [...ents].some((e) => (e.startsWith("topspots:") || e.startsWith("topspots.")));
   for (const sp of cat.species) {
     if (cat.freeSpecies.includes(sp.id)) { out.add(sp.id); continue; }
     if (klassikerActive && cat.klassiker.includes(sp.id)) { out.add(sp.id); continue; }
     if (ents.has("all")) { out.add(sp.id); continue; }
     if (sp.pack && ents.has(sp.pack)) { out.add(sp.id); continue; }
     if ([...ents].some((e) => e.startsWith("reward:") || e.startsWith("species:"))) {
-      const claimed = [...ents].filter((e) => e.startsWith("species:")).map((e) => e.slice(8));
+      const claimed = [...ents].filter((e) => e.startsWith("species:") || e.startsWith("reward:")).map((e) => (e.startsWith("species:") ? e.slice(8) : e.slice(7)));
       if (claimed.includes(sp.id)) out.add(sp.id);
     }
   }
   return out;
 }
 const canSeeTopSpots = (ents: Set<string>) =>
-  ents.has("pro") || ents.has("topspots") || [...ents].some((e) => e.startsWith("topspots:"));
+  ents.has("pro") || ents.has("topspots") || [...ents].some((e) => (e.startsWith("topspots:") || e.startsWith("topspots.")));
 const isTrial = (url: URL, ents: Set<string>) => url.searchParams.get("trial") === "1" || ents.has("trial");
 const freeHideFraction = (env: Env) => Math.max(0, Math.min(0.95, Number(env.FREE_HIDE_FRACTION ?? 0.3) || 0.3));
 
@@ -142,31 +144,63 @@ async function hotspotsFromR2(req: Request, env: Env): Promise<Response | null> 
   minLat = Math.max(minLat, SWEDEN.minLat); maxLat = Math.min(maxLat, SWEDEN.maxLat);
   const staticOnly = url.searchParams.get("static") === "1";
   const minScore = Math.max(0, Math.min(100, Number(url.searchParams.get("minScore") ?? 50) || 50));
-  const maxP = Math.max(1, Math.min(MAXP_MACRO, Number(url.searchParams.get("maxP") ?? MAXP_MACRO) || MAXP_MACRO));
+  const spanDeg = Math.max(maxLon - minLon, maxLat - minLat);
+  const maxAllowed = spanDeg <= 0.12 ? MAXP_CLOSE : MAXP_MACRO;
+  const maxP = Math.max(1, Math.min(maxAllowed, Number(url.searchParams.get("maxP") ?? maxAllowed) || maxAllowed));
 
   const [minE, maxN] = toSWEREF(minLon, maxLat);
   const [maxE, minN] = toSWEREF(maxLon, minLat);
   // block-nycklar är i meter (hela 10 km-tusental), samma som bake-skriptet skriver
-  const bx0 = Math.floor(minE / BLOCK_M) * BLOCK_M, bx1 = Math.ceil(maxE / BLOCK_M) * BLOCK_M;
-  const by0 = Math.floor(minN / BLOCK_M) * BLOCK_M, by1 = Math.ceil(maxN / BLOCK_M) * BLOCK_M;
+  const bx0 = Math.floor(minE / BLOCK_M) * BLOCK_M, bx1 = Math.floor(maxE / BLOCK_M) * BLOCK_M;
+  const by0 = Math.floor(minN / BLOCK_M) * BLOCK_M, by1 = Math.floor(maxN / BLOCK_M) * BLOCK_M;
   const prefix = r2Prefix(env);
 
-  const all: { lon: number; lat: number; score: number; species: string }[] = [];
-  for (const sp of open) {
-    const keys_ = await listR2(env, `${prefix}/hotspots/${sp}/`, 20000);
-    for (const key of keys_) {
-      const m = /\/(\d+)_(\d+)\.json$/.exec(key);
-      if (!m) continue;
-      const bxe = Number(m[1]), byn = Number(m[2]);
-      if (bxe < bx0 - BLOCK_M || bxe > bx1 + BLOCK_M || byn < by0 - BLOCK_M || byn > by1 + BLOCK_M) continue;
-      const bf = (await getR2Json(env, key, 10 * 60_000)) as BlockFile | null;
-      if (!bf?.pins) continue;
-      for (const p of bf.pins) {
-        if (p.lon < minLon || p.lon > maxLon || p.lat < minLat || p.lat > maxLat) continue;
-        let score = p.s;
-        if (!staticOnly) score = Math.min(100, Math.round(score * (await getLiveFactor(env, p.lat, p.lon))));
-        if (score >= minScore) all.push({ lon: p.lon, lat: p.lat, score, species: sp });
+  // Begränsa antal 10 km-block vid väldigt utzoomat läge (översiktskartan använder /api/v1/fungi/overview)
+  const bxList: number[] = [];
+  for (let bx = bx0; bx <= bx1; bx += BLOCK_M) bxList.push(bx);
+  const byList: number[] = [];
+  for (let by = by0; by <= by1; by += BLOCK_M) byList.push(by);
+  const totalGrid = bxList.length * byList.length;
+  const maxBlocksPerSpecies = Math.max(4, Math.floor(36 / Math.max(1, open.length)));
+  const blockCoords: [number, number][] = [];
+  if (totalGrid <= maxBlocksPerSpecies) {
+    for (const bx of bxList) for (const by of byList) blockCoords.push([bx, by]);
+  } else {
+    // Sampla jämnt centrerat runt viewport-mitten så Worker aldrig slår i R2-subrequest-taket
+    const midE = (minE + maxE) / 2, midN = (minN + maxN) / 2;
+    const allCoords: [number, number, number][] = [];
+    for (const bx of bxList) {
+      for (const by of byList) {
+        const d2 = (bx + BLOCK_M / 2 - midE) ** 2 + (by + BLOCK_M / 2 - midN) ** 2;
+        allCoords.push([bx, by, d2]);
       }
+    }
+    allCoords.sort((a, b) => a[2] - b[2]);
+    for (const [bx, by] of allCoords.slice(0, maxBlocksPerSpecies)) blockCoords.push([bx, by]);
+  }
+
+  const jobs: { sp: string; key: string }[] = [];
+  for (const sp of open) {
+    for (const [bx, by] of blockCoords) {
+      jobs.push({ sp, key: `${prefix}/hotspots/${sp}/${bx}_${by}.json` });
+    }
+  }
+  const fetched = await Promise.all(
+    jobs.map(async (j) => ({ sp: j.sp, bf: (await getR2Json(env, j.key, 10 * 60_000, 120_000)) as BlockFile | null })),
+  );
+
+  const liveCtx = staticOnly ? null : await loadLiveContext(env, url.searchParams.get("date"));
+  const spMetaMap = new Map(cat.species.map((s) => [s.id, s]));
+  const all: { lon: number; lat: number; score: number; species: string }[] = [];
+  for (const { sp, bf } of fetched) {
+    if (!bf?.pins) continue;
+    const spMeta = spMetaMap.get(sp);
+    for (const p of bf.pins) {
+      if (p.lon < minLon || p.lon > maxLon || p.lat < minLat || p.lat > maxLat) continue;
+      let score = p.s;
+      if (liveCtx) score = Math.min(100, Math.round(score * computeLiveFactor(liveCtx, p.lat, p.lon, spMeta)));
+      const effectiveFloor = p.lat >= 62.5 ? Math.max(35, minScore - 14) : minScore;
+      if (score >= effectiveFloor) all.push({ lon: p.lon, lat: p.lat, score, species: sp });
     }
   }
   all.sort((a, b) => b.score - a.score);
@@ -177,12 +211,46 @@ async function hotspotsFromR2(req: Request, env: Env): Promise<Response | null> 
     const arr = perSpecies.get(p.species) ?? [];
     arr.push(p); perSpecies.set(p.species, arr);
   }
+  // Spatial round-robin över synlig viewport (6x8 rutor) så hela skärmen fylls jämnt
+  const COLS = 6, ROWS = 8;
+  const lonSpan = Math.max(1e-6, maxLon - minLon);
+  const latSpan = Math.max(1e-6, maxLat - minLat);
+  const spatialPick = (arr: typeof all, limit: number): typeof all => {
+    if (arr.length <= limit) return arr;
+    const cells = new Map<number, typeof all>();
+    for (const p of arr) {
+      const cx = Math.min(COLS - 1, Math.max(0, Math.floor(((p.lon - minLon) / lonSpan) * COLS)));
+      const cy = Math.min(ROWS - 1, Math.max(0, Math.floor(((p.lat - minLat) / latSpan) * ROWS)));
+      const key = cy * COLS + cx;
+      const list = cells.get(key) ?? [];
+      list.push(p);
+      cells.set(key, list);
+    }
+    const buckets = [...cells.values()].sort((a, b) => b[0].score - a[0].score || a[0].lat - b[0].lat || a[0].lon - b[0].lon);
+    const out: typeof all = [];
+    for (let rank = 0; out.length < limit; rank++) {
+      let added = false;
+      for (const b of buckets) {
+        if (rank < b.length) {
+          out.push(b[rank]);
+          added = true;
+          if (out.length >= limit) break;
+        }
+      }
+      if (!added) break;
+    }
+    return out;
+  };
+
   const picked: typeof all = [];
   const pickedSet = new Set<(typeof all)[number]>();
   for (const [, arr] of perSpecies) {
-    for (const p of arr.slice(0, quota)) { picked.push(p); pickedSet.add(p); }
+    for (const p of spatialPick(arr, quota)) { picked.push(p); pickedSet.add(p); }
   }
-  for (const p of all) if (!pickedSet.has(p) && picked.length < maxP) { picked.push(p); pickedSet.add(p); }
+  if (picked.length < maxP) {
+    const rest = all.filter((p) => !pickedSet.has(p));
+    for (const p of spatialPick(rest, maxP - picked.length)) { picked.push(p); pickedSet.add(p); }
+  }
   const { pins, capped, goldPeaks } = applyGoldCap(picked, ents, url, env);
   const catById = new Map(cat.species.map((s) => [s.id, s]));
   return Response.json({
@@ -209,6 +277,89 @@ async function hotspotsFromR2(req: Request, env: Env): Promise<Response | null> 
   }, { headers: { ...SECURITY_HEADERS, "Cache-Control": "public, max-age=60", "Access-Control-Allow-Origin": "*" } });
 }
 
+// ---------- /api/debug/cell från R2-block + overview (origin-fri kartinspektion) ----------
+async function debugCellFromR2(req: Request, env: Env): Promise<Response | null> {
+  const url = new URL(req.url);
+  const lat = Number(url.searchParams.get("lat"));
+  const lon = Number(url.searchParams.get("lon"));
+  const sp = (url.searchParams.get("species") ?? "").split(",")[0]?.trim() ?? "";
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || !sp) {
+    return Response.json({ error: "Expected lat, lon, species" }, { status: 400 });
+  }
+  const cat = await catalog(env);
+  if (!cat) return null;
+  const spMeta = cat.species.find((s) => s.id === sp);
+  if (!spMeta) return Response.json({ error: "Unknown species", species: sp }, { status: 404 });
+
+  const ents = new Set(await resolveEnts(req, env));
+  const unlocked = unlockedIds(cat, ents);
+  if (!unlocked.has(sp)) {
+    return Response.json({ error: "Låst art.", locked: [sp] }, { status: 403 });
+  }
+
+  const staticOnly = url.searchParams.get("static") === "1";
+  const [e, n] = toSWEREF(lon, lat);
+  const bx = Math.floor(e / BLOCK_M) * BLOCK_M;
+  const by = Math.floor(n / BLOCK_M) * BLOCK_M;
+  const prefix = r2Prefix(env);
+
+  const bf = (await getR2Json(env, `${prefix}/hotspots/${sp}/${bx}_${by}.json`, 10 * 60_000, 120_000)) as BlockFile | null;
+  let bestDistM = Infinity;
+  let bestStaticScore: number | null = null;
+  let bestPinLat: number | null = null;
+  let bestPinLon: number | null = null;
+  let source = "r2-blocks";
+
+  if (bf?.pins?.length) {
+    for (const p of bf.pins) {
+      const [pe, pn] = toSWEREF(p.lon, p.lat);
+      const d = Math.hypot(pe - e, pn - n);
+      if (d < bestDistM) {
+        bestDistM = d;
+        bestStaticScore = p.s;
+        bestPinLat = p.lat;
+        bestPinLon = p.lon;
+      }
+    }
+  }
+
+  // Om ingen pin inom 400 m i blocket: kolla 2 km overview som fallback
+  if (bestStaticScore === null || bestDistM > 400) {
+    const ov = (await getR2Json(env, `${prefix}/overview/${sp}.json`, 10 * 60_000, 120_000)) as OverviewFile | null;
+    if (ov?.cells?.length) {
+      for (const c of ov.cells) {
+        const d = Math.hypot(c.e - e, c.n - n);
+        if (d < 2000 && d < bestDistM) {
+          bestDistM = d;
+          bestStaticScore = c.max;
+          bestPinLat = c.lat;
+          bestPinLon = c.lon;
+          source = "r2-overview";
+        }
+      }
+    }
+  }
+
+  const liveFactor = staticOnly ? 1 : await getLiveFactor(env, lat, lon, spMeta, url.searchParams.get("date"));
+  const finalScore = bestStaticScore !== null
+    ? Math.min(100, Math.round(bestStaticScore * liveFactor))
+    : 0;
+
+  return Response.json({
+    species: sp,
+    label: spMeta.label,
+    score: finalScore,
+    staticScore: bestStaticScore ?? 0,
+    liveFactor: Number(liveFactor.toFixed(2)),
+    mode: staticOnly ? "habitat" : "live",
+    nearestPinM: Number.isFinite(bestDistM) ? Math.round(bestDistM) : null,
+    pinLat: bestPinLat,
+    pinLon: bestPinLon,
+    season: `${spMeta.season[0]}–${spMeta.season[1]}`,
+    source,
+  }, { headers: { ...SECURITY_HEADERS, "Cache-Control": "public, max-age=30", "Access-Control-Allow-Origin": "*" } });
+}
+
 // ---------- /api/v1/fungi/overview från R2 ----------
 async function overviewFromR2(req: Request, env: Env): Promise<Response | null> {
   const url = new URL(req.url);
@@ -223,7 +374,8 @@ async function overviewFromR2(req: Request, env: Env): Promise<Response | null> 
     return Response.json({ error: "Låst innehåll.", locked }, { status: 403 });
   }
   const staticOnly = url.searchParams.get("static") === "1";
-  const minScore = Math.max(0, Math.min(100, Number(url.searchParams.get("minScore") ?? 55) || 55));
+  const defaultMin = staticOnly ? 55 : 68;
+  const minScore = Math.max(0, Math.min(100, Number(url.searchParams.get("minScore") ?? defaultMin) || defaultMin));
   const prefix = r2Prefix(env);
   const profile = (await getR2Json(env, `${prefix}/overview/species-pyramid-profile.json`, 10 * 60_000)) as {
     profiles?: Record<string, unknown>;
@@ -231,15 +383,18 @@ async function overviewFromR2(req: Request, env: Env): Promise<Response | null> 
   const profiles: Record<string, unknown> = {};
   const tiers: Record<string, unknown[]> = { "55km": [], "18km": [], "6km": [] };
   const TIER_SIZES: [string, number][] = [["55km", 55000], ["18km", 18000], ["6km", 6000]];
+  const liveCtx = staticOnly ? null : await loadLiveContext(env, url.searchParams.get("date"));
+  const spMetaMap = new Map(cat.species.map((s) => [s.id, s]));
   for (const sp of open) {
     const ov = (await getR2Json(env, `${prefix}/overview/${sp}.json`, 10 * 60_000)) as OverviewFile | null;
     if (!ov?.cells) continue;
+    const spMeta = spMetaMap.get(sp);
     profiles[sp] = profile?.profiles?.[sp] ?? defaultProfile(sp, ov);
     const tierMaps = new Map<string, Map<string, { species: string; lat: number; lon: number; northing: number; easting: number; score: number; count: number; gold: boolean }>>();
     for (const [label] of TIER_SIZES) tierMaps.set(label, new Map());
     for (const c of ov.cells) {
       let score = c.max;
-      if (!staticOnly) score = Math.min(100, Math.round(score * (await getLiveFactor(env, c.lat, c.lon))));
+      if (liveCtx) score = Math.min(100, Math.round(score * computeLiveFactor(liveCtx, c.lat, c.lon, spMeta)));
       if (score < minScore) continue;
       for (const [label, size] of TIER_SIZES) {
         const m = tierMaps.get(label)!;
@@ -260,7 +415,8 @@ async function overviewFromR2(req: Request, env: Env): Promise<Response | null> 
       const hide = (!paid && !isTrial(url, ents)) ? Math.floor(arr.length * frac) : 0;
       arr.forEach((c, i) => {
         if (i < Math.max(1, hide) && hide > 0 && !paid) return; // dölj topp-fraktion för free
-        tiers[label].push({ ...c, gold: paid && i < Math.ceil(arr.length * frac) });
+        const goldFloor = staticOnly ? 72 : 78;
+        tiers[label].push({ ...c, gold: paid && c.score >= goldFloor && i < Math.ceil(arr.length * frac) });
       });
     }
   }
@@ -309,6 +465,16 @@ export default {
     try {
       // --- statiskt från R2 ---
       if (request.method === "GET" || request.method === "HEAD") {
+        if (p === "/api/v1/basemap/style.json") {
+          return handleBasemapStyle(url.origin, url.searchParams.get("trails") === "1");
+        }
+        if (p === "/api/v1/basemap/mask.geojson") {
+          return await handleBasemapMask(env);
+        }
+        const bmTile = /^\/api\/v1\/basemap\/tiles\/(\d+)\/(\d+)\/(\d+)\.mvt$/.exec(p);
+        if (bmTile) {
+          return await handleBasemapTile(env, Number(bmTile[1]), Number(bmTile[2]), Number(bmTile[3]));
+        }
         const tile = /^\/api\/tiles\/(.+)\/(\d+)\/(\d+)\.png$/.exec(p);
         if (tile) {
           // R2-nyckeln speglar Node-tile-cachen (sync-r2 kopierar data/tile-cache/<rev>/ rakt av):
@@ -387,6 +553,32 @@ export default {
             if (o) return r2Response(o);
           }
         }
+        if (p === "/api/v1/weather/sun-uv-history/manifest") {
+          const days = (url.searchParams.get("days") ?? "28");
+          const o = await getR2(env, `${r2Prefix(env)}/frames/sun-uv/manifest-${days}d.json`);
+          if (o) return r2Response({ ...o, cacheControl: "public, max-age=600" });
+        }
+        const sunUvFrame = /^\/api\/v1\/weather\/sun-uv-history\/frame\/(.+)\.png$/.exec(p);
+        if (sunUvFrame) {
+          const id = sunUvFrame[1];
+          for (const d of ["42", "28", "21", "14"]) {
+            const o = await getR2(env, `${r2Prefix(env)}/frames/sun-uv/${d}d/${id}.png`);
+            if (o) return r2Response(o);
+          }
+        }
+        if (p === "/api/v1/weather/combined-history/manifest") {
+          const days = (url.searchParams.get("days") ?? "28");
+          const o = await getR2(env, `${r2Prefix(env)}/frames/combined/manifest-${days}d.json`);
+          if (o) return r2Response({ ...o, cacheControl: "public, max-age=600" });
+        }
+        const combFrame = /^\/api\/v1\/weather\/combined-history\/frame\/(.+)\.png$/.exec(p);
+        if (combFrame) {
+          const id = combFrame[1];
+          for (const d of ["42", "28", "21", "14"]) {
+            const o = await getR2(env, `${r2Prefix(env)}/frames/combined/${d}d/${id}.png`);
+            if (o) return r2Response(o);
+          }
+        }
         // --- API byggt i Workern ---
         if (p === "/api/hotspots") {
           const r = await hotspotsFromR2(request, env);
@@ -397,17 +589,80 @@ export default {
           if (r) return r;
         }
         if (p === "/api/v1/fungi/optimal-zone") {
-          // förbakade zoner: zones/<art>-<date>-<static>.json (bakas av origin/Mac)
-          const sp = (url.searchParams.get("species") ?? "").split(",")[0]?.trim();
-          const date = (url.searchParams.get("date") ?? new Date().toISOString().slice(0, 10));
+          // förbakade zoner: zones/<art>-<date>-<static>.json (fallback -1/-2 dygn och -latest-<static>.json)
+          const spList = (url.searchParams.get("species") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+          const sp = spList[0];
+          const reqDate = (url.searchParams.get("date") ?? new Date().toISOString().slice(0, 10));
           const st = url.searchParams.get("static") === "1" ? "1" : "0";
           if (sp && !sp.includes("/") && !sp.includes("..")) {
-            const o = await getR2(env, `${r2Prefix(env)}/zones/${sp}-${date}-${st}.json`);
-            if (o) {
-              const body = await new Response(o.body).json();
-              return Response.json({ ...(body as object), cached: true, asOf: date }, { headers: { ...SECURITY_HEADERS, "Cache-Control": "public, max-age=60" } });
+            const baseMs = Date.parse(`${reqDate}T12:00:00Z`);
+            const dates = Number.isFinite(baseMs)
+              ? [0, 1, 2, 3].map((d) => new Date(baseMs - d * 86_400_000).toISOString().slice(0, 10))
+              : [reqDate];
+            const candidates = [
+              ...dates.map((d) => ({ key: `${r2Prefix(env)}/zones/${sp}-${d}-${st}.json`, asOf: d })),
+              { key: `${r2Prefix(env)}/zones/${sp}-latest-${st}.json`, asOf: reqDate },
+            ];
+            for (const c of candidates) {
+              const body = (await getR2Json(env, c.key, 5 * 60_000, 60_000)) as Record<string, unknown> | null;
+              if (body) {
+                const mode = spList.length > 1 ? "multi" : (body.mode ?? "single");
+                let outBody: Record<string, unknown> = { ...body, mode, cached: true, asOf: (body.asOf as string | undefined) ?? c.asOf };
+                // Live-paritet för gröna zoner (static=0): verifiera att zonens centrum har aktiv liveFactor idag
+                if (st === "0" && body.optimalZone && typeof body.optimalZone === "object") {
+                  const cat = await catalog(env);
+                  const spMeta = cat?.species.find((s) => s.id === sp);
+                  const oz = body.optimalZone as { geometry?: { coordinates?: number[][][] } };
+                  const ring = oz.geometry?.coordinates?.[0];
+                  if (spMeta && Array.isArray(ring) && ring.length > 0) {
+                    let sLon = 0, sLat = 0;
+                    let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;
+                    for (const pt of ring) {
+                      sLon += pt[0]; sLat += pt[1];
+                      if (pt[0] < minLon) minLon = pt[0];
+                      if (pt[0] > maxLon) maxLon = pt[0];
+                      if (pt[1] < minLat) minLat = pt[1];
+                      if (pt[1] > maxLat) maxLat = pt[1];
+                    }
+                    const samples: [number, number][] = [[sLat / ring.length, sLon / ring.length]];
+                    const step = Math.max(1, Math.floor(ring.length / 4));
+                    for (let idx = 0; idx < ring.length && samples.length < 5; idx += step) {
+                      samples.push([ring[idx][1], ring[idx][0]]);
+                    }
+                    const liveCtx = await loadLiveContext(env, url.searchParams.get("date"));
+                    let maxLiveF = 0;
+                    for (const [sLa, sLo] of samples) {
+                      maxLiveF = Math.max(maxLiveF, computeLiveFactor(liveCtx, sLa, sLo, spMeta));
+                    }
+                    let hasLivePinsInZone = false;
+                    if (maxLiveF >= 0.45) {
+                      const ov = (await getR2Json(env, `${r2Prefix(env)}/overview/${sp}.json`, 10 * 60_000, 120_000)) as OverviewFile | null;
+                      if (ov?.cells?.length) {
+                        for (const cell of ov.cells) {
+                          if (cell.lat < minLat - 0.25 || cell.lat > maxLat + 0.25 || cell.lon < minLon - 0.35 || cell.lon > maxLon + 0.35) continue;
+                          const liveScore = Math.min(100, Math.round(cell.max * computeLiveFactor(liveCtx, cell.lat, cell.lon, spMeta)));
+                          if (liveScore >= 68) { hasLivePinsInZone = true; break; }
+                        }
+                      } else {
+                        hasLivePinsInZone = maxLiveF >= 0.65;
+                      }
+                    }
+                    if (!hasLivePinsInZone) {
+                      outBody = { ...outBody, optimalZone: null, liveGated: true };
+                    }
+                  }
+                }
+                return Response.json(
+                  outBody,
+                  { headers: { ...SECURITY_HEADERS, "Cache-Control": "public, max-age=60", "Access-Control-Allow-Origin": "*" } },
+                );
+              }
             }
           }
+        }
+        if (p === "/api/debug/cell") {
+          const r = await debugCellFromR2(request, env);
+          if (r) return r;
         }
         if (p === "/api/meta") {
           // Edge-variant av /api/meta (AppModels.swift kontrakt): produkt-fält från catalog.json.
@@ -446,6 +701,29 @@ export default {
         }
         if (p === "/api/leaderboard") return await leaderboard(request, env);
         if (p === "/api/leaderboard/score") return await myScore(request, env);
+      }
+      if (request.method === "GET" && p === "/bjud-in") {
+        const ref = (url.searchParams.get("ref") || "").trim().toUpperCase().replace(/[^A-Z0-9-]/g, "");
+        const deepLink = ref ? `svampradar://bjud-in?ref=${encodeURIComponent(ref)}` : "svampradar://bjud-in";
+        const appStoreUrl = "https://apps.apple.com/se/app/svampradar";
+        const html = `<!doctype html><html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Svampradar – Inbjudan</title><style>body{margin:0;font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#101b14;color:#f5efe0;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:20px;box-sizing:border-box}.card{max-width:420px;width:100%;background:#18281e;border:1px solid rgba(217,164,65,.45);border-radius:18px;padding:24px;text-align:center}h1{margin:0 0 8px;font-size:24px}p{color:#c7d1c4;font-size:15px;line-height:1.45}.code{display:inline-block;margin:12px 0 18px;padding:8px 14px;border-radius:10px;background:rgba(217,164,65,.18);color:#f3c46b;font-weight:700;letter-spacing:1px}a.btn{display:block;text-decoration:none;padding:13px 16px;border-radius:12px;font-weight:700;margin-top:10px}.primary{background:#d9a441;color:#111}.secondary{background:rgba(255,255,255,.12);color:#f5efe0}</style></head><body><div class="card"><h1>Inbjudan till Svampradar</h1><p>Du har blivit inbjuden till Sveriges svampkarta med riktiga skogs- och regndata.</p>${ref ? `<div class="code">${ref}</div>` : ""}<a class="btn primary" href="${appStoreUrl}">1. Ladda ner Svampradar</a><a class="btn secondary" href="${deepLink}">2. Aktivera inbjudan i appen</a></div></body></html>`;
+        return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+      }
+      if (request.method === "POST" && p === "/api/v1/referral/register") {
+        return await registerReferralCode(request, env);
+      }
+      if (request.method === "POST" && p === "/api/v1/referral/claim") {
+        return await claimReferral(request, env);
+      }
+      if (request.method === "GET" && p === "/api/v1/referral/status") {
+        return await referralStatus(request, env);
+      }
+      if (request.method === "POST" && (p === "/api/v1/referral/redeem" || p === "/api/reward/claim")) {
+        const cat = await catalog(env);
+        const allowed = cat
+          ? new Set(cat.species.filter((s) => !cat.freeSpecies.includes(s.id) && !s.protected).map((s) => s.id))
+          : undefined;
+        return await redeemReferralReward(request, env, allowed);
       }
       if (request.method === "POST" && p === "/api/report-signal") return await reportSignal(request, env);
       if (request.method === "DELETE" && p === "/api/privacy/delete") return await deleteDevice(request, env);
