@@ -1,0 +1,50 @@
+/* === Naturradar Cutting-Edge Nordic Glass Theme === */
+body { background:#09120d; color:#f2f6f1; }
+section.sec { background:radial-gradient(circle at 18% 0%,rgba(34,72,49,0.28),transparent 52%),#0b1510; color:#f2f6f1; border-top:1px solid rgba(255,255,255,0.06); }
+section.sec.sec-alt { background:radial-gradient(circle at 82% 10%,rgba(217,164,65,0.10),transparent 48%),#0e1b14; color:#f2f6f1; }
+.sec-head h2,.sec h2,.sec h3,.sec h4 { color:#f8fbf7; letter-spacing:-0.02em; }
+.sec-head p,.sec p,.sec li { color:rgba(229,238,231,0.86); }
+.card-kicker { color:#f3c46b; letter-spacing:0.08em; }
+section#heroSection.hero { background:linear-gradient(180deg,rgba(9,18,13,0.34),rgba(9,18,13,0.72) 85%,#0b1510),url("/assets/bg/bg-hero.jpg") center/cover no-repeat; }
+section#heroSection .hero-backdrop { background:url("/assets/bg/bg-hero.jpg") center/cover no-repeat; opacity:0.72; }
+section#kalender.sec-alt { background:linear-gradient(180deg,#0b1510,rgba(9,18,13,0.42) 18%,rgba(9,18,13,0.52) 82%,#0b1510),url("/assets/bg/bg-features.jpg") center/cover no-repeat; }
+section#skogsnotiser.sec { background:linear-gradient(180deg,#0b1510,rgba(9,18,13,0.40) 18%,rgba(9,18,13,0.56) 82%,#0b1510),url("/assets/bg/bg-community.jpg") center/cover no-repeat; }
+section#hur-det-fungerar.sec-photo { background:linear-gradient(180deg,#0b1510,rgba(9,18,13,0.38) 18%,rgba(9,18,13,0.62) 82%,#0b1510),url("/assets/bg/bg-geodata.jpg") center/cover no-repeat; }
+section#hur-det-fungerar .sec-bg-scrim { background:linear-gradient(180deg,rgba(9,18,13,0.22),rgba(9,18,13,0.45)); }
+section#apple-watch.sec { background:linear-gradient(180deg,#0b1510,rgba(9,18,13,0.45) 18%,rgba(9,18,13,0.66) 82%,#0b1510),url("/assets/bg/bg-watch.jpg") center/cover no-repeat; }
+section#priser.sec-alt { background:linear-gradient(180deg,#0b1510,rgba(9,18,13,0.42) 18%,rgba(9,18,13,0.60) 82%,#0b1510),url("/assets/bg/bg-download.jpg") center/cover no-repeat; }
+section#familjen.sec-alt { background:linear-gradient(180deg,#0b1510,rgba(9,18,13,0.40) 18%,rgba(9,18,13,0.64) 82%,#09120d),url("/assets/bg/bg-familjen.jpg") center/cover no-repeat; }
+.sec .card,.species-grid > *,.faq-list details,#familjen .grid-4 > * { background:rgba(11,21,15,0.72); border:1px solid rgba(255,255,255,0.14); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); box-shadow:0 14px 36px rgba(0,0,0,0.34),inset 0 1px 0 rgba(255,255,255,0.08); color:#f2f6f1; transition:transform .2s ease,border-color .2s ease,box-shadow .2s ease; }
+.sec .card:hover,.species-grid > *:hover,#familjen .grid-4 > *:hover { transform:translateY(-3px); border-color:rgba(243,196,107,0.48); box-shadow:0 18px 44px rgba(0,0,0,0.45),0 0 24px rgba(243,196,107,0.10); }
+.species-grid *,.price-card *,.faq-list summary { color:inherit; }
+.species-grid a,.card a { color:#f8fbf7; }
+.month-bar button,.filter-btn { background:rgba(11,21,15,0.74); color:#eef4ef; border:1px solid rgba(255,255,255,0.20); backdrop-filter:blur(8px); }
+.month-bar button.active,.month-bar button.is-active,.month-bar button[aria-selected="true"],.filter-btn.active { background:#f3c46b; color:#101b14; border-color:#f3c46b; font-weight:800; box-shadow:0 0 18px rgba(243,196,107,0.35); }
+.price-card .price-num { color:#fff; }
+.price-card.featured { background:linear-gradient(155deg,rgba(243,196,107,0.18),rgba(11,21,15,0.84) 55%); border:1.5px solid rgba(243,196,107,0.68); box-shadow:0 22px 52px rgba(0,0,0,0.48),0 0 32px rgba(243,196,107,0.16); }
+.grid-2 > * { min-width:0; }
+.code-box { max-width:100%; overflow-x:auto; background:rgba(6,13,9,0.88); border:1px solid rgba(243,196,107,0.30); color:#d8f3dc; border-radius:14px; }
+.safety-box { background:rgba(46,20,16,0.62); border:1px solid rgba(244,124,104,0.42); backdrop-filter:blur(12px); color:#fdece9; }
+.safety-box strong,.safety-box h3 { color:#ffb4a2; }
+.search-input { background:rgba(11,21,15,0.78); color:#fff; border:1px solid rgba(255,255,255,0.20); }
+#skogsnotiser-heading::before { content:""; display:inline-block; width:10px; height:10px; border-radius:50%; background:#4ade80; margin-right:10px; vertical-align:middle; box-shadow:0 0 0 0 rgba(74,222,128,0.7); animation:nrPulse 2s infinite; }
+@keyframes nrPulse { 0%{box-shadow:0 0 0 0 rgba(74,222,128,0.7)} 70%{box-shadow:0 0 0 10px rgba(74,222,128,0)} 100%{box-shadow:0 0 0 0 rgba(74,222,128,0)} }
+
+/* === Fix kontrast på etiketter, svampkort, AI-knappar & familjekort === */
+.sec .card-kicker,#familjen .card-kicker { background:rgba(243,196,107,0.16) !important; color:#f7da96 !important; border:1px solid rgba(243,196,107,0.34) !important; display:inline-block; width:auto; }
+.price-card.featured .card-kicker { background:#f3c46b !important; color:#101b14 !important; border-color:#f3c46b !important; font-weight:800; }
+.sp-card .sp-thumb { background:rgba(255,255,255,0.06) !important; border:1px solid rgba(255,255,255,0.12) !important; border-radius:14px; }
+.sp-card .sp-title,.sp-card h3 { color:#f8fbf7 !important; }
+.sp-card .sp-sci,.sp-card .sp-sub,.sp-card p { color:rgba(218,230,221,0.82) !important; }
+.sp-tags .tag,.species-grid .tag { background:rgba(255,255,255,0.10) !important; color:#e9f2eb !important; border:1px solid rgba(255,255,255,0.16) !important; }
+.sp-tags .tag.free,.species-grid .tag.free { background:rgba(74,222,128,0.16) !important; color:#86efac !important; border-color:rgba(74,222,128,0.35) !important; }
+.sp-tags .tag.safe,.species-grid .tag.safe { background:rgba(52,211,153,0.16) !important; color:#6ee7b7 !important; border-color:rgba(52,211,153,0.34) !important; }
+.sp-tags .tag.klassiker,.species-grid .tag.klassiker { background:rgba(243,196,107,0.18) !important; color:#f7da96 !important; border-color:rgba(243,196,107,0.38) !important; }
+.sp-tags .tag.warn,.species-grid .tag.warn { background:rgba(251,146,60,0.18) !important; color:#fdba74 !important; border-color:rgba(251,146,60,0.38) !important; }
+.sp-tags .tag.rare,.species-grid .tag.rare { background:rgba(192,132,252,0.18) !important; color:#d8b4fe !important; border-color:rgba(192,132,252,0.38) !important; }
+.prompt-btn { background:rgba(11,21,15,0.78) !important; color:#f2f6f1 !important; border:1px solid rgba(255,255,255,0.16) !important; backdrop-filter:blur(10px); }
+.prompt-btn:hover { border-color:rgba(243,196,107,0.55) !important; background:rgba(18,34,24,0.88) !important; }
+.prompt-btn span.copy-badge { background:rgba(243,196,107,0.16) !important; color:#f7da96 !important; border:1px solid rgba(243,196,107,0.34) !important; }
+.crumb,.crumb a { color:rgba(218,230,221,0.82); }
+.season-cell { background:rgba(255,255,255,0.06); color:rgba(229,238,231,0.75); border:1px solid rgba(255,255,255,0.10); }
+.season-cell.on { background:rgba(243,196,107,0.22); color:#f7da96; border-color:rgba(243,196,107,0.45); }
