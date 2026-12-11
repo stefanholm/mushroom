@@ -1,5 +1,5 @@
-// SMHI-Cron i Workern: baka moln- och regn-frames + manifests + weather/live.json till R2.
-// Samma källor som Node-originen (SNOW1gv1 metfcst + Metobs param 5/1), men lättare grid.
+// SMHI-Cron i Workern: baka regnhistorik-frames + manifests + weather/live.json till R2.
+// Samma källa som Node-originen (SMHI Metobs param 5/2).
 // Obs: detta kan överstiga 10 ms CPU på gratisnivån — då behövs Workers Paid ($5/mån),
 // R2-egress är fortfarande 0 kr. Se worker/README.md.
 import { encodePng } from "./png.js";
@@ -7,18 +7,15 @@ import { getR2Json, putR2Json, putR2Png, r2Prefix } from "./r2.js";
 import { getLiveProfile } from "./live-profiles.js";
 import type { Env } from "./cf-types.js";
 
-const METFCST = "https://opendata-download-metfcst.smhi.se/api/category/snow1g/version/1";
 const METOBS = "https://opendata-download-metobs.smhi.se/api/version/latest";
 const BOUNDS = { minLon: 10.5, minLat: 55.0, maxLon: 24.5, maxLat: 69.5 };
-const CW = 160, CH = 200; // moln-grid
 const RW = 256, RH = 320; // regn-grid
-const DOWNSAMPLE = 6;
 const ALLOWED_DAYS = [14, 21, 28, 42] as const;
 const FRAMES_PER_DAYS: Record<number, number> = { 14: 8, 21: 11, 28: 10, 42: 11 };
 const STEP_DAYS: Record<number, number> = { 14: 2, 21: 2, 28: 3, 42: 4 };
 const SIGMA_M = 48000, DECAY_M = 75000, MAX_INTERP_M = 160000;
 const MAX_DAILY_MM = 150;
-const MAX_DAYS = 42;
+const MAX_DAYS = 90;
 
 async function fetchJson(url: string, timeoutMs = 40000): Promise<unknown> {
   const ctl = new AbortController();
@@ -29,73 +26,8 @@ async function fetchJson(url: string, timeoutMs = 40000): Promise<unknown> {
     return await r.json();
   } finally { clearTimeout(t); }
 }
-const compactTime = (iso: string) => iso.replace(/[-:TZ]/g, "").slice(0, 12);
 const dayOf = (x: string | Date) => (typeof x === "string" ? x : x.toISOString()).slice(0, 10);
 const addDays = (day: string, k: number) => dayOf(new Date(new Date(day + "T12:00:00Z").getTime() + k * 86400000));
-
-// --- moln ---
-async function bakeClouds(env: Env, prefix: string): Promise<number> {
-  const pj = (await fetchJson(`${METFCST}/geotype/point/lon/18.0686/lat/59.3293/data.json?parameters=cloud_area_fraction&timeseries=30`)) as {
-    referenceTime?: string; timeSeries?: { time: string }[];
-  };
-  const times = (pj.timeSeries ?? []).map((t) => t.time).filter(Boolean);
-  const referenceTime = pj.referenceTime ?? times[0];
-  if (times.length < 4) throw new Error("SMHI: för få molntider");
-  // geometri en gång
-  const gj = (await fetchJson(`${METFCST}/geotype/multipoint/time/${compactTime(times[Math.min(6, times.length - 1)])}/parameter/cloud_area_fraction/data.json?downsample=${DOWNSAMPLE}`)) as {
-    geometry?: { coordinates?: [number, number][] };
-  };
-  const coords = (gj.geometry?.coordinates ?? []) as [number, number][];
-  if (coords.length < 100) throw new Error("SMHI: för få gridpunkter");
-  const frames: { id: string; validTime: string; label: string; url: string }[] = [];
-  const nFrames = 10;
-  const step = Math.max(1, Math.floor((times.length - 1) / (nFrames - 1)));
-  for (let fi = 0; fi < nFrames; fi++) {
-    const vt = times[Math.min(times.length - 1, fi * step)];
-    const vj = (await fetchJson(`${METFCST}/geotype/multipoint/time/${compactTime(vt)}/parameter/cloud_area_fraction/data.json?with-geo=false&downsample=${DOWNSAMPLE}`)) as {
-      values?: number[];
-    };
-    const vals = vj.values ?? [];
-    const grid = new Float32Array(CW * CH);
-    for (let i = 0; i < Math.min(coords.length, vals.length); i++) {
-      const [lon, lat] = coords[i];
-      const px = Math.floor(((lon - BOUNDS.minLon) / (BOUNDS.maxLon - BOUNDS.minLon)) * CW);
-      const py = Math.floor(((BOUNDS.maxLat - lat) / (BOUNDS.maxLat - BOUNDS.minLat)) * CH);
-      if (px >= 0 && py >= 0 && px < CW && py < CH) grid[py * CW + px] = Math.max(0, Math.min(8, vals[i])) / 8;
-    }
-    // 3x3 gauss + lätt brus
-    const sm = new Float32Array(CW * CH);
-    for (let y = 0; y < CH; y++) for (let x = 0; x < CW; x++) {
-      let s = 0, w = 0;
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const xx = x + dx, yy = y + dy;
-        if (xx < 0 || yy < 0 || xx >= CW || yy >= CH) continue;
-        const ww = dx === 0 && dy === 0 ? 4 : dx === 0 || dy === 0 ? 2 : 1;
-        s += grid[yy * CW + xx] * ww; w += ww;
-      }
-      sm[y * CW + x] = s / w;
-    }
-    const rgba = new Uint8Array(CW * CH * 4);
-    for (let k = 0; k < CW * CH; k++) {
-      const v = Math.max(0, Math.min(1, sm[k] + (Math.sin(k * 12.9898) * 43758.5453 % 1) * 0.06));
-      rgba[k * 4] = 245; rgba[k * 4 + 1] = 248; rgba[k * 4 + 2] = 252;
-      rgba[k * 4 + 3] = Math.round(Math.pow(v, 1.2) * 0.85 * 255);
-    }
-    const id = `${compactTime(vt)}-${(referenceTime.replace(/[-:TZ]/g, "") + vals.length).slice(-8)}`;
-    await putR2Png(env, `${prefix}/frames/clouds/${id}.png`, await encodePng(CW, CH, rgba));
-    frames.push({ id, validTime: vt, label: vt.slice(5, 16).replace("T", " "), url: `/api/v1/weather/clouds/frame/${id}.png` });
-  }
-  const manifest = {
-    updatedAt: new Date().toISOString(),
-    referenceTime,
-    bounds: [BOUNDS.minLon, BOUNDS.minLat, BOUNDS.maxLon, BOUNDS.maxLat],
-    width: CW, height: CH,
-    attribution: "Molnprognos: SMHI öppna data (SNOW1gv1), CC BY 4.0 — © SMHI",
-    frames,
-  };
-  await putR2Json(env, `${prefix}/frames/clouds/manifest.json`, manifest);
-  return frames.length;
-}
 
 // --- regn (Metobs param 5) ---
 type Station = { id: string; lat: number; lon: number };
@@ -117,11 +49,23 @@ async function pickRainStations(): Promise<Station[]> {
 }
 async function fetchStationDays(id: string): Promise<[string, number][]> {
   const j = (await fetchJson(`${METOBS}/parameter/5/station/${id}/period/latest-months/data.json`)) as {
-    values?: { ref?: string; value?: number }[];
+    value?: { ref?: string; value?: string | number }[];
+    values?: { ref?: string; value?: string | number }[];
   };
-  return (j.values ?? [])
-    .filter((v) => v.ref && typeof v.value === "number" && v.value >= 0 && v.value <= MAX_DAILY_MM)
-    .map((v) => [dayOf(v.ref!), v.value!]);
+  const out: [string, number][] = [];
+  for (const v of j.value ?? j.values ?? []) {
+    if (!v.ref) continue;
+    const mm = Number(v.value);
+    if (Number.isFinite(mm) && mm >= 0 && mm <= MAX_DAILY_MM) out.push([dayOf(v.ref), mm]);
+  }
+  return out;
+}
+
+const SV_MONTHS = ["jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
+function svShortDate(iso: string): string {
+  const m = Number(iso.slice(5, 7));
+  const d = Number(iso.slice(8, 10));
+  return m >= 1 && m <= 12 && d >= 1 ? `${d} ${SV_MONTHS[m - 1]}` : iso;
 }
 
 // IDW-splat till rutnät (snabb: bara närmaste MAX_INTERP_M)
@@ -210,16 +154,15 @@ async function bakeRain(env: Env, prefix: string): Promise<{ spans: number; fram
   await Promise.all(Array.from({ length: 10 }, () => worker()));
   const dayKeys = Object.keys(days).sort();
   const latest = dayKeys[dayKeys.length - 1];
-  // pruna till max 42 dygn
+  if (!latest) throw new Error("SMHI: inga giltiga regndygn");
   const cutoff = addDays(latest, -(MAX_DAYS - 1));
   for (const d of dayKeys) if (d < cutoff) delete days[d];
   const live: { lat: number; lon: number; rain14: number; rain28: number; rain42: number }[] = [];
   let totalFrames = 0;
   for (const daysSpan of ALLOWED_DAYS) {
-    const frames: { id: string; endDate: string; daysAgoEnd: number; label: string; maxMm: number; url: string }[] = [];
+    const frames: { id: string; startDate: string; endDate: string; daysAgoEnd: number; label: string; maxMm: number; url: string }[] = [];
     const nF = FRAMES_PER_DAYS[daysSpan];
     const step = STEP_DAYS[daysSpan];
-    let maxMm = 0;
     for (let fi = 0; fi < nF; fi++) {
       const end = addDays(latest, -(nF - 1 - fi) * step);
       const start = addDays(end, -(daysSpan - 1));
@@ -233,12 +176,13 @@ async function bakeRain(env: Env, prefix: string): Promise<{ spans: number; fram
         if (present / daysSpan >= 0.6) pts.push({ lat: st.lat, lon: st.lon, v: sum });
       }
       const grid = splat(pts, RW, RH);
-      for (const v of grid) if (v > maxMm) maxMm = v;
+      let frameMaxMm = 0;
+      for (const v of grid) if (v > frameMaxMm) frameMaxMm = v;
       const id = `${end.replace(/-/g, "")}-${daysSpan}d-${(latest + pts.length).slice(-6)}`;
       await putR2Png(env, `${prefix}/frames/rain/${daysSpan}d/${id}.png`, await renderRain(grid, daysSpan, fi));
       frames.push({
-        id, endDate: end, daysAgoEnd: Math.round((new Date(latest + "T12:00:00Z").getTime() - new Date(end + "T12:00:00Z").getTime()) / 86400000),
-        label: `${start}–${end} (${daysSpan} d)`, maxMm: Number(maxMm.toFixed(1)),
+        id, startDate: start, endDate: end, daysAgoEnd: Math.round((new Date(latest + "T12:00:00Z").getTime() - new Date(end + "T12:00:00Z").getTime()) / 86400000),
+        label: `${svShortDate(start)}–${svShortDate(end)} (${daysSpan} d)`, maxMm: Number(frameMaxMm.toFixed(1)),
         url: `/api/v1/weather/rain-history/frame/${id}.png`,
       });
       if (fi === nF - 1 && (daysSpan === 14 || daysSpan === 28 || daysSpan === 42)) {
@@ -352,15 +296,14 @@ async function bakeRain(env: Env, prefix: string): Promise<{ spans: number; fram
       }
     }
   } catch { /* behåll regnceller om temp-API faller */ }
-  await putR2Json(env, `${prefix}/weather/live.json`, { updatedAt: new Date().toISOString(), latest, cells: live }, "public, max-age=300");
+  await putR2Json(env, `${prefix}/weather/live.json`, { updatedAt: new Date().toISOString(), latest, stationCount: stations.length, cells: live }, "public, max-age=300");
   return { spans: ALLOWED_DAYS.length, frames: totalFrames };
 }
 
-export async function bakeWeatherCron(env: Env): Promise<{ clouds: number; rainSpans: number; rainFrames: number }> {
+export async function bakeWeatherCron(env: Env): Promise<{ rainSpans: number; rainFrames: number }> {
   const prefix = r2Prefix(env);
-  const clouds = await bakeClouds(env, prefix);
   const rain = await bakeRain(env, prefix);
-  return { clouds, rainSpans: rain.spans, rainFrames: rain.frames };
+  return { rainSpans: rain.spans, rainFrames: rain.frames };
 }
 
 export type LiveSpeciesMeta = {
@@ -386,6 +329,15 @@ export type LiveWeatherCell = {
   freezeFrac14d?: number;
 };
 
+export type WeatherSnapshot = {
+  rain14: number | null;
+  rain28: number | null;
+  rain42: number | null;
+  tempMean7d: number | null;
+  tempMin3d: number | null;
+  thawFrac14d: number | null;
+};
+
 type RecentSignalRow = {
   species: string;
   lat: number;
@@ -394,11 +346,140 @@ type RecentSignalRow = {
   at: number;
 };
 
+type RecentArtportalenRow = {
+  species: string;
+  lat: number;
+  lon: number;
+  at: number;
+  wx: WeatherSnapshot | null;
+};
+
 export type LiveContext = {
   asOf: Date;
   cells: LiveWeatherCell[];
   signalsBySpecies: Map<string, RecentSignalRow[]>;
+  artBySpecies: Map<string, RecentArtportalenRow[]>;
 };
+
+const ART_FULL_DAYS = 7;
+const ART_DECAY_DAYS = 21;   // klingar av till exakt 0 efter 21 dagar
+const USER_FULL_DAYS = 3;
+const USER_DECAY_DAYS = 14;  // klingar av till exakt 0 efter 14 dagar
+const ART_BOOST_CAP = 0.10;
+const USER_BOOST_CAP = 0.06;
+const COMBINED_OBS_CAP = 0.12;
+
+function smoothstep01(x: number): number {
+  const t = Math.max(0, Math.min(1, x));
+  return t * t * (3 - 2 * t);
+}
+
+function approxDistKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const cosLat = Math.cos(((lat1 + lat2) * 0.5) * 0.0174532925);
+  const dLatKm = (lat1 - lat2) * 111.2;
+  const dLonKm = (lon1 - lon2) * 111.2 * cosLat;
+  return Math.hypot(dLatKm, dLonKm);
+}
+
+function idwSnapshotFromCells(
+  c0: LiveWeatherCell | null, d0: number,
+  c1: LiveWeatherCell | null, d1: number,
+  c2: LiveWeatherCell | null, d2: number,
+  c3: LiveWeatherCell | null, d3: number,
+): WeatherSnapshot | null {
+  if (!c0 || d0 > 1.5) return null;
+  const pick = (fn: (c: LiveWeatherCell) => number | undefined): number | null => {
+    let wSum = 0, vSum = 0;
+    const add = (cell: LiveWeatherCell | null, dist2: number, maxD2: number) => {
+      if (!cell || dist2 > maxD2) return;
+      const v = fn(cell);
+      if (v === undefined || !Number.isFinite(v)) return;
+      const w = 1 / (dist2 + 0.0025);
+      vSum += w * v;
+      wSum += w;
+    };
+    add(c0, d0, 1.5);
+    add(c1, d1, 0.45);
+    add(c2, d2, 0.45);
+    add(c3, d3, 0.45);
+    return wSum > 0 ? Math.round((vSum / wSum) * 100) / 100 : null;
+  };
+  return {
+    rain14: pick((c) => c.rain14),
+    rain28: pick((c) => c.rain28),
+    rain42: pick((c) => c.rain42),
+    tempMean7d: pick((c) => c.tempMean7d),
+    tempMin3d: pick((c) => c.tempMin3d),
+    thawFrac14d: pick((c) => c.thawFrac14d),
+  };
+}
+
+export function sampleLiveWeather(cells: LiveWeatherCell[], lat: number, lon: number): WeatherSnapshot | null {
+  if (!cells.length) return null;
+  let c0: LiveWeatherCell | null = null, c1: LiveWeatherCell | null = null, c2: LiveWeatherCell | null = null, c3: LiveWeatherCell | null = null;
+  let d0 = Infinity, d1 = Infinity, d2 = Infinity, d3 = Infinity;
+  for (const c of cells) {
+    const dLat = c.lat - lat;
+    const dLon = (c.lon - lon) * 0.55;
+    const d = dLat * dLat + dLon * dLon;
+    if (d < d0) {
+      d3 = d2; c3 = c2; d2 = d1; c2 = c1; d1 = d0; c1 = c0; d0 = d; c0 = c;
+    } else if (d < d1) {
+      d3 = d2; c3 = c2; d2 = d1; c2 = c1; d1 = d; c1 = c;
+    } else if (d < d2) {
+      d3 = d2; c3 = c2; d2 = d; c2 = c;
+    } else if (d < d3) {
+      d3 = d; c3 = c;
+    }
+  }
+  return idwSnapshotFromCells(c0, d0, c1, d1, c2, d2, c3, d3);
+}
+
+export async function loadLiveWeatherCells(env: Env): Promise<LiveWeatherCell[]> {
+  const live = (await getR2Json(env, `${r2Prefix(env)}/weather/live.json`, 5 * 60_000, 30_000)) as {
+    cells?: LiveWeatherCell[];
+  } | null;
+  return live?.cells ?? [];
+}
+
+function rainForAnalogWindow(wx: WeatherSnapshot, winDays: number): number | null {
+  if (winDays <= 14 && wx.rain14 !== null) return wx.rain14;
+  if (winDays <= 21) {
+    if (wx.rain14 !== null && wx.rain28 !== null) return (wx.rain14 + wx.rain28) * 0.5;
+    if (wx.rain28 !== null) return wx.rain28 * 0.75;
+  }
+  if (winDays >= 42 && wx.rain42 !== null) return wx.rain42;
+  return wx.rain28 ?? wx.rain14 ?? wx.rain42;
+}
+
+function weatherAnalogSimilarity(cand: WeatherSnapshot | null, find: WeatherSnapshot | null, winDays: number): number {
+  if (!cand || !find) return 0;
+  const rA = rainForAnalogWindow(cand, winDays);
+  const rB = rainForAnalogWindow(find, winDays);
+  const tA = cand.tempMean7d;
+  const tB = find.tempMean7d;
+  if (rA === null || rB === null) return 0;
+
+  const rTol = Math.max(8, 0.28 * Math.max(rA, rB));
+  const sRain = Math.max(0, 1 - Math.abs(rA - rB) / rTol);
+  if (sRain <= 0) return 0;
+
+  let sim = sRain;
+  if (tA !== null && tB !== null) {
+    const sTemp = Math.max(0, 1 - Math.abs(tA - tB) / 2.2);
+    sim *= sTemp;
+  }
+  if (cand.tempMin3d !== null && find.tempMin3d !== null) {
+    const sMin3 = Math.max(0, 1 - Math.abs(cand.tempMin3d - find.tempMin3d) / 3.0);
+    sim *= 0.65 + 0.35 * sMin3;
+  }
+  if (cand.thawFrac14d !== null && find.thawFrac14d !== null) {
+    const sThaw = Math.max(0, 1 - Math.abs(cand.thawFrac14d - find.thawFrac14d) / 0.25);
+    sim *= 0.75 + 0.25 * sThaw;
+  }
+  if (sim < 0.45) return 0;
+  return (sim - 0.45) / 0.55;
+}
 
 const MONTH_START_DOY = [0, 1, 32, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335];
 const MONTH_END_DOY = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 365];
@@ -629,24 +710,51 @@ export async function loadLiveContext(env: Env, asOfDate?: string | null): Promi
     ? new Date(`${asOfDate}T12:00:00Z`)
     : new Date();
 
-  const livePromise = getR2Json(env, `${r2Prefix(env)}/weather/live.json`, 5 * 60_000, 30_000) as Promise<{
+  const prefix = r2Prefix(env);
+  const livePromise = getR2Json(env, `${prefix}/weather/live.json`, 5 * 60_000, 30_000) as Promise<{
     cells?: LiveWeatherCell[];
   } | null>;
 
-  const cutoff = asOf.getTime() - 10 * 86_400_000;
+  const artPromise = getR2Json(env, `${prefix}/activity/artportalen-recent.json`, 10 * 60_000, 60_000) as Promise<{
+    records?: { species: string; lat: number; lon: number; at: number }[];
+  } | null>;
+
+  const asOfMs = asOf.getTime();
+  const userCutoff = asOfMs - USER_DECAY_DAYS * 86_400_000;
+  const artCutoff = asOfMs - ART_DECAY_DAYS * 86_400_000;
+  const futureGuard = asOfMs + 86_400_000;
   const appId = env.APP_ID ?? "svampradar";
   const sigPromise = env.DB.prepare(
-    "SELECT species, lat, lon, score, at FROM signals WHERE app_id = ? AND at >= ? ORDER BY at DESC LIMIT 400"
-  ).bind(appId, cutoff).all<RecentSignalRow>().catch(() => ({ results: [] as RecentSignalRow[] }));
+    "SELECT species, grid_lat AS lat, grid_lon AS lon, score, at FROM signals WHERE app_id = ? AND kind != 'nothing' AND at >= ? AND at <= ? ORDER BY at DESC LIMIT 400"
+  ).bind(appId, userCutoff, futureGuard).all<RecentSignalRow>().catch(() => ({ results: [] as RecentSignalRow[] }));
 
-  const [live, sigRes] = await Promise.all([livePromise, sigPromise]);
+  const [live, sigRes, artCache] = await Promise.all([livePromise, sigPromise, artPromise]);
+  const cells = live?.cells ?? [];
+
   const signalsBySpecies = new Map<string, RecentSignalRow[]>();
   for (const row of sigRes?.results ?? []) {
     const arr = signalsBySpecies.get(row.species);
     if (arr) arr.push(row);
     else signalsBySpecies.set(row.species, [row]);
   }
-  return { asOf, cells: live?.cells ?? [], signalsBySpecies };
+
+  const artBySpecies = new Map<string, RecentArtportalenRow[]>();
+  for (const rec of artCache?.records ?? []) {
+    if (!rec.species || !Number.isFinite(rec.lat) || !Number.isFinite(rec.lon) || !Number.isFinite(rec.at)) continue;
+    if (rec.at < artCutoff || rec.at > futureGuard) continue;
+    const item: RecentArtportalenRow = {
+      species: rec.species,
+      lat: rec.lat,
+      lon: rec.lon,
+      at: rec.at,
+      wx: sampleLiveWeather(cells, rec.lat, rec.lon),
+    };
+    const arr = artBySpecies.get(rec.species);
+    if (arr) arr.push(item);
+    else artBySpecies.set(rec.species, [item]);
+  }
+
+  return { asOf, cells, signalsBySpecies, artBySpecies };
 }
 
 function rainFactorForCell(cell: LiveWeatherCell | null, spMeta?: LiveSpeciesMeta | null): number {
@@ -756,28 +864,79 @@ export function computeLiveFactor(
 
   if (weatherF <= 0.01) return 0;
 
-  // Färska användar-/Artportalen-signaler (senaste 10 d inom ~15 km)
-  let signalBoost = 0;
+  // Live-fyndsbump med avklingning till 0, mättnad och tre separata tak:
+  // 1) Artportalen (lokalt 5-16 km + väder-analog 60-140 km vid lika live-väder): 0 efter 21 d, max +0.10
+  // 2) Användarfynd (mer diffust 12-30 km, skyddar exakta ställen): 0 efter 14 d, max +0.06
+  // 3) Gemensamt maxtak (Artportalen + användare): +0.12
+  let artBoost = 0;
+  let userBoost = 0;
   const spId = spMeta?.id;
   if (spId) {
+    const asOfMs = ctx.asOf.getTime();
+    const artRows = ctx.artBySpecies.get(spId);
+    if (artRows?.length) {
+      const prof = getLiveProfile(spId, spMeta?.season);
+      const winDays = prof.rainWindowDays ?? spMeta?.rainWindowDays ?? 28;
+      const candWx = idwSnapshotFromCells(c0, d0, c1, d1, c2, d2, c3, d3);
+      let artWeightSum = 0;
+      for (const a of artRows) {
+        const ageDays = (asOfMs - a.at) / 86_400_000;
+        if (ageDays < -1 || ageDays >= ART_DECAY_DAYS) continue;
+        const timeW = ageDays <= ART_FULL_DAYS
+          ? 1.0
+          : Math.max(0, 1 - (ageDays - ART_FULL_DAYS) / (ART_DECAY_DAYS - ART_FULL_DAYS));
+        if (timeW <= 0) continue;
+
+        const distKm = approxDistKm(lat, lon, a.lat, a.lon);
+        if (distKm > 140) continue;
+
+        const localW = distKm <= 5
+          ? 1.0
+          : (distKm < 16 ? smoothstep01(1 - (distKm - 5) / 11) : 0);
+
+        let analogW = 0;
+        if (localW < 0.72 && candWx && a.wx) {
+          const wxSim = weatherAnalogSimilarity(candWx, a.wx, winDays);
+          if (wxSim > 0) {
+            const regW = distKm <= 60 ? 1.0 : smoothstep01(1 - (distKm - 60) / 80);
+            analogW = 0.72 * regW * wxSim;
+          }
+        }
+        const spatialW = Math.max(localW, analogW);
+        if (spatialW > 0) artWeightSum += timeW * spatialW;
+      }
+      if (artWeightSum > 0) {
+        artBoost = ART_BOOST_CAP * (1 - Math.exp(-0.95 * artWeightSum));
+      }
+    }
+
     const sigs = ctx.signalsBySpecies.get(spId);
     if (sigs?.length) {
+      let userWeightSum = 0;
       for (const s of sigs) {
-        const dLat = s.lat - lat;
-        const dLon = (s.lon - lon) * 0.55;
-        const distDeg = Math.hypot(dLat, dLon);
-        if (distDeg <= 0.15) {
-          const prox = 1 - distDeg / 0.15;
-          signalBoost = Math.max(signalBoost, 0.10 + 0.14 * prox);
-        }
+        const ageDays = (asOfMs - s.at) / 86_400_000;
+        if (ageDays < -1 || ageDays >= USER_DECAY_DAYS) continue;
+        const timeW = ageDays <= USER_FULL_DAYS
+          ? 1.0
+          : Math.max(0, 1 - (ageDays - USER_FULL_DAYS) / (USER_DECAY_DAYS - USER_FULL_DAYS));
+        if (timeW <= 0) continue;
+
+        const distKm = approxDistKm(lat, lon, s.lat, s.lon);
+        if (distKm >= 30) continue;
+        const diffuseW = distKm <= 12 ? 1.0 : smoothstep01(1 - (distKm - 12) / 18);
+        if (diffuseW > 0) userWeightSum += timeW * diffuseW;
+      }
+      if (userWeightSum > 0) {
+        userBoost = USER_BOOST_CAP * (1 - Math.exp(-0.85 * userWeightSum));
       }
     }
   }
 
+  const obsBoost = Math.min(COMBINED_OBS_CAP, artBoost + userBoost);
   const m = ctx.asOf.getUTCMonth() + 1;
   const winterCap = (m === 12 || m === 1 || m === 2) ? 0.86 : 1.12;
   const base = Math.min(winterCap, seasonF * weatherF);
-  return Math.min(winterCap + (signalBoost > 0 ? 0.12 : 0), base + signalBoost);
+  return Math.min(winterCap + (obsBoost > 0 ? Math.min(0.10, obsBoost) : 0), base + obsBoost);
 }
 
 export async function getLiveFactor(
