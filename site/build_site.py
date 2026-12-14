@@ -3425,7 +3425,7 @@ def build_jamforelse_page(today_iso: str, media, sp_count: int):
     <div class="crumb"><a href="/">Naturradar</a> / Jämför svampappar</div>
     <h1>Jämför svampappar – prognos, integritet och funktioner</h1>
     <p style="color:var(--muted);">Senast uppdaterad: {today_iso}</p>
-    <p>Olika svampappar löser olika problem i skogen. Här är en rak jämförelse mellan modellbaserade biotop- och väderkartor (Svampradar), crowdsourcade fyndkartor och rena AI-appar för artbestämning.</p>
+    <p>Olika svampappar löser olika problem i skogen. Här är en jämförelse med modellbaserade biotop- och väderkartor (Svampradar), crowdsourcade fyndkartor och rena AI-appar för artbestämning.</p>
 
     <div class="card" style="overflow-x:auto;margin:20px 0;">
       <table style="width:100%;border-collapse:collapse;font-size:0.95rem;text-align:left;">
@@ -3488,17 +3488,70 @@ def build_jamforelse_page(today_iso: str, media, sp_count: int):
         <p>Vill du planera nya turer i svenska skogar utan att dela dina egna fyndplatser är en modellbaserad prognoskarta som <a href="/svamp/">Svampradar</a> gjord för det. Vill du ha ett komplement för att slå upp kännetecken och förväxlingsarter hittar du alla <a href="/svamp/arter/">{sp_count} svenska svamparter</a> direkt på webbplatsen.</p>
       </div>
     </div>
+
+    <div class="card" style="display:grid;gap:14px;margin-top:20px;">
+      <h2>Vanliga frågor om svampappar</h2>
+      <div>
+        <h3>Vad är skillnaden mellan en modellbaserad svampkarta och en crowdsourcad karta?</h3>
+        <p>En crowdsourcad karta visar platser som andra användare tidigare har markerat, vilket kan bli inaktuellt eller överplockat. En modellbaserad karta som Svampradar visar i stället var rätt skogstyp, markförhållanden och väder sammanfaller – så att du kan hitta helt nya områden i hela Sverige.</p>
+      </div>
+      <div>
+        <h3>Kan Svampradar avslöja mina eller andras hemliga svampställen?</h3>
+        <p>Nej. Svampradar kräver inget konto och samlar inte in några publika fyndplatser. Dina egna sparade svampställen lagras privat på din enhet (och i ditt eget iCloud-konto om du väljer det) och delas aldrig med andra användare.</p>
+      </div>
+      <div>
+        <h3>Ersätter en AI-app för artbestämning en prognoskarta – eller tvärtom?</h3>
+        <p>De löser olika steg. En prognoskarta hjälper dig att välja rätt skog och rätt tidpunkt innan du går ut, medan en AI-app försöker gissa arten utifrån ett foto på en svamp du redan hittat. Oavsett verktyg ska du aldrig äta en svamp du inte med 100 % säkerhet kan identifiera själv.</p>
+      </div>
+      <div>
+        <h3>Fungerar Svampradar offline i skogen och med Apple Watch?</h3>
+        <p>Ja. Med Årskort Pro kan du spara en krypterad 5×5 km offlinekarta direkt på din iPhone för navigering utan täckning. Apple Watch-appen med fläckvarning och riktningspil ingår alltid gratis.</p>
+      </div>
+    </div>
   </div>
 </section>"""
+    faq_items = [
+        (
+            "Vad är skillnaden mellan en modellbaserad svampkarta och en crowdsourcad karta?",
+            "En crowdsourcad karta visar platser som andra användare tidigare har markerat, vilket kan bli inaktuellt eller överplockat. En modellbaserad karta som Svampradar visar i stället var rätt skogstyp, markförhållanden och väder sammanfaller – så att du kan hitta helt nya områden i hela Sverige.",
+        ),
+        (
+            "Kan Svampradar avslöja mina eller andras hemliga svampställen?",
+            "Nej. Svampradar kräver inget konto och samlar inte in några publika fyndplatser. Dina egna sparade svampställen lagras privat på din enhet (och i ditt eget iCloud-konto om du väljer det) och delas aldrig med andra användare.",
+        ),
+        (
+            "Ersätter en AI-app för artbestämning en prognoskarta – eller tvärtom?",
+            "De löser olika steg. En prognoskarta hjälper dig att välja rätt skog och rätt tidpunkt innan du går ut, medan en AI-app försöker gissa arten utifrån ett foto på en svamp du redan hittat. Oavsett verktyg ska du aldrig äta en svamp du inte med 100 % säkerhet kan identifiera själv.",
+        ),
+        (
+            "Fungerar Svampradar offline i skogen och med Apple Watch?",
+            "Ja. Med Årskort Pro kan du spara en krypterad 5×5 km offlinekarta direkt på din iPhone för navigering utan täckning. Apple Watch-appen med fläckvarning och riktningspil ingår alltid gratis.",
+        ),
+    ]
+    json_ld = [
+        {
+            "@context": "https://schema.org",
+            "@type": "FAQPage",
+            "mainEntity": [
+                {
+                    "@type": "Question",
+                    "name": q,
+                    "acceptedAnswer": {"@type": "Answer", "text": a},
+                }
+                for q, a in faq_items
+            ],
+        }
+    ]
     return layout_html(
         title="Jämför svampappar – Svampradar vs crowdsourcing & AI | Naturradar",
-        desc="Ärlig jämförelse mellan Svampradar, crowdsourcade svampkartor och AI-artbestämningsappar: prognos, integritet, offlinekarta, Apple Watch och prismodell.",
+        desc="Jämförelse med crowdsourcade svampkartor och AI-artbestämningsappar: prognos, integritet, offlinekarta, Apple Watch och prismodell.",
         canonical=f"{DOMAIN}/jamforelse/",
         active_slug="svamp",
         body=body,
         today_iso=today_iso,
         media=media,
         sp_count=sp_count,
+        json_ld=json_ld,
     )
 
 
