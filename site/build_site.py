@@ -3093,7 +3093,7 @@ def build_species_page(sp, all_species, today_iso: str, media):
         <h2 style="margin-top:0;">Se var {esc(disp_lower)} trivs nära dig</h2>
         <p style="margin-bottom:16px;">I <strong>Svampradar</strong> för iPhone ser du lämpliga skogar för {esc(disp_lower)} i 10-metersupplösning, kombinerat med aktuell SMHI-nederbörd och skogsdata från SLU och SGU.</p>
         <p class="sp-tier-note">Tillgång i appen: {esc(sp['tierLabel'])}</p>
-        <a class="btn btn-primary" style="width:100%;" href="/r/appstore?src=art-{sp['id']}">Öppna i App Store</a>
+        <a class="btn btn-primary" style="width:100%;" href="/r/appstore?src=art-{sp['urlSlug']}">Öppna i App Store</a>
         <p style="font-size:0.82rem;color:var(--muted);margin:12px 0 0;">5 gratisarter ingår alltid · Inget konto krävs · Privat GPS</p>
       </aside>
     </div>
