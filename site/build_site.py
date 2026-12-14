@@ -2793,7 +2793,11 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
     ]
 
     return layout_html(
-        title="Svampradar – appen som visar var svampen växer | Naturradar",
+        title=(
+            "Naturradar – svenska appar för skog, mark och säsong"
+            if canonical.rstrip("/") == DOMAIN.rstrip("/")
+            else "Svampradar – prognoskartor för svenska svamparter | Naturradar"
+        ),
         desc=f"Svampradar är en svensk iOS-app som förutsäger var {sp_count} svenska svamparter växer med geodata från SLU, NMD, SGU, Skogsstyrelsen och SMHI. 5 gratisarter ingår alltid.",
         canonical=canonical,
         active_slug="svamp",
@@ -2914,11 +2918,19 @@ def build_species_page(sp, all_species, today_iso: str, media):
     # Interna jämförelselänkar till närbesläktade arter i samma släkte eller nämnda i säkerhetskontrollen
     my_genus = (sp.get("scientific") or "").split(" ")[0].lower()
     my_check_lc = (sp.get("safetyCheck") or "").lower()
-    close_links = [
+    priority_links = [
         o for o in related
         if ((o.get("scientific") or "").split(" ")[0].lower() == my_genus)
         or (o["title"].lower() in my_check_lc)
-    ][:4]
+    ]
+    seen_ids = {o["id"] for o in priority_links}
+    close_links = priority_links[:4]
+    for o in related:
+        if len(close_links) >= 4:
+            break
+        if o["id"] not in seen_ids:
+            close_links.append(o)
+            seen_ids.add(o["id"])
     close_links_html = ""
     if close_links:
         link_items = " · ".join(
@@ -3818,6 +3830,20 @@ External AI agents do not register accounts, sign in, or log in on behalf of use
 """)
 
     write_file("metod/index.html", build_metod_page(today_iso, media, sp_count))
+
+    seen_titles = {}
+    for root_dir, _, files in os.walk(DIST_DIR):
+        for fn in files:
+            if not fn.endswith(".html"):
+                continue
+            fp = os.path.join(root_dir, fn)
+            raw_html = open(fp, encoding="utf-8").read()
+            m_title = re.search(r"<title>(.*?)</title>", raw_html, re.S)
+            t_norm = re.sub(r"\s+", " ", m_title.group(1)).strip() if m_title else ""
+            rel_p = os.path.relpath(fp, DIST_DIR)
+            if not t_norm or t_norm in seen_titles:
+                raise RuntimeError(f"Dubblett eller tom <title> upptäckt: {t_norm!r} i {rel_p} (tidigare: {seen_titles.get(t_norm)})")
+            seen_titles[t_norm] = rel_p
 
     total_files = sum(len(fs) for _, _, fs in os.walk(DIST_DIR))
     print(f"OK v2! {sp_count} arter, {len(media['icons'])} WebP-ikoner, {len(media['backdrops'])} backdrops, {len(media['screens'])} skärmdumpar, totalt {total_files} filer.")
