@@ -1141,6 +1141,7 @@ def footer_html(today_iso: str, sp_count: int) -> str:
         <strong style="color:#FFFDF8;">Trygghet &amp; Kontakt</strong>
         <ul style="list-style:none;padding:0;margin:8px 0 0;display:grid;gap:6px;">
           <li><a href="/support/">Support &amp; vanliga frågor</a></li>
+          <li><a href="/metod/">Metod &amp; källor</a></li>
           <li><a href="/privacy/">Integritetspolicy</a></li>
           <li><a href="mailto:{SUPPORT_EMAIL}">{SUPPORT_EMAIL}</a></li>
           <li><a href="/llms.txt">llms.txt (AI-sammanfattning)</a></li>
@@ -3369,6 +3370,41 @@ def build_invite_page(today_iso: str, media, sp_count: int):
     )
 
 
+def build_metod_page(today_iso: str, media, sp_count: int):
+    body = f"""
+<section class="sec">
+  <div class="wrap" style="max-width:820px;">
+    <div class="crumb"><a href="/">Naturradar</a> / Metod &amp; källor</div>
+    <h1>Metod &amp; källor – Naturradar</h1>
+    <p style="color:var(--muted);">Senast uppdaterad: {today_iso}</p>
+    <div class="card" style="display:grid;gap:16px;">
+      <div>
+        <h2>1. Övergripande öppna geodata</h2>
+        <p>Naturradar bygger på öppna nationella och internationella naturdata från bland annat SLU, Naturvårdsverket (NMD), SGU, Skogsstyrelsen, SMHI, Artportalen, Lantmäteriet och OpenStreetMap för att ge en överblick över tänkbara växtmiljöer i svensk natur.</p>
+      </div>
+      <div>
+        <h2>2. Bildlicenser &amp; TASL-kreditering</h2>
+        <p>Artfotografier som visas på webbplatsen hämtas under öppna Creative Commons-licenser (CC0, CC BY och CC BY-SA) och redovisas med fotograf/upphovsman, licens och källhänvisning (TASL) på respektive artsida.</p>
+      </div>
+      <div>
+        <h2>3. Fältförbehåll</h2>
+        <p>Kartor och artkort är ett stöd i fält och ersätter aldrig säker artbestämning på plats. Ät aldrig en svamp du inte med 100 % säkerhet kan identifiera – vid misstänkt förgiftning, ring 112 (Giftinformationscentralen).</p>
+      </div>
+    </div>
+  </div>
+</section>"""
+    return layout_html(
+        title="Metod &amp; källor – Naturradar",
+        desc="Övergripande källor, bildlicenser (TASL) och fältförbehåll för Naturradar och Svampradar.",
+        canonical=f"{DOMAIN}/metod/",
+        active_slug="svamp",
+        body=body,
+        today_iso=today_iso,
+        media=media,
+        sp_count=sp_count,
+    )
+
+
 def build_widget_html(today_iso: str, sp_count: int) -> str:
     return f"""<!DOCTYPE html>
 <html lang="sv">
@@ -3745,6 +3781,7 @@ External AI agents do not register accounts, sign in, or log in on behalf of use
 - [Säsongskalender (embedbar widget)]({DOMAIN}/widget/sasong.html)
 - [Ladda ner på App Store]({DOMAIN}/r/appstore)
 - [Support]({DOMAIN}/support/)
+- [Metod & källor]({DOMAIN}/metod/)
 - [Integritetspolicy]({DOMAIN}/privacy/)
 
 ## Kommande appar i Naturradar-familjen
@@ -3765,6 +3802,7 @@ External AI agents do not register accounts, sign in, or log in on behalf of use
         f"{DOMAIN}/blommor/",
         f"{DOMAIN}/pollen/",
         f"{DOMAIN}/naturapoteket/",
+        f"{DOMAIN}/metod/",
         f"{DOMAIN}/privacy/",
         f"{DOMAIN}/support/",
         f"{DOMAIN}/bjud-in/",
@@ -3778,6 +3816,8 @@ External AI agents do not register accounts, sign in, or log in on behalf of use
 {sitemap_items}
 </urlset>
 """)
+
+    write_file("metod/index.html", build_metod_page(today_iso, media, sp_count))
 
     total_files = sum(len(fs) for _, _, fs in os.walk(DIST_DIR))
     print(f"OK v2! {sp_count} arter, {len(media['icons'])} WebP-ikoner, {len(media['backdrops'])} backdrops, {len(media['screens'])} skärmdumpar, totalt {total_files} filer.")
