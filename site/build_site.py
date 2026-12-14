@@ -1133,7 +1133,7 @@ def footer_html(today_iso: str, sp_count: int) -> str:
         <ul style="list-style:none;padding:0;margin:8px 0 0;display:grid;gap:6px;">
           <li><a href="/svamp/">Om Svampradar</a></li>
           <li><a href="/svamp/arter/">Alla {sp_count} svamparter</a></li>
-          <li><a href="/r/appstore">Ladda ner på App Store</a></li>
+          <li><a href="/r/appstore?src=footer">Ladda ner på App Store</a></li>
           <li><a href="/bjud-in/">Bjud in vänner</a></li>
         </ul>
       </div>
@@ -2023,7 +2023,7 @@ def build_phone_mockup(media) -> str:
             <img id="nrSheetIcon" class="nr-sheet-icon" src="" alt="">
             <h4 id="nrSheetTitle">Lås upp i Svampradar</h4>
             <p id="nrSheetBody"></p>
-            <a class="nr-sheet-cta" href="/r/appstore">Testa 7 dagar gratis i appen</a>
+            <a class="nr-sheet-cta" href="/r/appstore?src=demo-sheet">Testa 7 dagar gratis i appen</a>
             <button type="button" id="nrSheetClose" class="nr-sheet-close">Fortsätt testa</button>
           </div>
         </div>
@@ -2031,7 +2031,7 @@ def build_phone_mockup(media) -> str:
           <div class="nr-lock-card">
             <h4>Webb-sessionen har pausats</h4>
             <p>Uppdatera sidan om du vill fortsätta utforska den begränsade webbkartan — eller ladda ner <strong>7 dagars gratisversion</strong> i iPhone-appen för full karta och skogs-GPS.</p>
-            <a class="nr-sheet-cta" href="/r/appstore">Ladda ner (7 dagar gratis)</a>
+            <a class="nr-sheet-cta" href="/r/appstore?src=demo-lock">Ladda ner (7 dagar gratis)</a>
             <button type="button" id="nrLockRefresh" class="nr-lock-refresh">Uppdatera sidan</button>
           </div>
         </div>
@@ -2446,7 +2446,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
       <h1>Hitta svamp – direkt i skogen</h1>
       <p class="hero-lead"><strong>Svampradar</strong> är en svensk iOS-app som förutsäger var {sp_count} svamparter växer utifrån mark-, skogs- och väderdata från SLU, NMD, SGU, Skogsstyrelsen och SMHI.</p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="/r/appstore">
+        <a class="btn btn-primary" href="/r/appstore?src={'home' if canonical.rstrip('/') == DOMAIN.rstrip('/') else 'svamp'}">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.69-.84 1.16-2 1.03-3.17-.99.04-2.19.66-2.9 1.5-.63.73-1.19 1.92-1.04 3.06 1.11.09 2.22-.56 2.91-1.39z"/></svg>
           Ladda ner på App Store
         </a>
@@ -3486,6 +3486,7 @@ def build_jamforelse_page(today_iso: str, media, sp_count: int):
       <div>
         <h2>När passar vad bäst?</h2>
         <p>Vill du planera nya turer i svenska skogar utan att dela dina egna fyndplatser är en modellbaserad prognoskarta som <a href="/svamp/">Svampradar</a> gjord för det. Vill du ha ett komplement för att slå upp kännetecken och förväxlingsarter hittar du alla <a href="/svamp/arter/">{sp_count} svenska svamparter</a> direkt på webbplatsen.</p>
+        <p style="margin-top:12px;"><a class="btn btn-primary" href="/r/appstore?src=jamforelse">Ladda ner Svampradar på App Store</a></p>
       </div>
     </div>
 
