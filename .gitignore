@@ -21,3 +21,5 @@ data/redeem-log.json
 data/referrals.json
 data/signals.db
 data/downloads/
+*.bak_*
+__pycache__/
