@@ -3564,6 +3564,72 @@
         "role": "hero",
         "alt": "Vårmusseron (Calocybe gambosa) i naturlig svensk biotop"
       }
+    ],
+    "zonerad-granblodriska": [
+      {
+        "id": "gbif-3441162243-0",
+        "source": "GBIF (Finland)",
+        "sourceUrl": "https://www.gbif.org/occurrence/3441162243",
+        "thumbUrl": "https://image.laji.fi/MM.223940/leppis1.JPG",
+        "downloadUrl": "https://image.laji.fi/MM.223940/leppis1.JPG",
+        "author": "Sanna Karvonen",
+        "place": "Uusimaa, Finland",
+        "licenseName": "CC BY 4.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "width": 0,
+        "height": 0,
+        "rank": 46,
+        "role": "hero",
+        "alt": "Zonerad granblodriska (Lactarius fennoscandicus) i naturlig svensk biotop"
+      },
+      {
+        "id": "gbif-3441162243-2",
+        "source": "GBIF (Finland)",
+        "sourceUrl": "https://www.gbif.org/occurrence/3441162243",
+        "thumbUrl": "https://image.laji.fi/MM.223942/leppis2.JPG",
+        "downloadUrl": "https://image.laji.fi/MM.223942/leppis2.JPG",
+        "author": "Sanna Karvonen",
+        "place": "Uusimaa, Finland",
+        "licenseName": "CC BY 4.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "width": 0,
+        "height": 0,
+        "rank": 46,
+        "role": "hero",
+        "alt": "Zonerad granblodriska (Lactarius fennoscandicus) i naturlig svensk biotop"
+      },
+      {
+        "id": "gbif-3899685468-0",
+        "source": "GBIF (Finland)",
+        "sourceUrl": "https://www.gbif.org/occurrence/3899685468",
+        "thumbUrl": "https://image.laji.fi/MM.2258334/vyolepparousku_Lactarius_fennoscandicus.jpg",
+        "downloadUrl": "https://image.laji.fi/MM.2258334/vyolepparousku_Lactarius_fennoscandicus.jpg",
+        "author": "Juha K Karvonen",
+        "place": "Pohjois-Pohjanmaa, Finland",
+        "licenseName": "CC BY 4.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "width": 0,
+        "height": 0,
+        "rank": 46,
+        "role": "hero",
+        "alt": "Zonerad granblodriska (Lactarius fennoscandicus) i naturlig svensk biotop"
+      },
+      {
+        "id": "gbif-3441140505-1",
+        "source": "GBIF (Finland)",
+        "sourceUrl": "https://www.gbif.org/occurrence/3441140505",
+        "thumbUrl": "https://image.laji.fi/MM.1565969/20200814_165044.jpg",
+        "downloadUrl": "https://image.laji.fi/MM.1565969/20200814_165044.jpg",
+        "author": "Merja Lipponen",
+        "place": "Lappi, Finland",
+        "licenseName": "CC BY 4.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "width": 0,
+        "height": 0,
+        "rank": 46,
+        "role": "hero",
+        "alt": "Zonerad granblodriska (Lactarius fennoscandicus) i naturlig svensk biotop"
+      }
     ]
   }
 }
