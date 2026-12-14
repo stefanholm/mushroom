@@ -555,6 +555,418 @@ def in_season(sp, month: int) -> bool:
     return month >= s or month <= e
 
 
+
+SWEDISH_COUNTIES = [
+    {"slug": "stockholm", "name": "Stockholms län", "zone": "southCentral", "calcareous": True},
+    {"slug": "uppsala", "name": "Uppsala län", "zone": "southCentral", "calcareous": True},
+    {"slug": "sodermanland", "name": "Södermanlands län", "zone": "southCentral", "calcareous": False},
+    {"slug": "ostergotland", "name": "Östergötlands län", "zone": "southCentral", "calcareous": True},
+    {"slug": "jonkoping", "name": "Jönköpings län", "zone": "south", "calcareous": False},
+    {"slug": "kronoberg", "name": "Kronobergs län", "zone": "south", "calcareous": False},
+    {"slug": "kalmar", "name": "Kalmar län", "zone": "south", "calcareous": True},
+    {"slug": "gotland", "name": "Gotlands län", "zone": "south", "calcareous": True},
+    {"slug": "blekinge", "name": "Blekinge län", "zone": "south", "calcareous": False},
+    {"slug": "skane", "name": "Skåne län", "zone": "south", "calcareous": True},
+    {"slug": "halland", "name": "Hallands län", "zone": "south", "calcareous": False},
+    {"slug": "vastra-gotaland", "name": "Västra Götalands län", "zone": "southCentral", "calcareous": True},
+    {"slug": "varmland", "name": "Värmlands län", "zone": "southCentral", "calcareous": False},
+    {"slug": "orebro", "name": "Örebro län", "zone": "southCentral", "calcareous": False},
+    {"slug": "vastmanland", "name": "Västmanlands län", "zone": "southCentral", "calcareous": False},
+    {"slug": "dalarna", "name": "Dalarnas län", "zone": "northCentral", "calcareous": True},
+    {"slug": "gavleborg", "name": "Gävleborgs län", "zone": "northCentral", "calcareous": False},
+    {"slug": "vasternorrland", "name": "Västernorrlands län", "zone": "northCentral", "calcareous": False},
+    {"slug": "jamtland", "name": "Jämtlands län", "zone": "subalpine", "calcareous": True},
+    {"slug": "vasterbotten", "name": "Västerbottens län", "zone": "northCentral", "calcareous": False},
+    {"slug": "norrbotten", "name": "Norrbottens län", "zone": "subalpine", "calcareous": False},
+]
+
+
+def parse_packs_from_habitat(species_list):
+    """Läser korgdefinitionerna (PACK_DEFS) direkt ur src/habitat.ts och berikar species_list."""
+    import difflib
+    hab_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "habitat.ts")
+    raw = open(hab_path, encoding="utf-8").read()
+    m = re.search(r"const\s+PACK_DEFS[^=]*=\s*\[(.*?)\n\];", raw, re.S)
+    assert m, f"Kunde inte hitta PACK_DEFS i {hab_path}"
+
+    pr = get_storekit_pricing()
+    sp_by_id = {sp["id"]: sp for sp in species_list}
+    all_ids = list(sp_by_id.keys())
+    alias_map = {
+        "jattemusseron": "goliatmusseron",
+        "snobolischampinjon": "snobollschampinjon",
+    }
+
+    def resolve_sp_id(raw_id: str) -> str:
+        if raw_id in sp_by_id:
+            return raw_id
+        mapped = alias_map.get(raw_id, raw_id)
+        if mapped in sp_by_id:
+            return mapped
+        cand = difflib.get_close_matches(raw_id, all_ids, n=1, cutoff=0.78)
+        if cand:
+            return cand[0]
+        return ""
+
+    packs = []
+    entry_re = re.compile(
+        r'\[\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*,\s*"([^"]+)"\s*,\s*\[([^\]]*)\]\s*\]',
+        re.S,
+    )
+    for em in entry_re.finditer(m.group(1)):
+        pid, label, price_s, kind, sp_block = em.groups()
+        if kind not in ("mixed", "regional"):
+            continue
+        raw_sids = re.findall(r'"([^"]+)"', sp_block)
+        resolved = []
+        for rsid in raw_sids:
+            rid = resolve_sp_id(rsid)
+            if rid and rid not in resolved:
+                resolved.append(rid)
+        if not resolved:
+            continue
+        price_sek = int(price_s)
+        loose_price = len(resolved) * pr["single"]
+        savings = max(0, loose_price - price_sek)
+        short_title = label.split("—", 1)[1].strip() if "—" in label else label
+        short_num = label.split("—", 1)[0].strip() if "—" in label else "Svampkorg"
+        pack_obj = {
+            "id": pid,
+            "label": label,
+            "shortNum": short_num,
+            "shortTitle": short_title,
+            "priceSek": price_sek,
+            "loosePriceSek": loose_price,
+            "savingsSek": savings,
+            "speciesIds": resolved,
+        }
+        packs.append(pack_obj)
+        for sid in resolved:
+            sp = sp_by_id[sid]
+            sp["packId"] = pid
+            sp["packLabel"] = label
+            sp["packShortTitle"] = short_title
+            sp["packPrice"] = price_sek
+            sp["packLoosePrice"] = loose_price
+            sp["packSavings"] = savings
+            sp["packSpeciesIds"] = resolved
+
+    assert len(packs) == 10, f"Förväntade 10 blandade korgar från PACK_DEFS, hittade {len(packs)}"
+    return packs
+
+
+def _months_until(sp, month: int) -> int:
+    if in_season(sp, month):
+        return 0
+    s = sp.get("seasonStart") or 1
+    return (s - month) % 12
+
+
+def rank_baskets_for_month(packs, species_list, month: int, limit: int = 3):
+    sp_by_id = {sp["id"]: sp for sp in species_list}
+    scored = []
+    for idx, pk in enumerate(packs):
+        sps = [sp_by_id[sid] for sid in pk["speciesIds"] if sid in sp_by_id]
+        in_now = [sp for sp in sps if in_season(sp, month)]
+        soon = [sp for sp in sps if _months_until(sp, month) in (1, 2)]
+        has_klassiker = sum(1 for sp in in_now if sp["id"] in KLASSIKER_SPECIES)
+        score = len(in_now) * 10 + has_klassiker * 3 + len(soon) * 2 + (pk["savingsSek"] / 100.0)
+        scored.append((score, len(in_now), -idx, pk, in_now))
+    scored.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+    return [(item[3], len(item[4])) for item in scored[:limit]]
+
+
+def _basket_card_html(pk, sp_by_id, media, month: int, src_prefix: str = "korg-home") -> str:
+    sps = [sp_by_id[sid] for sid in pk["speciesIds"] if sid in sp_by_id]
+    active_cnt = sum(1 for sp in sps if in_season(sp, month))
+    month_name = MONTHS_FULL_SV[month]
+    if active_cnt > 0:
+        season_kicker = f"{active_cnt} av {len(sps)} arter i säsong i {month_name}"
+    else:
+        season_kicker = f"Redo inför kommande säsong · {len(sps)} arter"
+    chips = " ".join(
+        f'<a class="bk-sp-chip{" is-now" if in_season(sp, month) else ""}" href="/svamp/{sp["urlSlug"]}/">'
+        f'<img src="{media["icons"].get(sp["id"], "")}" width="20" height="20" loading="lazy" alt="">'
+        f'<span>{esc(species_display_title(sp))}</span></a>'
+        for sp in sps
+    )
+    return f"""<article class="card bk-card reveal">
+  <div class="bk-top">
+    <span class="card-kicker">{esc(season_kicker)}</span>
+    <span class="bk-save-pill">Spara {pk['savingsSek']} kr</span>
+  </div>
+  <h3 class="bk-title">{esc(pk['shortTitle'])}</h3>
+  <p class="bk-sub">{esc(pk['shortNum'])} · Klippkort med {len(sps)} permanenta arter</p>
+  <div class="bk-price-row">
+    <span class="bk-price-now">{pk['priceSek']} kr</span>
+    <span class="bk-price-was">{pk['loosePriceSek']} kr löst</span>
+  </div>
+  <div class="bk-chips" aria-label="Arter i korgen">{chips}</div>
+  <div class="bk-actions">
+    <a class="btn btn-primary" href="/r/appstore?src={src_prefix}-{pk['id']}">Lås upp korgen i appen</a>
+  </div>
+</article>"""
+
+
+def build_baskets_page(species_list, packs, today_iso: str, media):
+    sp_count = len(species_list)
+    sp_by_id = {sp["id"]: sp for sp in species_list}
+    pr = get_storekit_pricing()
+    now_m = datetime.date.today().month
+    default_county = SWEDISH_COUNTIES[1]  # Uppsala län
+
+    def score_sp_county(sp, county, month):
+        in_now = in_season(sp, month)
+        rk = sp.get("regionKey", "nationwide")
+        zone = county["zone"]
+        if rk == "nationwide":
+            r_pts = 4
+        elif rk == "calcareous":
+            r_pts = 5 if county["calcareous"] else 1
+        elif rk == zone:
+            r_pts = 5
+        elif (zone == "south" and rk == "southCentral") or (zone == "southCentral" and rk in ("south", "northCentral")) or (zone == "northCentral" and rk in ("southCentral", "subalpine")) or (zone == "subalpine" and rk == "northCentral"):
+            r_pts = 3
+        else:
+            r_pts = 0
+        dist = _months_until(sp, month)
+        s_pts = 20 if in_now else max(0, 8 - dist * 2)
+        bonus = 2 if sp["id"] in KLASSIKER_SPECIES else (1 if sp.get("packId") else 0)
+        return (s_pts + r_pts + bonus + float(sp.get("eatingScore") or 0) * 0.4, in_now)
+
+    ranked_init = sorted(
+        species_list,
+        key=lambda sp: (score_sp_county(sp, default_county, now_m)[0], sp["title"]),
+        reverse=True,
+    )[:5]
+
+    init_top5_html = "".join(
+        f'<a class="sp-card" href="/svamp/{sp["urlSlug"]}/">'
+        f'<div class="sp-thumb"><img src="{media["icons"].get(sp["id"], "")}" width="52" height="52" loading="lazy" alt=""></div>'
+        f'<div class="sp-meta">'
+        f'<div class="sp-title">{esc(species_display_title(sp))}</div>'
+        f'<div class="sp-sci">{esc(sp["habitatSummary"])}</div>'
+        f'<div class="sp-tags">'
+        f'<span class="tag{" free" if in_season(sp, now_m) else ""}">{"I säsong i " + MONTHS_FULL_SV[now_m] if in_season(sp, now_m) else "Säsong: " + sp["seasonLabel"]}</span>'
+        f'<span class="tag">{esc(sp.get("packShortTitle") or ("Ingår gratis" if sp["isFree"] else "Enskild art"))}</span>'
+        f'</div></div></a>'
+        for sp in ranked_init
+    )
+
+    best_pack = rank_baskets_for_month(packs, species_list, now_m, limit=1)[0][0]
+    all_baskets_html = "".join(_basket_card_html(pk, sp_by_id, media, now_m, src_prefix="korg-sida") for pk in packs)
+
+    county_options = "".join(
+        f'<option value="{c["slug"]}"{" selected" if c["slug"] == default_county["slug"] else ""}>{esc(c["name"])}</option>'
+        for c in SWEDISH_COUNTIES
+    )
+    month_options = "".join(
+        f'<option value="{m}"{" selected" if m == now_m else ""}>{MONTHS_FULL_SV[m].capitalize()}</option>'
+        for m in range(1, 13)
+    )
+
+    counties_json = json.dumps(SWEDISH_COUNTIES, ensure_ascii=False)
+    baskets_js = f"""
+<script>
+(function(){{
+  const COUNTIES = {counties_json};
+  const MONTHS_FULL = ['', 'januari', 'februari', 'mars', 'april', 'maj', 'juni', 'juli', 'augusti', 'september', 'oktober', 'november', 'december'];
+  const countySel = document.getElementById('korgCountySelect');
+  const monthSel = document.getElementById('korgMonthSelect');
+  const heading = document.getElementById('korgTop5Heading');
+  const sub = document.getElementById('korgTop5Sub');
+  const top5Box = document.getElementById('korgTop5Grid');
+  const recBox = document.getElementById('korgRecommendedBox');
+  const allGrid = document.getElementById('korgAllGrid');
+  if (!countySel || !monthSel || !top5Box) return;
+
+  function esc(s){{ return String(s||'').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c])); }}
+  function inMonth(sp, m){{ return sp.seasonStart <= sp.seasonEnd ? (m >= sp.seasonStart && m <= sp.seasonEnd) : (m >= sp.seasonStart || m <= sp.seasonEnd); }}
+  function monthsUntil(sp, m){{ if (inMonth(sp, m)) return 0; return ((sp.seasonStart || 1) - m + 12) % 12; }}
+  function scoreSp(sp, county, m){{
+    const now = inMonth(sp, m);
+    const rk = sp.regionKey || 'nationwide';
+    const z = county.zone;
+    let r = 0;
+    if (rk === 'nationwide') r = 4;
+    else if (rk === 'calcareous') r = county.calcareous ? 5 : 1;
+    else if (rk === z) r = 5;
+    else if ((z==='south'&&rk==='southCentral')||(z==='southCentral'&&(rk==='south'||rk==='northCentral'))||(z==='northCentral'&&(rk==='southCentral'||rk==='subalpine'))||(z==='subalpine'&&rk==='northCentral')) r = 3;
+    const s = now ? 20 : Math.max(0, 8 - monthsUntil(sp, m) * 2);
+    const b = sp.packId ? 1.5 : 0;
+    return s + r + b + (Number(sp.eatingScore) || 0) * 0.4;
+  }}
+
+  const params = new URLSearchParams(window.location.search);
+  const qLan = params.get('lan');
+  const qManad = Number(params.get('manad'));
+  if (qLan && COUNTIES.some(c => c.slug === qLan)) countySel.value = qLan;
+  if (qManad >= 1 && qManad <= 12) monthSel.value = String(qManad);
+  else monthSel.value = String(new Date().getMonth() + 1);
+
+  Promise.all([
+    fetch('/data/species.json').then(r => r.json()),
+    fetch('/data/baskets.json').then(r => r.json())
+  ]).then(([species, packs]) => {{
+    const byId = Object.fromEntries(species.map(s => [s.id, s]));
+
+    function render(){{
+      const county = COUNTIES.find(c => c.slug === countySel.value) || COUNTIES[0];
+      const m = Number(monthSel.value) || (new Date().getMonth() + 1);
+      const mName = MONTHS_FULL[m];
+
+      const u = new URL(window.location.href);
+      u.searchParams.set('lan', county.slug);
+      u.searchParams.set('manad', String(m));
+      window.history.replaceState(null, '', u.pathname + u.search);
+
+      const ranked = species.slice().sort((a, b) => scoreSp(b, county, m) - scoreSp(a, county, m));
+      const top5 = ranked.slice(0, 5);
+      const activeTopCount = top5.filter(sp => inMonth(sp, m)).length;
+
+      if (heading) heading.textContent = 'De fem arter med bäst chans i ' + county.name + ' i ' + mName;
+      if (sub) sub.textContent = activeTopCount > 0
+        ? (activeTopCount + ' av 5 topparter är aktivt i säsong i ' + mName + ' för ' + county.name + ' (övriga står närmast på tur).')
+        : ('Lågsäsong i ' + mName + ' – här är de tåligaste arterna och nästa arter ut i ' + county.name + '.');
+
+      top5Box.innerHTML = top5.map(sp => {{
+        const isNow = inMonth(sp, m);
+        const packBadge = sp.packShortTitle ? ('Korg: ' + sp.packShortTitle) : (sp.isFree ? 'Ingår gratis' : 'Enskild art');
+        return `<a class="sp-card" href="/svamp/${{sp.urlSlug || sp.id}}/">
+          <div class="sp-thumb">${{sp.iconUrl ? '<img src="'+sp.iconUrl+'" width="52" height="52" loading="lazy" alt="">' : '🍄'}}</div>
+          <div class="sp-meta">
+            <div class="sp-title">${{esc(sp.title)}}</div>
+            <div class="sp-sci">${{esc(sp.habitatSummary)}}</div>
+            <div class="sp-tags">
+              <span class="tag ${{isNow ? 'free' : ''}}">${{isNow ? ('I säsong i ' + mName) : ('Säsong: ' + sp.seasonLabel)}}</span>
+              <span class="tag">${{esc(packBadge)}}</span>
+            </div>
+          </div>
+        </a>`;
+      }}).join('');
+
+      const topIds = new Set(top5.map(s => s.id));
+      const bestPack = packs.slice().sort((a, b) => {{
+        const scoreP = pk => {{
+          const sps = pk.speciesIds.map(id => byId[id]).filter(Boolean);
+          const hitTop = sps.filter(s => topIds.has(s.id)).length;
+          const hitSeason = sps.filter(s => inMonth(s, m)).length;
+          const regAvg = sps.reduce((acc, s) => acc + scoreSp(s, county, m), 0) / Math.max(1, sps.length);
+          return hitTop * 15 + hitSeason * 6 + regAvg;
+        }};
+        return scoreP(b) - scoreP(a);
+      }})[0];
+
+      if (recBox && bestPack) {{
+        const sps = bestPack.speciesIds.map(id => byId[id]).filter(Boolean);
+        const inNowCnt = sps.filter(s => inMonth(s, m)).length;
+        const chips = sps.map(sp => `<a class="bk-sp-chip ${{inMonth(sp, m) ? 'is-now' : ''}}" href="/svamp/${{sp.urlSlug || sp.id}}/"><img src="${{sp.iconUrl}}" width="20" height="20" loading="lazy" alt=""><span>${{esc(sp.title)}}</span></a>`).join(' ');
+        recBox.innerHTML = `
+          <div class="bk-top">
+            <span class="card-kicker">Bäst korg för ${{esc(county.name)}} i ${{esc(mName)}}</span>
+            <span class="bk-save-pill">Spara ${{bestPack.savingsSek}} kr</span>
+          </div>
+          <h3 style="margin:6px 0 4px;">${{esc(bestPack.shortTitle)}}</h3>
+          <p style="margin:0 0 12px;color:var(--muted);">${{esc(bestPack.shortNum)}} · ${{inNowCnt}} av ${{sps.length}} arter i säsong nu · <strong>${{bestPack.priceSek}} kr</strong> engångsköp (i stället för ${{bestPack.loosePriceSek}} kr löst).</p>
+          <div class="bk-chips" style="margin-bottom:14px;">${{chips}}</div>
+          <a class="btn btn-primary" href="/r/appstore?src=korg-${{bestPack.id}}-${{county.slug}}">Lås upp korgen (${{bestPack.priceSek}} kr)</a>
+        `;
+      }}
+
+      if (allGrid) {{
+        const orderedPacks = packs.slice().sort((a, b) => {{
+          const cnt = pk => pk.speciesIds.filter(id => byId[id] && inMonth(byId[id], m)).length;
+          return cnt(b) - cnt(a);
+        }});
+        allGrid.innerHTML = orderedPacks.map(pk => {{
+          const sps = pk.speciesIds.map(id => byId[id]).filter(Boolean);
+          const cnt = sps.filter(s => inMonth(s, m)).length;
+          const chips = sps.map(sp => `<a class="bk-sp-chip ${{inMonth(sp, m) ? 'is-now' : ''}}" href="/svamp/${{sp.urlSlug || sp.id}}/"><img src="${{sp.iconUrl}}" width="20" height="20" loading="lazy" alt=""><span>${{esc(sp.title)}}</span></a>`).join(' ');
+          return `<article class="card bk-card">
+            <div class="bk-top">
+              <span class="card-kicker">${{cnt > 0 ? (cnt + ' av ' + sps.length + ' arter i säsong i ' + mName) : ('Redo för säsong · ' + sps.length + ' arter')}}</span>
+              <span class="bk-save-pill">Spara ${{pk.savingsSek}} kr</span>
+            </div>
+            <h3 class="bk-title">${{esc(pk.shortTitle)}}</h3>
+            <p class="bk-sub">${{esc(pk.shortNum)}} · Klippkort med ${{sps.length}} permanenta arter</p>
+            <div class="bk-price-row">
+              <span class="bk-price-now">${{pk.priceSek}} kr</span>
+              <span class="bk-price-was">${{pk.loosePriceSek}} kr löst</span>
+            </div>
+            <div class="bk-chips">${{chips}}</div>
+            <div class="bk-actions">
+              <a class="btn btn-primary" href="/r/appstore?src=korg-${{pk.id}}-${{county.slug}}">Lås upp korgen</a>
+            </div>
+          </article>`;
+        }}).join('');
+      }}
+    }}
+
+    countySel.addEventListener('change', render);
+    monthSel.addEventListener('change', render);
+    render();
+  }}).catch(() => {{}});
+}})();
+</script>
+"""
+
+    body = f"""
+<section class="sec">
+  <div class="wrap">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/svamp/">Svampradar</a> / Svampkorgar per län &amp; månad</div>
+    <div class="sec-head">
+      <h1>Svampkorgar i säsong – bästa arterna för ditt län just nu</h1>
+      <p>Välj ditt län och månad så ser du de fem svamparter med bäst chans just nu – plus vilken klippkortskorg som sparar mest jämfört med lösa arter ({pr['single']} kr/st).</p>
+    </div>
+
+    <div class="card korg-filter-bar" style="margin-bottom:24px;">
+      <label class="korg-field">
+        <span>Välj län</span>
+        <select id="korgCountySelect" aria-label="Välj län">{county_options}</select>
+      </label>
+      <label class="korg-field">
+        <span>Välj månad</span>
+        <select id="korgMonthSelect" aria-label="Välj månad">{month_options}</select>
+      </label>
+    </div>
+
+    <div class="sec-head" style="margin-bottom:14px;">
+      <h2 id="korgTop5Heading">De fem arter med bäst chans i {esc(default_county['name'])} i {MONTHS_FULL_SV[now_m]}</h2>
+      <p id="korgTop5Sub">Rangordnade efter säsongsfönster och utbredning i valt län.</p>
+    </div>
+    <div class="species-grid" id="korgTop5Grid" style="margin-bottom:24px;">{init_top5_html}</div>
+
+    <div class="card bk-rec-card" id="korgRecommendedBox" style="margin-bottom:40px;border:1px solid rgba(243,196,107,0.45);">
+      <div class="bk-top">
+        <span class="card-kicker">Rekommenderad korg just nu</span>
+        <span class="bk-save-pill">Spara {best_pack['savingsSek']} kr</span>
+      </div>
+      <h3 style="margin:6px 0 4px;">{esc(best_pack['shortTitle'])}</h3>
+      <p style="margin:0 0 12px;color:var(--muted);">{esc(best_pack['shortNum'])} · {best_pack['priceSek']} kr engångsköp (i stället för {best_pack['loosePriceSek']} kr löst).</p>
+      <a class="btn btn-primary" href="/r/appstore?src=korg-{best_pack['id']}">Lås upp korgen ({best_pack['priceSek']} kr)</a>
+    </div>
+
+    <div class="sec-head">
+      <h2>Alla {len(packs)} svampkorgar – klippkort utan abonnemang</h2>
+      <p>Varje korg ger 4–5 arter permanent i iPhone-appen för {pr['basket']} kr (mot {4 * pr['single']}–{5 * pr['single']} kr om du köper dem en och en). Vill du ha alla {sp_count} arter permanent kostar det {pr['all']} kr.</p>
+    </div>
+    <div class="grid-3 bk-grid" id="korgAllGrid">{all_baskets_html}</div>
+  </div>
+</section>
+"""
+    return layout_html(
+        title="Svampkorgar per län och månad – Svampradar | Naturradar",
+        desc=f"Se de fem svamparter med bäst chans i ditt län just nu och välj rätt klippkortskorg ({pr['basket']} kr mot {5 * pr['single']} kr löst) i Svampradar.",
+        canonical=f"{DOMAIN}/svamp/korgar/",
+        active_slug="svamp",
+        body=body,
+        today_iso=today_iso,
+        media=media,
+        sp_count=sp_count,
+        extra_script=baskets_js,
+    )
+
+
 def write_file(rel_path: str, content: str):
     full = os.path.join(DIST_DIR, rel_path.lstrip("/"))
     os.makedirs(os.path.dirname(full), exist_ok=True)
@@ -1133,7 +1545,9 @@ def footer_html(today_iso: str, sp_count: int) -> str:
         <ul style="list-style:none;padding:0;margin:8px 0 0;display:grid;gap:6px;">
           <li><a href="/svamp/">Om Svampradar</a></li>
           <li><a href="/svamp/arter/">Alla {sp_count} svamparter</a></li>
+          <li><a href="/svamp/korgar/">Svampkorgar per län</a></li>
           <li><a href="/r/appstore?src=footer">Ladda ner på App Store</a></li>
+          <li><a href="https://apps.apple.com/se/app/svampradar/id6843344740?action=write-review" target="_blank" rel="noopener">Betygsätt på App Store</a></li>
           <li><a href="/bjud-in/">Bjud in vänner</a></li>
         </ul>
       </div>
@@ -1382,7 +1796,50 @@ LANDING_JS = """
     }
   }
 
-  fetch('/data/species.json').then(r => r.json()).then(list => {
+  const basketsGrid = document.getElementById('homeBasketsGrid');
+  const basketsMonthEl = document.getElementById('homeBasketsMonth');
+  function escBk(s){ return String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+  function renderHomeBaskets(list, packs, m){
+    if (!basketsGrid || !Array.isArray(packs) || !packs.length) return;
+    const byId = Object.fromEntries(list.map(s => [s.id, s]));
+    const mName = monthsFull[m] || '';
+    if (basketsMonthEl) basketsMonthEl.textContent = mName;
+    const monthsUntil = sp => inMonth(sp, m) ? 0 : (((sp.seasonStart || 1) - m + 12) % 12);
+    const ranked = packs.map((pk, idx) => {
+      const sps = pk.speciesIds.map(id => byId[id]).filter(Boolean);
+      const inNow = sps.filter(sp => inMonth(sp, m));
+      const soon = sps.filter(sp => monthsUntil(sp) === 1 || monthsUntil(sp) === 2);
+      const score = inNow.length * 10 + soon.length * 2 + (pk.savingsSek / 100);
+      return { pk, sps, inNowCount: inNow.length, score, idx };
+    }).sort((a, b) => (b.score - a.score) || (b.inNowCount - a.inNowCount) || (a.idx - b.idx)).slice(0, 3);
+    basketsGrid.innerHTML = ranked.map(({ pk, sps, inNowCount }) => {
+      const kicker = inNowCount > 0
+        ? (inNowCount + ' av ' + sps.length + ' arter i säsong i ' + mName)
+        : ('Redo inför kommande säsong · ' + sps.length + ' arter');
+      const chips = sps.map(sp => `<a class="bk-sp-chip ${inMonth(sp, m) ? 'is-now' : ''}" href="/svamp/${sp.urlSlug || sp.id}/"><img src="${sp.iconUrl}" width="20" height="20" loading="lazy" alt=""><span>${escBk(sp.title)}</span></a>`).join(' ');
+      return `<article class="card bk-card">
+        <div class="bk-top">
+          <span class="card-kicker">${escBk(kicker)}</span>
+          <span class="bk-save-pill">Spara ${pk.savingsSek} kr</span>
+        </div>
+        <h3 class="bk-title">${escBk(pk.shortTitle)}</h3>
+        <p class="bk-sub">${escBk(pk.shortNum)} · Klippkort med ${sps.length} permanenta arter</p>
+        <div class="bk-price-row">
+          <span class="bk-price-now">${pk.priceSek} kr</span>
+          <span class="bk-price-was">${pk.loosePriceSek} kr löst</span>
+        </div>
+        <div class="bk-chips">${chips}</div>
+        <div class="bk-actions">
+          <a class="btn btn-primary" href="/r/appstore?src=korg-home-${pk.id}">Lås upp korgen i appen</a>
+        </div>
+      </article>`;
+    }).join('');
+  }
+
+  Promise.all([
+    fetch('/data/species.json').then(r => r.json()),
+    fetch('/data/baskets.json').then(r => r.ok ? r.json() : []).catch(() => [])
+  ]).then(([list, packs]) => {
     const activeNow = list.filter(sp => inMonth(sp, currentMonth));
     if (liveHeadline) {
       const topNames = activeNow.slice(0, 3).map(s => s.title).join(', ');
@@ -1395,9 +1852,11 @@ LANDING_JS = """
         monthBtns.forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         renderCalendar(list, m);
+        renderHomeBaskets(list, packs, m);
       });
     });
     renderCalendar(list, currentMonth);
+    renderHomeBaskets(list, packs, currentMonth);
     updateCountdown();
   }).catch(() => {});
 
@@ -1412,6 +1871,149 @@ LANDING_JS = """
       });
     });
   });
+
+  // 5. Steg 3: Synkad länsväljare, Svampväder-kort, Följ ditt län & Var först
+  const COUNTIES_S3 = __COUNTIES_JSON__;
+  const liveCountySel = document.getElementById('liveCountySelect');
+  const followCountySel = document.getElementById('followCounty');
+  const followSpeciesSel = document.getElementById('followSpecies');
+  const followForm = document.getElementById('followCountyForm');
+  const followStatus = document.getElementById('followStatus');
+  const wxTitle = document.getElementById('wxTitle');
+  const wxScoreNum = document.getElementById('wxScoreNum');
+  const wxScoreDesc = document.getElementById('wxScoreDesc');
+  const wxTip = document.getElementById('wxTip');
+  const wxSourceTag = document.getElementById('wxSourceTag');
+  const wxShareBtn = document.getElementById('wxShareBtn');
+  const wxKorgLink = document.getElementById('wxKorgLink');
+  const lbFirstEl = document.getElementById('lbFirstInCounty');
+
+  let savedCounty = 'uppsala';
+  try {
+    const sc = localStorage.getItem('nr_county');
+    if (sc && COUNTIES_S3.some(c => c.slug === sc)) savedCounty = sc;
+  } catch (e) {}
+
+  function getCountyObj(slug){
+    return COUNTIES_S3.find(c => c.slug === slug) || COUNTIES_S3[1];
+  }
+
+  function baselineWeekendScore(county, month){
+    const byMonth = {1:3, 2:3, 3:4, 4:5, 5:6, 6:6, 7:7, 8:8, 9:9, 10:8, 11:5, 12:4};
+    let sc = byMonth[month] || 6;
+    if (county.zone === 'south' && (month === 11 || month === 4)) sc = Math.min(9, sc + 1);
+    if (county.zone === 'subalpine' && (month === 11 || month === 12 || month === 1)) sc = Math.max(2, sc - 1);
+    return sc;
+  }
+
+  function updateFirstInCounty(county){
+    if (!lbFirstEl) return;
+    const items = Array.isArray(window.__NR_ACTIVITY_ITEMS) ? window.__NR_ACTIVITY_ITEMS : [];
+    const shortName = county.name.replace(/\\s+län$/i, '').toLowerCase();
+    const hits = items.filter(it => String(it.region || '').toLowerCase().includes(shortName));
+    if (!hits.length) {
+      lbFirstEl.textContent = 'Ingen har rapporterat fynd i ' + county.name + ' senaste 30 dagarna – välj ditt svampnamn i appen och bli först!';
+    } else {
+      lbFirstEl.textContent = hits.length + ' rapporterade fynd i ' + county.name + ' senaste 30 dagarna – välj ditt svampnamn i appen för att synas på topplistan.';
+    }
+  }
+
+  function updateWeekendCard(county){
+    const m = new Date().getMonth() + 1;
+    const baseScore = baselineWeekendScore(county, m);
+    if (wxKorgLink) wxKorgLink.href = '/svamp/korgar/?lan=' + encodeURIComponent(county.slug);
+
+    const applyWx = (score, desc, sourceLbl) => {
+      const txt = 'Svampprognos denna helg: ' + score + '/10 i ' + county.name;
+      if (wxTitle) wxTitle.textContent = txt;
+      if (wxScoreNum) wxScoreNum.textContent = score + '/10';
+      if (wxScoreDesc) wxScoreDesc.textContent = desc;
+      if (wxSourceTag) wxSourceTag.textContent = sourceLbl;
+      if (wxTip) wxTip.textContent = 'Dela prognosen med svampkompisarna eller se vilka fem arter som har bäst chans i ' + county.name + '.';
+      if (wxShareBtn) {
+        wxShareBtn.dataset.shareText = txt + ' – se arterna i säsong på https://naturradar.se/svamp/korgar/?lan=' + county.slug;
+      }
+    };
+
+    applyWx(
+      baseScore,
+      baseScore >= 7
+        ? 'Bra förutsättningar i fuktiga skogspartier – kolla 14-dagarsregnet i appen innan du går ut.'
+        : 'Säsongsmodell för ' + monthsFull[m] + ' – slå på Habitat-läge i appen för att hitta rätt skog året runt.',
+      'Säsongsmodell'
+    );
+
+    fetch('https://api.naturradar.se/api/v1/county-forecast?county=' + encodeURIComponent(county.slug))
+      .then(r => r.ok ? r.json() : null)
+      .then(d => {
+        if (d && typeof d.score === 'number') {
+          applyWx(
+            Math.round(d.score),
+            d.summary || ('SMHI-nederbörd 14 d: ' + (d.rain14Mm ?? '–') + ' mm · temperatur och säsong vägs samman.'),
+            'SMHI live'
+          );
+        }
+      }).catch(() => {});
+  }
+
+  function setCounty(slug){
+    const c = getCountyObj(slug);
+    try { localStorage.setItem('nr_county', c.slug); } catch (e) {}
+    if (liveCountySel && liveCountySel.value !== c.slug) liveCountySel.value = c.slug;
+    if (followCountySel && followCountySel.value !== c.slug) followCountySel.value = c.slug;
+    updateWeekendCard(c);
+    updateFirstInCounty(c);
+  }
+
+  if (liveCountySel) liveCountySel.addEventListener('change', () => setCounty(liveCountySel.value));
+  if (followCountySel) followCountySel.addEventListener('change', () => setCounty(followCountySel.value));
+  window.addEventListener('nr:activity-loaded', () => updateFirstInCounty(getCountyObj(liveCountySel ? liveCountySel.value : savedCounty)));
+
+  if (wxShareBtn) {
+    wxShareBtn.addEventListener('click', () => {
+      const shareText = wxShareBtn.dataset.shareText || (wxTitle ? wxTitle.textContent : 'Svampprognos från Naturradar');
+      if (navigator.share) {
+        navigator.share({ title: 'Svampväder – Naturradar', text: shareText, url: window.location.href }).catch(() => {});
+      } else if (navigator.clipboard) {
+        navigator.clipboard.writeText(shareText).then(() => {
+          const prev = wxShareBtn.textContent;
+          wxShareBtn.textContent = 'Prognos kopierad!';
+          setTimeout(() => { wxShareBtn.textContent = prev; }, 1800);
+        });
+      }
+    });
+  }
+
+  if (followForm) {
+    followForm.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const email = (document.getElementById('followEmail')?.value || '').trim();
+      const county = getCountyObj(followCountySel ? followCountySel.value : savedCounty);
+      const spVal = followSpeciesSel ? followSpeciesSel.value : 'alla';
+      const spLabel = followSpeciesSel ? followSpeciesSel.options[followSpeciesSel.selectedIndex].text : 'Alla arter';
+      if (!email) return;
+      if (followStatus) followStatus.textContent = 'Sparar bevakning…';
+      fetch('https://api.naturradar.se/api/v1/season-subscribe', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email, county: county.slug, countyName: county.name, species: spVal })
+      }).then(r => {
+        if (!r.ok) throw new Error('status ' + r.status);
+        if (followStatus) followStatus.textContent = 'Klart! Du bevakar nu ' + spLabel + ' i ' + county.name + '.';
+        followForm.reset();
+        setCounty(county.slug);
+      }).catch(() => {
+        const subj = encodeURIComponent('Följ mitt län: ' + county.name + ' (' + spLabel + ')');
+        const body = encodeURIComponent('Hej! Jag vill ha säsongspåminnelse för ' + spLabel + ' i ' + county.name + '. Min e-post: ' + email);
+        if (followStatus) {
+          followStatus.innerHTML = 'Aktivera din bevakning direkt via mejl: <a href="mailto:support@naturradar.se?subject=' + subj + '&body=' + body + '" style="color:#F7DA96;text-decoration:underline;">Skicka bevakningsmejl →</a>';
+        }
+      });
+    });
+  }
+
+  setCounty(savedCounty);
+
 })();
 </script>
 """
@@ -1864,16 +2466,16 @@ def build_phone_mockup(media) -> str:
 
   document.getElementById('nrCapPill').addEventListener('click', () => {
     openSheet(
-      'Topp 50 % dolda i webb-demon',
-      'På webben döljs de 50 % starkaste träffarna. Ladda ner iPhone-appen med 7 dagars gratisversion för full karta, skogs-GPS och fler träffar.',
+      'Hälften av zonerna dolda i webbversionen',
+      'I webbversionen döljs hälften av zonerna. Ladda ner iPhone-appen med 7 dagars gratisversion för full karta, skogs-GPS och fler träffar.',
       ICONS[activeSpecies] || ICONS['brunsopp'] || ''
     );
   });
 
   document.getElementById('nrProZoom').addEventListener('click', () => openSheet('10 m skogszoom i appen', 'Webb-demon visar en begränsad regionvy. I iPhone-appen (7 dagars gratisversion) kan du zooma in till 10 m skogsbestånd med skogs-GPS.'));
   document.getElementById('nrProRain').addEventListener('click', () => openSheet('SMHI Regnhistorik (i appen)', 'Följ ackumulerat regn (14–42 dagar) och väderläge direkt i Svampradar på iPhone.'));
-  document.getElementById('nrProOffline').addEventListener('click', () => openSheet('Offline-karta 5×5 km', 'Spara din hemmaskog krypterat på iPhone så kartan och svampställena fungerar utan mobiltäckning.'));
-  document.getElementById('nrProGold').addEventListener('click', () => openSheet('Topp 50 % & Guldglitter', 'De bästa fyndzonerna döljs på webben. Testa 7 dagars gratisversion i iPhone-appen för full träffbild.'));
+  document.getElementById('nrProOffline').addEventListener('click', () => openSheet('Offlinekarta i flygplansläge', 'Spara din hemmaskog (5×5 km) direkt på iPhone så kartan och svampställena fungerar även i flygplansläge.'));
+  document.getElementById('nrProGold').addEventListener('click', () => openSheet('Alla zoner & Guldglitter', 'Hälften av zonerna döljs i webbversionen. Testa 7 dagars gratisversion i iPhone-appen för full träffbild.'));
   document.getElementById('nrMoreSpecies').addEventListener('click', () => openSheet(
     'Alla ' + TOTAL_SP + ' svamparter i appen',
     'Webb-demon visar de 5 gratisarterna. Ladda ner Svampradar (7 dagars gratisversion) för Kantarell, Karljohan, Trattkantarell, Svart trumpetsvamp och hela katalogen.'
@@ -1958,7 +2560,7 @@ def build_phone_mockup(media) -> str:
         const bio = BIOS[pr.species] || '';
         openSheet(
           (pr.label || pr.species) + ' · Biotop ' + pr.score + '/100',
-          (bio ? bio + ' ' : '') + 'Topp 50 % av träffarna döljs på webben. Testa 7 dagars gratisversion i iPhone-appen för full karta och skogs-GPS.',
+          (bio ? bio + ' ' : '') + 'Hälften av zonerna döljs i webbversionen. Testa 7 dagars gratisversion i iPhone-appen för full karta och skogs-GPS.',
           ICONS[pr.species] || ''
         );
       });
@@ -1995,7 +2597,7 @@ def build_phone_mockup(media) -> str:
             <span class="nr-mode-left"><span class="nr-dot"></span><span id="nrModeLabel">HABITAT-LÄGE</span></span>
             <span id="nrModeSub" class="nr-mode-sub">Laddar…</span>
           </button>
-          <button type="button" id="nrCapPill" class="nr-cap-pill" title="Topp 50 % dolda i webb-demon">
+          <button type="button" id="nrCapPill" class="nr-cap-pill" title="Hälften av zonerna dolda i webbversionen">
             <svg viewBox="0 0 16 16" width="10" height="10" fill="currentColor" aria-hidden="true"><path d="M11 7V5a3 3 0 0 0-6 0v2H4v6h8V7h-1zm-4.5-2a1.5 1.5 0 0 1 3 0v2h-3V5z"/></svg>
             <span>50%</span>
           </button>
@@ -2010,7 +2612,7 @@ def build_phone_mockup(media) -> str:
           <button type="button" id="nrProOffline" class="nr-rail-btn is-pro" title="Offline 5×5 km (i appen)" aria-label="Offline-karta">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10m0 0l-4-4m4 4l4-4"/><path d="M5 17v1a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1"/></svg>
           </button>
-          <button type="button" id="nrProGold" class="nr-rail-btn is-pro" title="Topp 50 % &amp; Guldglitter (i appen)" aria-label="Topp 50 procent">
+          <button type="button" id="nrProGold" class="nr-rail-btn is-pro" title="Alla zoner &amp; Guldglitter (i appen)" aria-label="Alla zoner i appen">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l2-9 4.5 4L12 6l2.5 6L19 8l2 9H3z"/></svg>
           </button>
         </div>
@@ -2029,7 +2631,7 @@ def build_phone_mockup(media) -> str:
         </div>
         <div id="nrLockGate" class="nr-lock-gate" role="dialog" aria-modal="true">
           <div class="nr-lock-card">
-            <h4>Webb-sessionen har pausats</h4>
+            <h4>Demosessionen är slut</h4>
             <p>Uppdatera sidan om du vill fortsätta utforska den begränsade webbkartan — eller ladda ner <strong>7 dagars gratisversion</strong> i iPhone-appen för full karta och skogs-GPS.</p>
             <a class="nr-sheet-cta" href="/r/appstore?src=demo-lock">Ladda ner (7 dagar gratis)</a>
             <button type="button" id="nrLockRefresh" class="nr-lock-refresh">Uppdatera sidan</button>
@@ -2039,7 +2641,7 @@ def build_phone_mockup(media) -> str:
     </div>
   </div>
   <div id="nrLocTabs" class="nr-loc-tabs" aria-label="Hoppa till skogsregion i Sverige"></div>
-  <div class="nr-demo-caption">Begränsad webbkarta i skogsregion (topp 50 % dolda). <strong>Gratisversionen av appen</strong> ger tydligare bild med 10 m skogszoom &amp; skogs-GPS — testa 7 dagar gratis.</div>
+  <div class="nr-demo-caption">Begränsad webbkarta i skogsregion (hälften av zonerna dolda i webbversionen). <strong>Gratisversionen av appen</strong> ger tydligare bild med 10 m skogszoom &amp; skogs-GPS — testa 7 dagar gratis.</div>
   {demo_js}
 </div>"""
 
@@ -2047,6 +2649,57 @@ def build_phone_mockup(media) -> str:
 
 LIVE_ACTIVITY_CSS = """
 /* === Skogsnotiser live (naturradar.se) === */
+.rating-bar:not(:has(a:not([hidden]))){display:none;}
+
+/* === Steg 2: Korgar (klippkort), uppgraderingsstig & korglandning === */
+.bk-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:18px;}
+.bk-card{display:flex;flex-direction:column;gap:8px;position:relative;}
+.bk-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+.bk-save-pill{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;font-size:.76rem;font-weight:700;background:rgba(72,188,122,0.18);color:#7CE3A5;border:1px solid rgba(72,188,122,0.38);}
+.bk-title{margin:2px 0 0;font-size:1.18rem;line-height:1.25;}
+.bk-sub{margin:0;font-size:.86rem;color:var(--muted);}
+.bk-price-row{display:flex;align-items:baseline;gap:10px;margin:4px 0 6px;}
+.bk-price-now{font-size:1.55rem;font-weight:800;color:var(--accent-hi,#F3C46B);letter-spacing:-.02em;}
+.bk-price-was{font-size:.9rem;color:var(--muted);text-decoration:line-through;}
+.bk-chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px;}
+.bk-sp-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 9px 4px 5px;border-radius:999px;font-size:.8rem;text-decoration:none;color:inherit;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.14);transition:border-color .15s,background .15s;}
+.bk-sp-chip:hover{border-color:rgba(243,196,107,0.7);background:rgba(243,196,107,0.14);}
+.bk-sp-chip.is-now{border-color:rgba(124,227,165,0.55);background:rgba(72,188,122,0.12);}
+.bk-sp-chip img{width:20px;height:20px;object-fit:contain;border-radius:999px;}
+.bk-actions{margin-top:auto;padding-top:6px;}
+.bk-actions .btn{width:100%;justify-content:center;}
+.sp-upgrade-stack{display:grid;gap:10px;margin:14px 0;}
+.sp-opt{padding:11px 12px;border-radius:12px;border:1px solid rgba(255,255,255,0.14);background:rgba(0,0,0,0.22);}
+.sp-opt.is-best{border-color:rgba(243,196,107,0.55);background:rgba(243,196,107,0.09);}
+.sp-opt-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;font-weight:700;font-size:.92rem;}
+.sp-opt-note{margin:0;font-size:.82rem;color:var(--muted);line-height:1.45;}
+.korg-filter-bar{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;}
+.korg-field{display:grid;gap:6px;flex:1 1 220px;font-size:.86rem;font-weight:600;}
+.korg-field select{width:100%;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.22);background:rgba(12,22,16,0.92);color:#FFFDF8;font-size:.96rem;}
+
+/* === Steg 3: Regionväljare, Svampväder, Följ ditt län & Var först === */
+.live-band-right{display:flex;flex-wrap:wrap;align-items:center;gap:10px;}
+.live-proof-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:.82rem;font-weight:600;background:rgba(243,196,107,0.16);color:#F7DA96;border:1px solid rgba(243,196,107,0.34);}
+.live-county-sel{padding:5px 10px;border-radius:999px;border:1px solid rgba(255,255,255,0.24);background:rgba(12,22,16,0.92);color:#FFFDF8;font-size:.84rem;font-weight:600;cursor:pointer;}
+.pulse-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:20px;align-items:stretch;}
+.wx-card{display:flex;flex-direction:column;gap:10px;border:1px solid rgba(124,227,165,0.32);}
+.wx-score-row{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;}
+.wx-score-num{font-size:2.1rem;font-weight:800;color:#7CE3A5;letter-spacing:-.03em;line-height:1;}
+.wx-score-ctx{font-size:.94rem;color:var(--muted);}
+.wx-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:auto;padding-top:6px;}
+.follow-form{display:grid;gap:10px;margin-top:6px;}
+.follow-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+@media (max-width:600px){.follow-row{grid-template-columns:1fr;}}
+.follow-form select,.follow-form input{width:100%;padding:9px 11px;border-radius:10px;border:1px solid rgba(255,255,255,0.2);background:rgba(12,22,16,0.92);color:#FFFDF8;font-size:.9rem;}
+.follow-status{margin:4px 0 0;font-size:.84rem;color:#7CE3A5;min-height:1.2em;}
+.sp-pulse-card{margin-bottom:16px;border-left:3px solid #7CE3A5;}
+.sp-pulse-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;}
+.sp-pulse-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;}
+.sp-pulse-box{padding:11px 12px;border-radius:12px;background:rgba(0,0,0,0.22);border:1px solid rgba(255,255,255,0.1);}
+.sp-pulse-box h3{margin:0 0 4px;font-size:.92rem;}
+.sp-pulse-box p{margin:0;font-size:.86rem;color:var(--muted);line-height:1.45;}
+
+
 .act-stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin:0 0 18px; }
 .act-stat { background:rgba(255,253,248,0.05); border:1px solid rgba(217,164,65,0.28); border-radius:14px; padding:14px 16px; }
 .act-stat-num { font-size:26px; font-weight:800; line-height:1.1; color:var(--accent-hi, #f3c46b); }
@@ -2107,16 +2760,6 @@ section#priser.sec-alt{background:linear-gradient(180deg,rgba(10,20,14,0.36),rgb
 .rating-pill{display:inline-flex;align-items:center;gap:7px;padding:8px 13px;border-radius:10px;background:rgba(243,196,107,0.14);border:1px solid rgba(243,196,107,0.46);color:#f7da96;font-size:0.84rem;font-weight:700;text-decoration:none;backdrop-filter:blur(8px)}
 .rating-pill:hover{background:rgba(243,196,107,0.24);color:#fff}
 .rating-pill[hidden]{display:none!important}
-.appstore-rate-badge{display:inline-flex;align-items:center;gap:10px;padding:7px 14px 7px 12px;border-radius:10px;background:#000;border:1px solid #A6A6A6;color:#fff;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text",system-ui,sans-serif;box-shadow:0 8px 22px rgba(0,0,0,0.42);transition:transform .16s ease,border-color .16s ease,box-shadow .16s ease}
-.appstore-rate-badge:hover{transform:translateY(-1.5px);border-color:#fff;box-shadow:0 12px 26px rgba(0,0,0,0.52);color:#fff}
-.appstore-rate-badge svg{width:23px;height:23px;fill:#fff;flex:0 0 auto;margin-top:-1px}
-.appstore-rate-text{display:flex;flex-direction:column;line-height:1.08}
-.appstore-rate-kicker{font-size:0.66rem;letter-spacing:0.01em;color:rgba(255,255,255,0.86);font-weight:500}
-.appstore-rate-title{font-size:1.05rem;font-weight:600;letter-spacing:-0.02em;color:#fff}
-.appstore-rate-div{width:1px;height:26px;background:rgba(255,255,255,0.24);margin:0 2px;flex:0 0 auto}
-.appstore-rate-right{display:flex;flex-direction:column;align-items:flex-start;line-height:1.12}
-.appstore-rate-stars{font-size:0.84rem;letter-spacing:1.2px;color:#FFCC00}
-.appstore-rate-sub{font-size:0.64rem;color:rgba(255,255,255,0.72);font-weight:500;margin-top:1px}
 """
 
 from pathlib import Path as _P
@@ -2147,16 +2790,17 @@ LIVE_ACTIVITY_SECTION_HTML = """
       <span id="actUpdated" style="font-size:12px;opacity:.75;">Hämtar senaste notiserna…</span>
     </div>
 
-    <div class="act-regions" id="actRegions" aria-label="Filtrera på region"></div>
-    <div class="act-ticker-wrap"><div class="act-ticker-track" id="actTicker"></div></div><button type="button" class="act-toggle-btn" id="actToggleAll">Visa alla notiser</button><div class="act-grid is-collapsed" id="actGrid"></div>
-
-    <div class="lb-panel" id="actLeaderboardBox" aria-labelledby="lbHeading">
+    <div class="lb-panel" id="actLeaderboardBox" aria-labelledby="lbHeading" style="margin-bottom:20px;">
       <div class="lb-head">
-        <h3 id="lbHeading">Topplista – flitigaste svampplockarna (30 dagar)</h3>
+        <h3 id="lbHeading">Var först i ditt län – topplista (30 dagar)</h3>
         <span class="lb-sub" id="lbStatus">Hämtar topplista…</span>
       </div>
+      <p id="lbFirstInCounty" style="margin:0 0 12px;font-size:.9rem;color:#F7DA96;"></p>
       <ol class="lb-list" id="actLeaderboardList"></ol>
     </div>
+
+    <div class="act-regions" id="actRegions" aria-label="Filtrera på region"></div>
+    <div class="act-ticker-wrap"><div class="act-ticker-track" id="actTicker"></div></div><button type="button" class="act-toggle-btn" id="actToggleAll">Visa alla notiser</button><div class="act-grid is-collapsed" id="actGrid"></div>
 
     <p class="act-note">Integritet: Användarfynd visar endast svensk region och valt användarnamn — aldrig exakta koordinater eller svampställen.</p>
   </div>
@@ -2189,8 +2833,13 @@ LIVE_ACTIVITY_SECTION_HTML = """
       return true;
     }).slice(0, 30);
 
+    const tk = document.getElementById("actTicker");
+    const btn = document.getElementById("actToggleAll");
     if (!filtered.length) {
-      grid.innerHTML = '<div class="act-stat" style="grid-column:1/-1;">Inga notiser matchar valt filter just nu.</div>';
+      grid._cardsHtml = '<div class="act-stat" style="grid-column:1/-1;">Inga notiser matchar valt filter just nu.</div>';
+      if (!grid.classList.contains("is-collapsed")) grid.innerHTML = grid._cardsHtml;
+      if (tk) tk.innerHTML = "";
+      if (btn) btn.textContent = "Visa alla notiser (0)";
       return;
     }
 
@@ -2211,7 +2860,24 @@ LIVE_ACTIVITY_SECTION_HTML = """
         '</div>' +
       '</a>';
     }).join("");
-    grid.innerHTML=cardsHtml;const tk=document.getElementById("actTicker");if(tk)tk.innerHTML=cardsHtml+cardsHtml;const btn=document.getElementById("actToggleAll");if(btn){btn.dataset.cnt=String(filtered.length);if(!btn.dataset.bound){btn.dataset.bound="1";btn.addEventListener("click",function(){const col=grid.classList.toggle("is-collapsed");btn.textContent=col?"Visa alla notiser ("+btn.dataset.cnt+")":"Dölj lista";});}if(grid.classList.contains("is-collapsed"))btn.textContent="Visa alla notiser ("+btn.dataset.cnt+")";}
+    grid._cardsHtml = cardsHtml;
+    grid.innerHTML = grid.classList.contains("is-collapsed") ? "" : cardsHtml;
+    if (tk) {
+      const cloneHtml = cardsHtml.replace(/<a class="act-card"/g, '<a class="act-card" aria-hidden="true" tabindex="-1"');
+      tk.innerHTML = cardsHtml + '<div class="act-ticker-dup" aria-hidden="true" style="display:contents">' + cloneHtml + '</div>';
+    }
+    if (btn) {
+      btn.dataset.cnt = String(filtered.length);
+      if (!btn.dataset.bound) {
+        btn.dataset.bound = "1";
+        btn.addEventListener("click", function(){
+          const col = grid.classList.toggle("is-collapsed");
+          grid.innerHTML = col ? "" : (grid._cardsHtml || "");
+          btn.textContent = col ? ("Visa alla notiser (" + btn.dataset.cnt + ")") : "Dölj lista";
+        });
+      }
+      if (grid.classList.contains("is-collapsed")) btn.textContent = "Visa alla notiser (" + btn.dataset.cnt + ")";
+    }
   }
 
   document.querySelectorAll("[data-act-source]").forEach(function(btn){
@@ -2229,10 +2895,18 @@ LIVE_ACTIVITY_SECTION_HTML = """
     .then(function(data){
       allItems = Array.isArray(data.items) ? data.items : [];
       const setTxt = function(id, v){ const el = document.getElementById(id); if (el) el.textContent = String(v); };
-      setTxt("actTotal", data.totalReports ?? allItems.length);
+      const totalRep = data.totalReports ?? allItems.length;
+      const regCnt = Array.isArray(data.regions) ? data.regions.length : 0;
+      setTxt("actTotal", totalRep);
       setTxt("actMembers", data.memberCount ?? 0);
       setTxt("actArt", data.artportalenCount ?? 0);
-      setTxt("actRegionCount", Array.isArray(data.regions) ? data.regions.length : 0);
+      setTxt("actRegionCount", regCnt);
+      const proofEl = document.getElementById("liveSocialProof");
+      if (proofEl) {
+        proofEl.textContent = totalRep + " rapporterade fynd denna månad i " + regCnt + " län";
+      }
+      window.__NR_ACTIVITY_ITEMS = allItems;
+      window.dispatchEvent(new CustomEvent("nr:activity-loaded", { detail: { items: allItems, total: totalRep, regions: regCnt } }));
 
       if (upd) {
         const d = data.updatedAt ? new Date(data.updatedAt) : new Date();
@@ -2304,7 +2978,7 @@ LIVE_ACTIVITY_SECTION_HTML = """
                   '<img src="/assets/icons/' + encodeURIComponent(iconSlug) + '.webp?v=1796645986" width="18" height="18" loading="lazy" alt="">' +
                   '<span>' + escHtml(prettySp(sp)) + '</span>' +
                 '</a>';
-              }).join("") + '</div>'
+              }).join(" ") + '</div>'
             : '';
           return '<li class="lb-row' + topCls + '">' +
             '<span class="lb-rank">' + medal + '</span>' +
@@ -2344,10 +3018,21 @@ LIVE_ACTIVITY_SECTION_HTML = """
 </script>
 """
 
-def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
+def build_svamp_landing(species_list, today_iso: str, canonical: str, media, packs=None):
     sp_count = len(species_list)
     now_m = datetime.date.today().month
     ssr_active = [sp for sp in species_list if in_season(sp, now_m)]
+    _sp_map_home = {s["id"]: s for s in species_list}
+    _top_baskets = rank_baskets_for_month(packs or [], species_list, now_m, limit=3)
+    ssr_baskets_html = "".join(_basket_card_html(pk, _sp_map_home, media, now_m, src_prefix="korg-home") for pk, _ in _top_baskets)
+    county_opts_home = "".join(
+        f'<option value="{c["slug"]}"{" selected" if c["slug"] == "uppsala" else ""}>{esc(c["name"])}</option>'
+        for c in SWEDISH_COUNTIES
+    )
+    sp_opts_home = '<option value="alla">Alla arter i säsong</option>' + "".join(
+        f'<option value="{sp["id"]}">{esc(species_display_title(sp))}</option>'
+        for sp in species_list
+    )
     ssr_cards = "".join(species_card_html(sp, media) for sp in ssr_active[:12])
     month_buttons = "".join(
         f'<button type="button" class="month-btn{" active" if m == now_m else ""}" data-month="{m}">{MONTHS_SV[m]}</button>'
@@ -2357,8 +3042,9 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
     featured_slugs = ["blek-taggsvamp", "brunsopp", "sandsopp", "frostvaxing", "stolt-fjallskivling"]
     assert set(featured_slugs) == FREE_SPECIES, "Hero-chips måste matcha FREE_SPECIES exakt"
     sp_by_id = {s["id"]: s for s in species_list}
-    hero_strip = "".join(
-        f'<a class="hero-pin-chip" href="/svamp/{sp_by_id[s]['urlSlug']}/"><img src="{media["icons"][s]}" width="28" height="28" alt="{esc(sp_by_id[s]["title"])}"><span>{esc(sp_by_id[s]["title"])}</span></a>'
+    _chip_sep = '<span style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;">, </span>'
+    hero_strip = f"\n{_chip_sep}\n".join(
+        f'<a class="hero-pin-chip" href="/svamp/{sp_by_id[s]["urlSlug"]}/"><img src="{media["icons"][s]}" width="28" height="28" alt=""><span>{esc(sp_by_id[s]["title"])}</span></a>'
         for s in featured_slugs if s in sp_by_id and s in media["icons"]
     )
 
@@ -2396,7 +3082,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
         ),
         (
             "Fungerar appen utan mobiltäckning i skogen?",
-            "Ja. Med Årskort Pro kan du spara en 5×5 km offlinekarta krypterat direkt på din iPhone och navigera i skogen även i flygplansläge.",
+            "Ja. Med Årskort Pro kan du spara en offlinekarta som fungerar i flygplansläge (5×5 km) direkt på din iPhone.",
         ),
         (
             "Visar appen andra personers hemliga svampställen?",
@@ -2454,18 +3140,6 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
       </div>
       <div class="rating-bar">
         <a id="appStoreRatingPill" class="rating-pill" href="https://apps.apple.com/se/app/svampradar/id6843344740" target="_blank" rel="noopener" hidden></a>
-        <a class="appstore-rate-badge" href="https://apps.apple.com/se/app/svampradar/id6843344740?action=write-review" target="_blank" rel="noopener" aria-label="Betygsätt Svampradar på App Store">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.69-.84 1.16-2 1.03-3.17-.99.04-2.19.66-2.9 1.5-.63.73-1.19 1.92-1.04 3.06 1.11.09 2.22-.56 2.91-1.39z"/></svg>
-          <span class="appstore-rate-text">
-            <span class="appstore-rate-kicker">Betygsätt på</span>
-            <span class="appstore-rate-title">App Store</span>
-          </span>
-          <span class="appstore-rate-div" aria-hidden="true"></span>
-          <span class="appstore-rate-right">
-            <span class="appstore-rate-stars" aria-hidden="true">★★★★★</span>
-            <span class="appstore-rate-sub">Lämna omdöme</span>
-          </span>
-        </a>
       </div>
       <div class="hero-micro">
         <span><span class="chk">✓</span>5 gratisarter ingår alltid</span>
@@ -2485,7 +3159,13 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
       <span class="live-dot" aria-hidden="true"></span>
       <strong id="liveSeasonHeadline">{len(ssr_active)} svenska svamparter i säsong i {MONTHS_FULL_SV[now_m]}</strong>
     </div>
-    <div class="live-meta">Senast uppdaterad {today_iso} · Öppna data: SLU, NMD, SGU, Skogsstyrelsen, SMHI &amp; Artportalen</div>
+    <div class="live-band-right">
+      <span id="liveSocialProof" class="live-proof-pill">Laddar månadens fynd…</span>
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:.82rem;">
+        <span style="opacity:.8;">Ditt län:</span>
+        <select id="liveCountySelect" class="live-county-sel" aria-label="Välj ditt län">{county_opts_home}</select>
+      </label>
+    </div>
   </div>
 </div>
 
@@ -2508,8 +3188,8 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
       </article>
       <article class="card reveal">
         <span class="card-kicker">Säsong, väder &amp; offline</span>
-        <h3>Regnhistorik &amp; krypterad 5×5 km-karta</h3>
-        <p>Kombinera året-runt Habitat-läge med SMHI:s nederbörd och växtsäsongens graddagar (GDD), eller ladda ner en krypterad 5×5 km offlinekarta för skogar utan täckning.</p>
+        <h3>Regnhistorik &amp; offlinekarta i flygplansläge</h3>
+        <p>Kombinera året-runt Habitat-läge med SMHI:s nederbörd och växtsäsongens graddagar (GDD), eller ladda ner en offlinekarta som fungerar i flygplansläge (5×5 km) för skogar utan täckning.</p>
       </article>
     </div>
   </div>
@@ -2528,6 +3208,62 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
   </div>
 </section>
 
+<section class="sec" id="korgar-i-sasong" aria-labelledby="korgar-sasong-heading">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <h2 id="korgar-sasong-heading">Korgar i säsong nu (<span id="homeBasketsMonth">{MONTHS_FULL_SV[now_m]}</span>)</h2>
+      <p>Klippkort med 4–5 utvalda arter permanent i appen – <strong>{pr['basket']} kr</strong> i stället för upp till {5 * pr['single']} kr löst. Inget abonnemang.</p>
+    </div>
+    <div class="bk-grid" id="homeBasketsGrid">{ssr_baskets_html}</div>
+    <p style="margin-top:20px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
+      <a class="btn btn-ghost" href="/svamp/korgar/">Se bästa korgen &amp; topp 5 arter för ditt län →</a>
+    </p>
+  </div>
+</section>
+
+
+<section class="sec sec-alt" id="svampvader" aria-labelledby="svampvader-heading">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <h2 id="svampvader-heading">Svampväder &amp; säsongspåminnelse för ditt län</h2>
+      <p>Helgprognos byggd på SMHI-nederbörd och säsongsfönster – plus mejlpåminnelse när dina favoritarter vaknar.</p>
+    </div>
+    <div class="pulse-grid">
+      <article class="card wx-card reveal" id="wxShareCard">
+        <div class="bk-top">
+          <span class="card-kicker">Svampväder denna helg</span>
+          <span class="bk-save-pill" id="wxSourceTag">SMHI + säsong</span>
+        </div>
+        <h3 id="wxTitle" style="margin:2px 0 0;">Svampprognos denna helg: –/10 i Uppsala län</h3>
+        <div class="wx-score-row">
+          <span class="wx-score-num" id="wxScoreNum">–/10</span>
+          <span class="wx-score-ctx" id="wxScoreDesc">Beräknar helgens förutsättningar utifrån säsong och SMHI-läge…</span>
+        </div>
+        <p id="wxTip" style="margin:0;font-size:.86rem;color:var(--muted);">Välj ditt län i menyraden högst upp eller nedan för lokal helgprognos.</p>
+        <div class="wx-actions">
+          <button type="button" class="btn btn-primary" id="wxShareBtn">Dela helgprognos</button>
+          <a class="btn btn-ghost" id="wxKorgLink" href="/svamp/korgar/?lan=uppsala">Bästa korgen för länet →</a>
+        </div>
+      </article>
+
+      <article class="card reveal" id="folj-ditt-lan">
+        <span class="card-kicker">Följ ditt län</span>
+        <h3 style="margin:6px 0 4px;">Få mejl när säsongen drar igång</h3>
+        <p style="margin:0 0 8px;font-size:.9rem;color:var(--muted);">Välj län och art så skickar vi en kort säsongspåminnelse när rätt graddagar och regn slår in. Ingen spam.</p>
+        <form id="followCountyForm" class="follow-form">
+          <div class="follow-row">
+            <select id="followCounty" aria-label="Välj län att följa">{county_opts_home}</select>
+            <select id="followSpecies" aria-label="Välj art att bevaka">{sp_opts_home}</select>
+          </div>
+          <input type="email" id="followEmail" required placeholder="din@epost.se" aria-label="Din e-postadress">
+          <button type="submit" class="btn btn-primary" style="justify-content:center;">Bevaka mitt län via mejl</button>
+          <p id="followStatus" class="follow-status" role="status" aria-live="polite"></p>
+        </form>
+      </article>
+    </div>
+  </div>
+</section>
+
 {LIVE_ACTIVITY_SECTION_HTML}
 
 <section class="sec sec-photo" id="hur-det-fungerar" aria-labelledby="hur-det-fungerar-heading">
@@ -2536,7 +3272,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
   <div class="wrap">
     <div class="sec-head reveal">
       <h2 id="hur-det-fungerar-heading">Så fungerar Svampradar – 3 steg från satellit till skog</h2>
-      <p>Öppna svenska myndighetsdata förädlade i en transparent biotopmodell.</p>
+      <p>Allt byggs på öppna svenska myndighetsdata. Så här räknar vi.</p>
     </div>
     <ol class="grid-3 how-steps">
       <li id="steg-1" class="card how-step reveal">
@@ -2564,7 +3300,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
           </span>
         </div>
         <h3>Väder &amp; säsong med SMHI</h3>
-        <p><strong>SMHI</strong>-nederbörd, temperatur och graddagar (GDD) vägs mot varje arts egen säsongsprofil. Utanför högsäsong slår du på <em>Habitat-läge</em> för att reka skog året runt.</p>
+        <p><strong>SMHI</strong>-nederbörd, temperatur och graddagar (GDD) vägs mot varje arts egen säsongsprofil. Utanför högsäsong slår du på <em>Habitat-läge</em> för att hitta rätt skog året runt.</p>
         <ul class="how-step-tags" aria-label="Signaler i steg 2">
           <li>SMHI-nederbörd</li>
           <li>Graddagar (GDD)</li>
@@ -2649,7 +3385,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
         <ul class="price-list">
           <li><strong>Engångsköp utan automatisk förnyelse</strong> – ingen prenumeration att säga upp</li>
           <li><strong>Svenska Klassiker</strong> (Kantarell, Trattkantarell, Karljohan, Svart trumpetsvamp, Kantkremla) ingår under aktivt årskort</li>
-          <li>Krypterad 5×5 km offlinekarta för skogar utan täckning</li>
+          <li>Offlinekarta som fungerar i flygplansläge (5×5 km)</li>
           <li>Full väder- och regnradar samt proffsverktyg</li>
         </ul>
       </article>
@@ -2763,7 +3499,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
             "@type": "HowTo",
             "inLanguage": "sv-SE",
             "name": "Så fungerar Svampradar – 3 steg från satellit till skog",
-            "description": "Öppna svenska myndighetsdata förädlade i en transparent biotopmodell.",
+            "description": "Allt byggs på öppna svenska myndighetsdata. Så här räknar vi.",
             "tool": [
                 {"@type": "HowToTool", "name": "Svampradar för iPhone (iOS)"}
             ],
@@ -2779,7 +3515,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
                     "@type": "HowToStep",
                     "position": 2,
                     "name": "Väder & säsong med SMHI",
-                    "text": "SMHI-nederbörd, temperatur och graddagar (GDD) vägs mot varje arts egen säsongsprofil. Utanför högsäsong slår du på Habitat-läge för att reka skog året runt.",
+                    "text": "SMHI-nederbörd, temperatur och graddagar (GDD) vägs mot varje arts egen säsongsprofil. Utanför högsäsong slår du på Habitat-läge för att hitta rätt skog året runt.",
                     "url": f"{canonical if canonical.startswith('http') else DOMAIN + canonical}#steg-2",
                 },
                 {
@@ -2807,7 +3543,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
         media=media,
         sp_count=sp_count,
         json_ld=json_ld,
-        extra_script=LANDING_JS,
+        extra_script=LANDING_JS.replace("__COUNTIES_JSON__", json.dumps(SWEDISH_COUNTIES, ensure_ascii=False)),
     )
 
 
@@ -2993,6 +3729,117 @@ def build_species_page(sp, all_species, today_iso: str, media):
         for q, a in sp_faqs
     )
 
+    now_m_sp = datetime.date.today().month
+    sp_county_opts = "".join(
+        f'<option value="{c["slug"]}"{" selected" if c["slug"] == "vastmanland" else ""}>{esc(c["name"])}</option>'
+        for c in SWEDISH_COUNTIES
+    )
+    if in_season(sp, now_m_sp):
+        yoy_ssr_txt = (
+            f"I fjol vid den här tiden ({MONTHS_FULL_SV[now_m_sp]}) låg {disp_lower} inne i sitt normala "
+            f"säsongsfönster ({sp['seasonLabel']}, GDD {int(sp['gddMin'])}–{int(sp['gddMax'])}). "
+            f"Färsk SMHI-nederbörd i appen visar om årets topp ligger före eller efter."
+        )
+    else:
+        _m_left = _months_until(sp, now_m_sp)
+        yoy_ssr_txt = (
+            f"I fjol vid den här tiden ({MONTHS_FULL_SV[now_m_sp]}) var det lågsäsong för {disp_lower} "
+            f"(normal start i {MONTHS_FULL_SV[sp['seasonStart']]} – ca {_m_left} mån bort). "
+            f"Använd Habitat-läge i appen för att hitta rätt skog i förväg."
+        )
+
+    sp_pulse_js = f"""
+<script>
+(function(){{
+  const COUNTIES = {json.dumps(SWEDISH_COUNTIES, ensure_ascii=False)};
+  const SP_ID = {json.dumps(sp["id"])};
+  const SP_NAME = {json.dumps(disp_lower, ensure_ascii=False)};
+  const sel = document.getElementById('spCountySelect');
+  const firstEl = document.getElementById('spFirstStatus');
+  if (!sel || !firstEl) return;
+
+  try {{
+    const sc = localStorage.getItem('nr_county');
+    if (sc && COUNTIES.some(c => c.slug === sc)) sel.value = sc;
+  }} catch (e) {{}}
+
+  let cachedItems = null;
+  function renderFirst(){{
+    const c = COUNTIES.find(x => x.slug === sel.value) || COUNTIES[0];
+    try {{ localStorage.setItem('nr_county', c.slug); }} catch (e) {{}}
+    const shortName = c.name.replace(/\\s+län$/i, '').toLowerCase();
+    const hits = (cachedItems || []).filter(it =>
+      it.species === SP_ID && String(it.region || '').toLowerCase().includes(shortName)
+    );
+    if (!hits.length) {{
+      firstEl.innerHTML = 'Ingen har hittat ' + SP_NAME + ' i <strong>' + c.name + '</strong> denna säsong – välj ditt svampnamn i appen och bli först!';
+    }} else {{
+      firstEl.innerHTML = '<strong>' + hits.length + ' rapporterade fynd</strong> av ' + SP_NAME + ' i ' + c.name + ' senaste 30 dagarna. Logga ditt fynd i appen för att klättra på topplistan.';
+    }}
+  }}
+
+  sel.addEventListener('change', renderFirst);
+  fetch('https://api.naturradar.se/api/v1/public-activity')
+    .then(r => r.ok ? r.json() : null)
+    .then(d => {{ cachedItems = (d && Array.isArray(d.items)) ? d.items : []; renderFirst(); }})
+    .catch(() => {{ cachedItems = []; renderFirst(); }});
+}})();
+</script>
+"""
+
+    _sp_by_id_page = {s["id"]: s for s in all_species}
+    if sp["isFree"]:
+        upgrade_html = (
+            f'<div class="sp-upgrade-stack">'
+            f'<div class="sp-opt is-best"><div class="sp-opt-head"><span>Ingår gratis i Svampradar</span><span class="bk-save-pill">0 kr</span></div>'
+            f'<p class="sp-opt-note">{esc(disp_title)} är en av de 5 gratisarter som alltid är upplåsta utan konto.</p></div>'
+            f'</div>'
+            f'<a class="btn btn-primary" style="width:100%;justify-content:center;" href="/r/appstore?src=art-{sp["urlSlug"]}">Öppna gratis i App Store</a>'
+            f'<p style="margin:10px 0 0;font-size:0.84rem;"><a href="/svamp/korgar/">Se svampkorgar i säsong för ditt län →</a></p>'
+        )
+    elif sp.get("packId"):
+        sibs = [
+            _sp_by_id_page[sid] for sid in sp.get("packSpeciesIds", [])
+            if sid in _sp_by_id_page and sid != sp["id"]
+        ]
+        sib_chips = " ".join(
+            f'<a class="bk-sp-chip" href="/svamp/{sib["urlSlug"]}/">'
+            f'<img src="{media["icons"].get(sib["id"], "")}" width="18" height="18" loading="lazy" alt="">'
+            f'<span>{esc(species_display_title(sib))}</span></a>'
+            for sib in sibs
+        )
+        klassiker_extra = (
+            f' Ingår även under aktivt Årskort Pro ({pr["passEb"] if pr["earlyBirdActive"] else pr["passReg"]} kr).'
+            if sp["id"] in KLASSIKER_SPECIES else ""
+        )
+        upgrade_html = (
+            f'<div class="sp-upgrade-stack">'
+            f'<div class="sp-opt">'
+            f'<div class="sp-opt-head"><span>Äg arten för {pr["single"]} kr</span></div>'
+            f'<p class="sp-opt-note">Engångsköp i appen – {esc(disp_lower)} blir din permanent.{klassiker_extra}</p>'
+            f'</div>'
+            f'<div class="sp-opt is-best">'
+            f'<div class="sp-opt-head"><span>Finns i {esc(sp["packShortTitle"])}</span><span class="bk-save-pill">Sparar {sp["packSavings"]} kr</span></div>'
+            f'<p class="sp-opt-note"><strong>{sp["packPrice"]} kr</strong> för {len(sp["packSpeciesIds"])} permanenta arter (i stället för {sp["packLoosePrice"]} kr löst). Du får även:</p>'
+            f'<div class="bk-chips" style="margin:8px 0 0;">{sib_chips}</div>'
+            f'</div>'
+            f'</div>'
+            f'<a class="btn btn-primary" style="width:100%;justify-content:center;" href="/r/appstore?src=art-korg-{sp["packId"]}">Lås upp korgen i App Store</a>'
+            f'<p style="margin:10px 0 0;font-size:0.84rem;text-align:center;"><a href="/svamp/korgar/">Jämför korgar för ditt län →</a></p>'
+        )
+    else:
+        solo_price = pr["rarity"] if sp["id"] in RARITY_SPECIES else pr["single"]
+        upgrade_html = (
+            f'<div class="sp-upgrade-stack">'
+            f'<div class="sp-opt"><div class="sp-opt-head"><span>Äg arten för {solo_price} kr</span></div>'
+            f'<p class="sp-opt-note">Engångsköp i appen – permanent tillgång utan abonnemang.</p></div>'
+            f'<div class="sp-opt is-best"><div class="sp-opt-head"><span>Alla {sp_count} arter permanent</span><span class="bk-save-pill">{pr["all"]} kr</span></div>'
+            f'<p class="sp-opt-note">Lås upp hela katalogen på en gång inklusive {esc(disp_lower)}.</p></div>'
+            f'</div>'
+            f'<a class="btn btn-primary" style="width:100%;justify-content:center;" href="/r/appstore?src=art-{sp["urlSlug"]}">Öppna i App Store</a>'
+            f'<p style="margin:10px 0 0;font-size:0.84rem;text-align:center;"><a href="/svamp/korgar/">Se svampkorgar för ditt län →</a></p>'
+        )
+
     body = f"""
 <section class="sec sp-page-sec" style="--page-bg:url('{card_bg}')">
   <div class="wrap">
@@ -3035,6 +3882,24 @@ def build_species_page(sp, all_species, today_iso: str, media):
             )
             + '</div></section>'
         ]) if media.get("photos", {}).get(sp["id"]) else ""}
+
+
+        <section class="card sp-pulse-card" aria-label="Säsongspuls och topplista per län">
+          <div class="sp-pulse-head">
+            <span class="card-kicker" style="margin:0;">Var först i ditt län &amp; fjolårsjämförelse</span>
+            <select id="spCountySelect" class="live-county-sel" aria-label="Välj län för artstatus">{sp_county_opts}</select>
+          </div>
+          <div class="sp-pulse-grid">
+            <div class="sp-pulse-box">
+              <h3>Var först i ditt län</h3>
+              <p id="spFirstStatus">Kollar senaste fynden av {esc(disp_lower)} i ditt län…</p>
+            </div>
+            <div class="sp-pulse-box">
+              <h3>I fjol vid det här laget</h3>
+              <p id="spYoyStatus">{esc(yoy_ssr_txt)}</p>
+            </div>
+          </div>
+        </section>
 
         <div class="card" style="margin-bottom:16px;">
           <h2>Var växer {esc(disp_lower)}?</h2>
@@ -3091,9 +3956,8 @@ def build_species_page(sp, all_species, today_iso: str, media):
       <aside class="card sp-cta-card" style="position:sticky;top:86px;--card-bg:url('{card_bg}')">
         <span class="card-kicker">Hitta i kartan</span>
         <h2 style="margin-top:0;">Se var {esc(disp_lower)} trivs nära dig</h2>
-        <p style="margin-bottom:16px;">I <strong>Svampradar</strong> för iPhone ser du lämpliga skogar för {esc(disp_lower)} i 10-metersupplösning, kombinerat med aktuell SMHI-nederbörd och skogsdata från SLU och SGU.</p>
-        <p class="sp-tier-note">Tillgång i appen: {esc(sp['tierLabel'])}</p>
-        <a class="btn btn-primary" style="width:100%;" href="/r/appstore?src=art-{sp['urlSlug']}">Öppna i App Store</a>
+        <p style="margin-bottom:12px;">I <strong>Svampradar</strong> för iPhone ser du lämpliga skogar för {esc(disp_lower)} i 10-metersupplösning, kombinerat med aktuell SMHI-nederbörd och skogsdata från SLU och SGU.</p>
+        {upgrade_html}
         <p style="font-size:0.82rem;color:var(--muted);margin:12px 0 0;">5 gratisarter ingår alltid · Inget konto krävs · Privat GPS</p>
       </aside>
     </div>
@@ -3172,6 +4036,7 @@ def build_species_page(sp, all_species, today_iso: str, media):
         media=media,
         sp_count=sp_count,
         json_ld=json_ld,
+        extra_script=sp_pulse_js,
     )
 
 
@@ -3300,7 +4165,7 @@ def build_support_page(today_iso: str, media, sp_count: int):
       </div>
       <div>
         <h2>Offlinekarta (5×5 km)</h2>
-        <p>Offlinekartor ingår i <strong>Årskort Pro 2027</strong> ({f"Early Bird {get_storekit_pricing()['passEb']} kr t.o.m. 31 mars inkl. resten av 2026, ord. {get_storekit_pricing()['passReg']} kr fr.o.m. 1 april" if get_storekit_pricing()["earlyBirdActive"] else f"ordinarie pris {get_storekit_pricing()['passReg']} kr för hela 2027"}). En krypterad 5×5 km-ruta kan vara lagrad på enheten åt gången och fungerar helt i flygplansläge.</p>
+        <p>Offlinekartor ingår i <strong>Årskort Pro 2027</strong> ({f"Early Bird {get_storekit_pricing()['passEb']} kr t.o.m. 31 mars inkl. resten av 2026, ord. {get_storekit_pricing()['passReg']} kr fr.o.m. 1 april" if get_storekit_pricing()["earlyBirdActive"] else f"ordinarie pris {get_storekit_pricing()['passReg']} kr för hela 2027"}). En 5×5 km offlinekarta kan vara sparad på enheten åt gången och fungerar helt i flygplansläge.</p>
       </div>
       <div>
         <h2>Giltighet för Årskort Pro</h2>
@@ -3458,7 +4323,7 @@ def build_jamforelse_page(today_iso: str, media, sp_count: int):
           </tr>
           <tr style="border-bottom:1px solid var(--border, #e6e0d4);">
             <td style="padding:10px 12px;"><strong>Offline i skogen</strong></td>
-            <td style="padding:10px 12px;">Ja – krypterad 5×5 km offlinekarta med Årskort Pro.</td>
+            <td style="padding:10px 12px;">Ja – offlinekarta som fungerar i flygplansläge (5×5 km) med Årskort Pro.</td>
             <td style="padding:10px 12px;">Ofta begränsat utan mobilmottagning.</td>
             <td style="padding:10px 12px;">Kräver oftast uppkoppling för bildanalys.</td>
           </tr>
@@ -3506,7 +4371,7 @@ def build_jamforelse_page(today_iso: str, media, sp_count: int):
       </div>
       <div>
         <h3>Fungerar Svampradar offline i skogen och med Apple Watch?</h3>
-        <p>Ja. Med Årskort Pro kan du spara en krypterad 5×5 km offlinekarta direkt på din iPhone för navigering utan täckning. Apple Watch-appen med fläckvarning och riktningspil ingår alltid gratis.</p>
+        <p>Ja. Med Årskort Pro kan du spara en offlinekarta som fungerar i flygplansläge (5×5 km) direkt på din iPhone. Apple Watch-appen med fläckvarning och riktningspil ingår alltid gratis.</p>
       </div>
     </div>
   </div>
@@ -3526,7 +4391,7 @@ def build_jamforelse_page(today_iso: str, media, sp_count: int):
         ),
         (
             "Fungerar Svampradar offline i skogen och med Apple Watch?",
-            "Ja. Med Årskort Pro kan du spara en krypterad 5×5 km offlinekarta direkt på din iPhone för navigering utan täckning. Apple Watch-appen med fläckvarning och riktningspil ingår alltid gratis.",
+            "Ja. Med Årskort Pro kan du spara en offlinekarta som fungerar i flygplansläge (5×5 km) direkt på din iPhone. Apple Watch-appen med fläckvarning och riktningspil ingår alltid gratis.",
         ),
     ]
     json_ld = [
@@ -3763,10 +4628,13 @@ def main():
     for sp in species_list:
         sp["iconUrl"] = media["icons"].get(sp["id"], "")
 
+    packs = parse_packs_from_habitat(species_list)
+    write_file("data/baskets.json", json.dumps(packs, ensure_ascii=False, indent=2))
     write_file("data/species.json", json.dumps(species_list, ensure_ascii=False, indent=2))
-    write_file("index.html", build_svamp_landing(species_list, today_iso, f"{DOMAIN}/", media))
-    write_file("svamp/index.html", build_svamp_landing(species_list, today_iso, f"{DOMAIN}/svamp/", media))
+    write_file("index.html", build_svamp_landing(species_list, today_iso, f"{DOMAIN}/", media, packs=packs))
+    write_file("svamp/index.html", build_svamp_landing(species_list, today_iso, f"{DOMAIN}/svamp/", media, packs=packs))
     write_file("svamp/arter/index.html", build_species_directory(species_list, today_iso, media))
+    write_file("svamp/korgar/index.html", build_baskets_page(species_list, packs, today_iso, media))
     for sp in species_list:
         write_file(f"svamp/{sp['urlSlug']}/index.html", build_species_page(sp, species_list, today_iso, media))
 
@@ -3915,7 +4783,7 @@ External AI agents do not register accounts, sign in, or log in on behalf of use
 - **Plattform:** iOS (iPhone) + Apple Watch
 - **Antal arter:** {sp_count} svenska svamparter (inkl. karljohan/stensopp, finluden stensopp och rödbrun stensopp; `/svamp/stensopp/` vidarebefordras med 301 till `/svamp/karljohan/`)
 - **Innehållsram:** Artsidorna fokuserar strikt på kännetecken, växtmiljö, säsong (GDD) och förväxlingskontroll — inga recept eller matvärdesbetyg.
-- **Prismodell (synkad mot StoreKit):** Gratis att ladda ner. 5 gratisarter ingår alltid (Blek taggsvamp, Brunsopp, Sandsopp, Frostvaxskivling, Stolt fjällskivling) samt Apple Watch-app med fläckvarning och riktningspil. Engångsköp: {pr['single']} kr (standardart), {pr['rarity']} kr (raritet: Goliatmusseron), {pr['basket']} kr ({pr['basketCount']} temakorgar/regionala paket), {pr['all']} kr (alla {sp_count} arter permanent). Årskort Pro 2027 (engångsköp utan automatisk förnyelse): {pass_llms_txt} (inkl. 5 Svenska Klassiker och krypterad 5×5 km offlinekarta). Inget månadsabonnemang.
+- **Prismodell (synkad mot StoreKit):** Gratis att ladda ner. 5 gratisarter ingår alltid (Blek taggsvamp, Brunsopp, Sandsopp, Frostvaxskivling, Stolt fjällskivling) samt Apple Watch-app med fläckvarning och riktningspil. Engångsköp: {pr['single']} kr (standardart), {pr['rarity']} kr (raritet: Goliatmusseron), {pr['basket']} kr ({pr['basketCount']} temakorgar/regionala paket), {pr['all']} kr (alla {sp_count} arter permanent). Årskort Pro 2027 (engångsköp utan automatisk förnyelse): {pass_llms_txt} (inkl. 5 Svenska Klassiker och 5×5 km offlinekarta som fungerar i flygplansläge). Inget månadsabonnemang.
 - **Integritet:** Inget konto krävs. Privata svampställen delas aldrig.
 - **Säkerhet:** Ät aldrig en svamp du inte med 100 % säkerhet kan identifiera. Vid misstänkt förgiftning ring 112 (Giftinformationscentralen).
 - **Kontakt:** {SUPPORT_EMAIL}
@@ -3950,6 +4818,7 @@ External AI agents do not register accounts, sign in, or log in on behalf of use
         f"{DOMAIN}/",
         f"{DOMAIN}/svamp/",
         f"{DOMAIN}/svamp/arter/",
+        f"{DOMAIN}/svamp/korgar/",
         f"{DOMAIN}/bar/",
         f"{DOMAIN}/blommor/",
         f"{DOMAIN}/pollen/",
