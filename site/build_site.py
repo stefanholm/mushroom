@@ -14,6 +14,12 @@ import shutil
 import subprocess
 
 CATALOG_PATH = "/Users/stefanh/Documents/Svampradar/Svampradar/Models/MushroomCatalog.swift"
+STOREKIT_PATH = "/Users/stefanh/Documents/Svampradar/Svampradar/Svampradar.storekit"
+EARLY_BIRD_END = datetime.date(2027, 3, 31)
+ANNUAL_PASS_REGULAR_PRICE = 249
+SPECIES_ALIASES = {
+    "karljohan": ["Stensopp"],
+}
 ICONS_SRC_DIR = "/Users/stefanh/Projects/mushroom/public/icons"
 XCASSETS_DIR = "/Users/stefanh/Documents/Svampradar/Svampradar/Assets.xcassets"
 SITE_DIR = "/Users/stefanh/Projects/mushroom/site"
@@ -47,7 +53,7 @@ KLASSIKER_SPECIES = {
     "svart-trumpetsvamp",
     "mandelkremla",
 }
-RARITY_SPECIES = {"goliatmusseron", "jattemusseron"}
+RARITY_SPECIES = {"goliatmusseron"}
 
 ICON_ALIASES = {
     "brodticka": ["brodticka", "farsticka", "farticka"],
@@ -79,7 +85,7 @@ FAMILY_APPS = [
     {
         "slug": "svamp",
         "name": "Svampradar",
-        "tab": "Svamp",
+        "tab": "Svampradar",
         "status": "live",
         "accent": "#C8922A",
         "accent_soft": "#F4E7CC",
@@ -89,7 +95,7 @@ FAMILY_APPS = [
     {
         "slug": "bar",
         "name": "Bärradar",
-        "tab": "Bär",
+        "tab": "Bärradar",
         "status": "soon",
         "accent": "#4F7AC2",
         "accent_soft": "#DDE7F5",
@@ -99,7 +105,7 @@ FAMILY_APPS = [
     {
         "slug": "blommor",
         "name": "Blomradar",
-        "tab": "Blommor",
+        "tab": "Blomradar",
         "status": "soon",
         "accent": "#C96580",
         "accent_soft": "#F5DFE5",
@@ -109,7 +115,7 @@ FAMILY_APPS = [
     {
         "slug": "pollen",
         "name": "Pollenradar",
-        "tab": "Pollen",
+        "tab": "Pollenradar",
         "status": "soon",
         "accent": "#D49B38",
         "accent_soft": "#F6E9D2",
@@ -119,7 +125,7 @@ FAMILY_APPS = [
     {
         "slug": "naturapoteket",
         "name": "Svenska Naturapoteket",
-        "tab": "Naturapoteket",
+        "tab": "Örtradar",
         "status": "soon",
         "accent": "#3C8D64",
         "accent_soft": "#DCF0E6",
@@ -249,6 +255,114 @@ def build_media_assets(species_list):
     }
 
 
+def get_storekit_pricing(path: str = STOREKIT_PATH, today: datetime.date = None):
+    today = today or datetime.date.today()
+    data = json.load(open(path, encoding="utf-8"))
+    by_id = {p.get("productID"): int(float(p.get("displayPrice", 0))) for p in data.get("products", [])}
+    for req in ("single.species", "goliatmusseron_solo", "all", "topspots.2027", "blandad_korg_1"):
+        assert req in by_id, f"Saknar StoreKit-produkt '{req}' i {path}"
+    basket_price = by_id["blandad_korg_1"]
+    basket_count = sum(
+        1 for pid, price in by_id.items()
+        if price == basket_price and pid not in ("single.species", "goliatmusseron_solo", "all", "topspots.2027")
+    )
+    pass_eb = by_id["topspots.2027"]
+    pass_reg = ANNUAL_PASS_REGULAR_PRICE
+    eb_active = today <= EARLY_BIRD_END
+    return {
+        "single": by_id["single.species"],
+        "rarity": by_id["goliatmusseron_solo"],
+        "basket": basket_price,
+        "basketCount": basket_count,
+        "all": by_id["all"],
+        "passEb": pass_eb,
+        "passReg": pass_reg,
+        "passCurrent": pass_eb if eb_active else pass_reg,
+        "earlyBirdActive": eb_active,
+    }
+
+
+def species_display_title(sp) -> str:
+    aliases = sp.get("aliases") or []
+    if aliases:
+        return f"{sp['title']} ({', '.join(a.lower() for a in aliases)})"
+    return sp["title"]
+
+
+def species_season_full(sp) -> str:
+    s, e = sp["seasonStart"], sp["seasonEnd"]
+    if s and e:
+        return f"{MONTHS_FULL_SV[s]}–{MONTHS_FULL_SV[e]}"
+    return "året runt"
+
+
+def split_safety_check(sp):
+    raw = (sp.get("safetyCheck") or "").strip()
+    habitat_detail = sp.get("habitatSummary") or ""
+    m_hab = re.search(r"(?:^|\.\s*)Habitat:\s*(.+)$", raw, re.I)
+    if m_hab:
+        habitat_detail = m_hab.group(1).strip().rstrip(".")
+        core = raw[:m_hab.start()].strip().rstrip(".")
+    else:
+        core = raw.rstrip(".")
+
+    sents = [s.strip().rstrip(".") for s in re.split(r"(?<=[.!?])\s+", core) if s.strip()]
+    look_kw = ("skilj", "förväxl", "gift", "oätlig", "bitter", "undvik", "varning", "se upp", "rödlist", "kontroll")
+    traits, lookalikes = [], []
+    for s in sents:
+        if any(k in s.lower() for k in look_kw):
+            lookalikes.append(s)
+        else:
+            traits.append(s)
+
+    traits_txt = (". ".join(traits) + ".") if traits else (core + "." if core else sp["habitatSummary"])
+    look_txt = (". ".join(lookalikes) + ".") if lookalikes else (
+        f"Kontrollera alltid {sp['title'].lower()}s kännetecken mot närstående arter före eventuell användning."
+    )
+    return traits_txt, look_txt, habitat_detail
+
+
+def build_species_answer_text(sp) -> str:
+    disp = species_display_title(sp)
+    region_lc = sp["regionLabel"].lower()
+    region_phrase = "hela Sverige" if region_lc == "hela sverige" else f"främst {region_lc}"
+    hab = (sp.get("habitatSummary") or "").strip().rstrip(".")
+    hab_lc = hab[0].lower() + hab[1:] if hab else "lämplig skogsmark"
+    season_full = species_season_full(sp)
+    safety_lc = sp["safetyLabel"].lower()
+    _, look_txt, _ = split_safety_check(sp)
+    return (
+        f"{disp} ({sp['scientific']}) växer i {region_phrase} med fokus på {hab_lc}. "
+        f"Säsongen pågår normalt {season_full} (GDD {int(sp['gddMin'])}–{int(sp['gddMax'])}). "
+        f"Arten klassas som {safety_lc} i Svampradar. {look_txt}"
+    )
+
+
+def pick_related_species(sp, all_species, limit: int = 6):
+    my_genus = (sp.get("scientific") or "").split(" ")[0].lower()
+    my_hab = species_habitat_key(sp)
+    my_check = (sp.get("safetyCheck") or "").lower()
+    scored = []
+    for other in all_species:
+        if other["id"] == sp["id"]:
+            continue
+        score = 0
+        other_genus = (other.get("scientific") or "").split(" ")[0].lower()
+        if my_genus and other_genus == my_genus:
+            score += 50
+        if other["title"].lower() in my_check or sp["title"].lower() in (other.get("safetyCheck") or "").lower():
+            score += 45
+        if species_habitat_key(other) == my_hab:
+            score += 15
+        if other["regionKey"] == sp["regionKey"]:
+            score += 10
+        if in_season(other, sp["seasonStart"]) or in_season(other, sp["seasonEnd"]):
+            score += 8
+        scored.append((-score, other["title"].lower(), other))
+    scored.sort(key=lambda t: (t[0], t[1]))
+    return [t[2] for t in scored[:limit]]
+
+
 def parse_catalog(path: str):
     text = open(path, encoding="utf-8").read()
     enum_m = re.search(r"enum\s+MushroomSpecies\s*:[^{]+\{(.*?)\n\s*var\s+id:", text, re.S)
@@ -310,6 +424,7 @@ def parse_catalog(path: str):
         safety_key = enum_field("safety")
         safety_label, safety_css = SAFETY_LABELS.get(safety_key, ("Kontrollera kännetecken", "mid"))
 
+        pr = get_storekit_pricing()
         if slug in FREE_SPECIES:
             tier_label = "Ingår gratis"
             tier_css = "free"
@@ -317,15 +432,16 @@ def parse_catalog(path: str):
             tier_label = "Svenska Klassiker (Årskort Pro / korg)"
             tier_css = "klassiker"
         elif slug in RARITY_SPECIES:
-            tier_label = "Raritet (79 kr / Alla arter)"
+            tier_label = f"Raritet ({pr['rarity']} kr / Alla arter)"
             tier_css = "rarity"
         else:
-            tier_label = "Enkelart (39 kr) / Korg / Alla arter"
+            tier_label = f"Enkelart ({pr['single']} kr) / Korg / Alla arter"
             tier_css = "pack"
 
         profiles[slug] = {
             "id": slug,
             "title": str_field("title") or slug.replace("-", " ").title(),
+            "aliases": SPECIES_ALIASES.get(slug, []),
             "scientific": str_field("scientific"),
             "regionKey": region_key,
             "regionLabel": REGION_LABELS.get(region_key, "Sverige"),
@@ -346,7 +462,7 @@ def parse_catalog(path: str):
         }
 
     ordered = [profiles[case_map[k]] for k in case_order if case_map[k] in profiles]
-    assert len(ordered) >= 61, f"Förväntade minst 61 arter ur MushroomCatalog.swift, hittade {len(ordered)}"
+    assert len(ordered) == 55, f"Förväntade exakt 55 arter ur MushroomCatalog.swift, hittade {len(ordered)}"
     ordered.sort(key=lambda x: x["title"].lower())
     return ordered
 
@@ -510,48 +626,50 @@ a:hover { color: var(--forest); }
 .hero-lead {
   font-size: 1.12rem; color: rgba(255,253,248,0.88); max-width: 54ch; margin: 0 0 26px;
 }
-.cta-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 20px; }
+.cta-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 14px; }
 .btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
-  padding: 14px 24px; border-radius: 14px; font-weight: 700; font-size: 1rem;
+  display: inline-flex; align-items: center; justify-content: center; gap: 9px;
+  padding: 13px 22px; border-radius: 13px; font-weight: 700; font-size: 0.98rem;
   text-decoration: none; cursor: pointer; border: none;
-  transition: transform 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, background 0.16s ease, border-color 0.16s ease;
 }
-.btn:hover { transform: translateY(-2px); }
+.btn:hover { transform: translateY(-1.5px); }
 .btn-primary {
-  background: linear-gradient(135deg, var(--accent-hi), var(--accent));
-  color: #13221A; box-shadow: 0 12px 28px rgba(0,0,0,0.32);
+  background: linear-gradient(180deg, #F5CB74 0%, #DCA33E 100%);
+  color: #13221A;
+  box-shadow: 0 10px 26px rgba(0,0,0,0.34), inset 0 1px 0 rgba(255,255,255,0.42);
 }
-.btn-primary:hover { color: #13221A; }
+.btn-primary:hover { color: #13221A; box-shadow: 0 14px 30px rgba(0,0,0,0.42), inset 0 1px 0 rgba(255,255,255,0.5); }
+.btn-primary svg { width: 17px; height: 17px; fill: currentColor; margin-top: -2px; }
 .btn-ghost {
-  background: rgba(255,255,255,0.10); color: #FFFDF8;
-  border: 1px solid rgba(255,255,255,0.24); backdrop-filter: blur(8px);
+  background: rgba(11, 22, 16, 0.56); color: #FFFDF8;
+  border: 1px solid rgba(255,255,255,0.22); backdrop-filter: blur(12px);
+  box-shadow: 0 8px 20px rgba(0,0,0,0.22);
 }
-.btn-ghost:hover { color: #fff; background: rgba(255,255,255,0.18); }
+.btn-ghost:hover { color: #fff; background: rgba(18, 34, 25, 0.78); border-color: rgba(243,196,107,0.52); }
 .hero-micro {
-  font-size: 0.87rem; color: rgba(255,253,248,0.78); display: flex; flex-wrap: wrap; gap: 14px;
+  font-size: 0.85rem; color: rgba(255,253,248,0.82);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px;
+  margin: 0 0 22px;
 }
-.hero-micro a { color: #F7DA96; }
-.heatmap-hint {
-  margin-top: 16px; display: inline-flex; align-items: center; gap: 8px;
-  font-size: 0.8rem; color: rgba(247,218,150,0.92);
-  background: rgba(0,0,0,0.28); padding: 6px 13px; border-radius: 999px;
-  cursor: pointer; border: 1px solid rgba(230,184,92,0.28); backdrop-filter: blur(8px);
-}
+.hero-micro .chk { color: #7ED99A; font-weight: 700; margin-right: 4px; }
+.hero-micro a { color: #F7DA96; text-underline-offset: 3px; }
+.hero-micro a:hover { color: #fff; }
 
 /* Floating species strip inside Hero */
 .hero-species-strip {
-  display: flex; align-items: center; gap: 10px; margin-top: 22px; flex-wrap: wrap;
+  display: flex; align-items: center; gap: 7px; margin-top: 0; flex-wrap: wrap;
 }
 .hero-pin-chip {
-  display: inline-flex; align-items: center; gap: 7px;
-  background: rgba(17, 32, 24, 0.72); border: 1px solid rgba(255,255,255,0.16);
-  border-radius: 999px; padding: 5px 12px 5px 6px;
-  color: #FFFDF8; text-decoration: none; font-size: 0.82rem; font-weight: 600;
-  backdrop-filter: blur(10px); transition: border-color 0.16s, transform 0.16s;
+  display: inline-flex; align-items: center; gap: 6px;
+  background: rgba(11, 22, 16, 0.68); border: 1px solid rgba(255,255,255,0.16);
+  border-radius: 999px; padding: 4px 11px 4px 5px;
+  color: #FFFDF8; text-decoration: none; font-size: 0.79rem; font-weight: 600;
+  backdrop-filter: blur(12px); box-shadow: 0 4px 14px rgba(0,0,0,0.24);
+  transition: border-color 0.16s, background 0.16s, transform 0.16s;
 }
-.hero-pin-chip:hover { border-color: var(--accent-hi); color: #FFFDF8; transform: translateY(-2px); }
-.hero-pin-chip img { width: 28px; height: 28px; object-fit: contain; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.45)); }
+.hero-pin-chip:hover { border-color: rgba(243,196,107,0.72); background: rgba(18, 34, 25, 0.86); color: #FFFDF8; transform: translateY(-1.5px); }
+.hero-pin-chip img { width: 22px; height: 22px; object-fit: contain; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.45)); }
 
 /* iPhone mockup */
 .phone-col { display: flex; flex-direction: column; align-items: center; gap: 14px; }
@@ -865,22 +983,49 @@ def portrait_subtle_html(src="/assets/backdrops/hero-svamp.webp", alt="Svensk sv
 
 def nav_html(active_slug: str, media) -> str:
     tabs = []
-    for app in FAMILY_APPS:
-        cls = "family-tab active" if app["slug"] == active_slug else "family-tab"
-        pill = '<span class="soon-pill">snart</span>' if app["status"] == "soon" else ""
+    for idx, app in enumerate(FAMILY_APPS):
+        is_active = app["slug"] == active_slug
+        is_soon = app["status"] == "soon"
+        cls = "family-tab active" if is_active else ("family-tab is-soon" if is_soon else "family-tab")
+        dot_color = app.get("accent", "#E6B85C")
+        dot = f'<span class="tab-dot" style="background:{dot_color}"></span>' if not is_active else '<span class="tab-live"></span>'
+        title_attr = ' title="Kommer snart i Naturradar-familjen"' if is_soon else ''
         href = f'/{app["slug"]}/'
-        tabs.append(f'<a class="{cls}" href="{href}">{esc(app["tab"])}{pill}</a>')
+        if idx == 1:
+            tabs.append('<span class="tabs-sep" aria-hidden="true"></span>')
+        tabs.append(f'<a class="{cls}" href="{href}"{title_attr}>{dot}<span>{esc(app["tab"])}</span></a>')
     brand_icon = (
-        '<img class="brand-img" src="/assets/brand/appicon.webp" width="34" height="34" alt="Naturradar ikon">'
-        if media["hasAppIcon"]
-        else '<span class="brand-img" style="display:grid;place-items:center;background:#C8922A;color:#13221A;">◉</span>'
+        '<span class="brand-emblem" aria-hidden="true">'
+        '<svg viewBox="0 0 40 40" width="36" height="36" fill="none" xmlns="http://www.w3.org/2000/svg">'
+        '<defs>'
+        '<linearGradient id="nrPlate" x1="2" y1="2" x2="38" y2="38" gradientUnits="userSpaceOnUse">'
+        '<stop offset="0%" stop-color="#193325"/><stop offset="100%" stop-color="#0B1610"/>'
+        '</linearGradient>'
+        '<linearGradient id="nrBrass" x1="8" y1="6" x2="32" y2="34" gradientUnits="userSpaceOnUse">'
+        '<stop offset="0%" stop-color="#F6D88F"/><stop offset="100%" stop-color="#C68E28"/>'
+        '</linearGradient>'
+        '</defs>'
+        '<rect x="1" y="1" width="38" height="38" rx="10.5" fill="url(#nrPlate)" stroke="url(#nrBrass)" stroke-opacity="0.52" stroke-width="1.2"/>'
+        '<circle cx="20" cy="20" r="13" stroke="#E6B85C" stroke-opacity="0.22" stroke-width="0.9"/>'
+        '<circle cx="20" cy="20" r="8.2" stroke="#E6B85C" stroke-opacity="0.16" stroke-width="0.8" stroke-dasharray="2 2.4"/>'
+        '<path d="M20 7.2V11.2M20 28.8V32.8M7.2 20H11.2M28.8 20H32.8" stroke="#E6B85C" stroke-opacity="0.34" stroke-width="1" stroke-linecap="round"/>'
+        '<path d="M20 11.2C22.4 14.3 22.4 17.6 20 19.7C17.6 17.6 17.6 14.3 20 11.2Z" fill="url(#nrBrass)"/>'
+        '<path d="M28.8 20C25.7 22.4 22.4 22.4 20.3 20C22.4 17.6 25.7 17.6 28.8 20Z" fill="#5DB882" fill-opacity="0.92"/>'
+        '<path d="M20 28.8C17.6 25.7 17.6 22.4 20 20.3C22.4 22.4 22.4 25.7 20 28.8Z" fill="#74A9E2" fill-opacity="0.88"/>'
+        '<path d="M11.2 20C14.3 17.6 17.6 17.6 19.7 20C17.6 22.4 14.3 22.4 11.2 20Z" fill="#EFE4C8" fill-opacity="0.92"/>'
+        '<circle cx="20" cy="20" r="2.2" fill="#0E1E15" stroke="#F4D078" stroke-width="1.2"/>'
+        '</svg>'
+        '</span>'
     )
     return f"""
 <header class="site-nav">
   <div class="wrap nav-inner">
     <a class="brand" href="/">
       {brand_icon}
-      <span>Naturradar</span>
+      <span class="brand-text">
+        <span class="brand-name">Naturradar</span>
+        <span class="brand-sub">Naturplattform</span>
+      </span>
     </a>
     <nav class="family-tabs" aria-label="App-familjen Naturradar">
       {"".join(tabs)}
@@ -993,19 +1138,55 @@ def layout_html(*, title: str, desc: str, canonical: str, active_slug: str, body
 {footer_html(today_iso, sp_count)}
 {reveal_js}
 {extra_script}
+<script defer src="/assets/mosquitoes.js?v=22"></script>
 </body>
 </html>"""
 
 
+HABITAT_BGS = {
+    "gran":       ("hab-gran.jpg",        "/assets/bg/bg-hero.jpg"),
+    "tallhed":    ("hab-tallhed.jpg",     "/assets/bg/bg-geodata.jpg"),
+    "adellov":    ("hab-adellov.jpg",     "/assets/bg/bg-familjen.jpg"),
+    "bjork":      ("hab-bjork-bland.jpg", "/assets/bg/bg-features.jpg"),
+    "ang":        ("hab-ang-bryn.jpg",    "/assets/bg/bg-community.jpg"),
+    "ved":        ("hab-ved-stubbe.jpg",  "/assets/bg/bg-watch.jpg"),
+}
+
+def species_habitat_key(sp) -> str:
+    if isinstance(sp, str):
+        text = sp.lower()
+    else:
+        text = f"{sp.get('id','')} {sp.get('title','')} {sp.get('habitatSummary','')}".lower()
+    if any(k in text for k in ("stubb", "låg", "död ved", "murken", "vedlev", "trädstam", "ticka", "ostronmussling", "vinterskivling", "tofsskivling", "koralltagg")):
+        return "ved"
+    if any(k in text for k in ("äng", "betesmark", "gräsmark", "gräsmatta", "park", "trädgård", "hagmark", "hage", "vägkant", "skogsbryn", "champinjon", "nejlikbrosk", "fjällskivling", "vårmusseron", "röksvamp", "bläcksvamp")):
+        return "ang"
+    if any(k in text for k in ("tallhed", "sandtall", "sandig tall", "renlav", "ljung", "tallskog", "under tall", "goliat", "sandsopp", "smörsopp", "tallblodriska", "grynsopp", "streckmusseron")):
+        return "tallhed"
+    if any(k in text for k in ("bokskog", "ekskog", "ädellöv", "hassel", "bok ", " ek ", "lind", "avenbok", "kalkrik löv", "svart trumpet", "kruskantarell", "lövskog")):
+        return "adellov"
+    if any(k in text for k in ("björk", "asp", "blandskog", "sälg", "strävsopp", "björksopp", "tegelsopp", "aspsopp")):
+        return "bjork"
+    return "gran"
+
+def species_card_bg(sp) -> str:
+    key = species_habitat_key(sp)
+    fname, fallback = HABITAT_BGS[key]
+    if (_P(__file__).parent / "assets" / "habitats" / fname).exists():
+        return f"/assets/habitats/{fname}"
+    return fallback
+
+
 def species_card_html(sp, media, extra_tags=False) -> str:
     icon_url = media["icons"].get(sp["id"], "")
+    card_bg = species_card_bg(sp)
     img = (
         f'<img src="{icon_url}" width="52" height="52" loading="lazy" decoding="async" alt="{esc(sp["title"])} ikon">'
         if icon_url else "🍄"
     )
     reg_tag = f'<span class="tag">{esc(sp["regionLabel"])}</span>' if extra_tags else ""
     free_tag = '<span class="tag free">Gratis</span>' if sp["isFree"] else ""
-    return f"""<a class="sp-card" href="/svamp/{sp['id']}/" data-name="{esc((sp['title'] + ' ' + sp['scientific']).lower())}" data-free="{1 if sp['isFree'] else 0}" data-safe="{1 if sp['safetyCss'] == 'safe' else 0}" data-start="{sp['seasonStart']}" data-end="{sp['seasonEnd']}">
+    return f"""<a class="sp-card" style="--card-bg:url('{card_bg}')" href="/svamp/{sp['id']}/" data-name="{esc((sp['title'] + ' ' + sp['scientific']).lower())}" data-free="{1 if sp['isFree'] else 0}" data-safe="{1 if sp['safetyCss'] == 'safe' else 0}" data-start="{sp['seasonStart']}" data-end="{sp['seasonEnd']}">
   <div class="sp-thumb">{img}</div>
   <div class="sp-meta">
     <div class="sp-title">{esc(sp['title'])}</div>
@@ -1028,7 +1209,6 @@ LANDING_JS = """
   const hv = document.getElementById('heroVideo');
   if (hv) { hv.muted = true; const pr = hv.play(); if (pr && pr.catch) pr.catch(() => {}); }
   const canvas = document.getElementById('heatmapCanvas');
-  const hint = document.getElementById('heatmapHint');
   if (canvas && hero) {
     const ctx = canvas.getContext('2d');
     const spots = [
@@ -1056,17 +1236,19 @@ LANDING_JS = """
     hero.addEventListener('mouseenter', () => hero.classList.add('sharp'));
     hero.addEventListener('mouseleave', () => { if (window.scrollY < 40) hero.classList.remove('sharp'); });
     window.addEventListener('scroll', () => { hero.classList.toggle('sharp', window.scrollY > 35); }, { passive: true });
-    if (hint) hint.addEventListener('click', () => hero.classList.toggle('sharp'));
   }
 
-  // 2. Interaktiva skärmdumpar i iPhone-ramen (om screenshots lagts in)
+  // 2. Interaktiva flikar i iPhone-ramen (Live-demo + skärmdumpar)
   document.querySelectorAll('.screen-tab').forEach(tab => {
     tab.addEventListener('click', () => {
       document.querySelectorAll('.screen-tab').forEach(b => b.classList.remove('active'));
-      document.querySelectorAll('.phone-real-img').forEach(im => im.classList.remove('active'));
+      document.querySelectorAll('.phone-pane, .phone-real-img').forEach(el => el.classList.remove('active'));
       tab.classList.add('active');
       const target = document.getElementById(tab.dataset.target);
       if (target) target.classList.add('active');
+      if (tab.dataset.target === 'ph-live-demo' && window.__nrLiveDemoResize) {
+        setTimeout(window.__nrLiveDemoResize, 60);
+      }
     });
   });
 
@@ -1085,8 +1267,10 @@ LANDING_JS = """
   function renderCalendar(list, m){
     if (!calGrid) return;
     const active = list.filter(sp => inMonth(sp, m));
+    const cardBgs = ['/assets/bg/bg-hero.jpg','/assets/bg/bg-features.jpg','/assets/bg/bg-geodata.jpg','/assets/bg/bg-community.jpg','/assets/bg/bg-familjen.jpg','/assets/bg/bg-watch.jpg','/assets/bg/bg-download.jpg'];
+    const pickBg = id => (window.__NR_HABITAT_MAP && window.__NR_HABITAT_MAP[id]) || cardBgs[Array.from(id).reduce((s,c)=>s+c.charCodeAt(0),0) % cardBgs.length];
     calGrid.innerHTML = active.slice(0, 12).map(sp => `
-      <a class="sp-card" href="/svamp/${sp.id}/">
+      <a class="sp-card" style="--card-bg:url('${pickBg(sp.id)}')" href="/svamp/${sp.id}/">
         <div class="sp-thumb">${sp.iconUrl ? '<img src="'+sp.iconUrl+'" width="52" height="52" loading="lazy" alt="'+sp.title+' ikon">' : '🍄'}</div>
         <div class="sp-meta">
           <div class="sp-title">${sp.title}</div>
@@ -1151,64 +1335,629 @@ LANDING_JS = """
 
 
 def build_phone_mockup(media) -> str:
-    screens = media["screens"]
-    ordered = [
-        ("screen-map", "Karta"),
-        ("screen-rain", "Nederbörd"),
-        ("screen-species", "Artkort"),
+    free_chips_spec = [
+        ("brunsopp", "Brunsopp", "Äldre tall- och granskog nära mossa och blåbärsris."),
+        ("blek-taggsvamp", "Blek taggsvamp", "Mossig barr- och blandskog på frisk, gärna kalkrik mark."),
+        ("sandsopp", "Sandsopp", "Sandig tallhed och gles tallskog med lavar."),
+        ("frostvaxing", "Frostvaxing", "Sen höst i mossig tallskog efter de första frostnätterna."),
+        ("stolt-fjallskivling", "Stolt fjällskivling", "Skogsbryn, gläntor och ljusa bryn intill löv- och blandskog."),
     ]
-    present = [(k, lbl, screens[k]) for k, lbl in ordered if k in screens]
-    if present:
-        imgs = "".join(
-            f'<img id="ph-{k}" class="phone-real-img{" active" if idx == 0 else ""}" src="{url}" alt="Svampradar iPhone-skärmdump – {lbl}">'
-            for idx, (k, lbl, url) in enumerate(present)
-        )
-        tabs = ""
-        if len(present) > 1:
-            tabs = '<div class="screen-tabs">' + "".join(
-                f'<button type="button" class="screen-tab{" active" if idx == 0 else ""}" data-target="ph-{k}">{lbl}</button>'
-                for idx, (k, lbl, _) in enumerate(present)
-            ) + "</div>"
-        return f"""<div class="phone-col">
-  <div class="phone-frame"><div class="phone-screen" style="padding:0;">{imgs}</div></div>
-  {tabs}
-</div>"""
+    free_ids = [s for s, _, _ in free_chips_spec]
+    icon_map = {slug: media["icons"].get(slug, "") for slug in free_ids}
+    bio_map = {slug: bio for slug, _, bio in free_chips_spec}
+    label_map = {slug: lbl for slug, lbl, _ in free_chips_spec}
+    total_sp = len(media.get("icons", {})) or 55
 
-    # Fallback-mockup med riktiga svamp-PNG/WebP-pins på stiliserad Sverigekarta
-    pins_spec = [
-        ("kantarell", "30%", "42%", "0s"),
-        ("karljohan", "45%", "54%", "0.8s"),
-        ("blek-taggsvamp", "60%", "36%", "1.4s"),
-        ("trattkantarell", "70%", "52%", "2.1s"),
-    ]
-    pin_imgs = ""
-    for slug, top, left, delay in pins_spec:
-        u = media["icons"].get(slug)
-        if u:
-            pin_imgs += f'<img class="phone-pin-img" src="{u}" style="top:{top};left:{left};animation-delay:{delay};" alt="{slug}">'
+    dock_html = (
+        '<button type="button" class="nr-dock-btn is-active" data-sp="all5" '
+        'data-label="Alla 5 gratisarter" title="Alla 5 gratisarter">'
+        '<span class="nr-dock-all">5</span></button>'
+    )
+    for slug, lbl, _ in free_chips_spec:
+        ic = icon_map.get(slug, "")
+        ic_tag = f'<img src="{ic}" alt="{esc(lbl)}" width="26" height="26">' if ic else ""
+        dock_html += (
+            f'<button type="button" class="nr-dock-btn" data-sp="{slug}" '
+            f'data-label="{esc(lbl)}" title="{esc(lbl)}">{ic_tag}</button>'
+        )
+    dock_html += (
+        f'<button type="button" class="nr-dock-btn is-more" id="nrMoreSpecies" '
+        f'title="Fler arter i iPhone-appen" aria-label="Lås upp alla {total_sp} arter">'
+        f'<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">'
+        f'<path d="M11 7V5a3 3 0 0 0-6 0v2H4v6h8V7h-1zm-4.5-2a1.5 1.5 0 0 1 3 0v2h-3V5z"/></svg></button>'
+    )
+
+    icons_json = json.dumps(icon_map, ensure_ascii=False)
+    bio_json = json.dumps(bio_map, ensure_ascii=False)
+    labels_json = json.dumps(label_map, ensure_ascii=False)
+    free_ids_json = json.dumps(free_ids, ensure_ascii=False)
+
+    demo_css = """
+<style>
+.nr-demo-wrap { position:absolute; inset:0; width:100%; height:100%; background:#5E92B2; font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',sans-serif; user-select:none; }
+#nrDemoMap { position:absolute; inset:0; width:100%; height:100%; }
+#nrDemoMap .maplibregl-ctrl-attrib { font-size:8px; background:rgba(14,24,18,0.48); color:rgba(255,253,248,0.68); padding:1px 5px; border-radius:6px 0 0 0; }
+#nrDemoMap .maplibregl-ctrl-attrib a { color:rgba(247,218,150,0.85); }
+.nr-demo-notch { position:absolute; top:8px; left:50%; transform:translateX(-50%); width:72px; height:18px; background:#090e0b; border-radius:999px; z-index:9; pointer-events:none; }
+.nr-top-edge { position:absolute; top:0; left:0; right:0; height:2.5px; background:linear-gradient(90deg, #C8922A, #F7DA96, #C8922A); z-index:8; opacity:0.95; transition:opacity .25s ease; pointer-events:none; }
+.nr-demo-wrap.is-live .nr-top-edge { opacity:0; }
+.nr-demo-top { position:absolute; top:32px; left:9px; right:9px; z-index:6; display:flex; align-items:center; gap:6px; pointer-events:none; }
+.nr-mode-pill { pointer-events:auto; flex:1; min-width:0; display:flex; align-items:center; justify-content:space-between; gap:5px; background:rgba(15,28,20,0.88); color:#F7DA96; border:1px solid rgba(230,184,92,0.72); border-radius:999px; padding:5px 10px; font-size:10px; font-weight:800; letter-spacing:0.02em; cursor:pointer; box-shadow:0 4px 12px rgba(0,0,0,0.28); backdrop-filter:blur(8px); }
+.nr-mode-left { display:inline-flex; align-items:center; gap:5px; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.nr-mode-pill .nr-dot { width:6px; height:6px; border-radius:50%; background:#7ED99A; flex:0 0 6px; transition:all .2s ease; }
+.nr-mode-pill.is-loading .nr-dot { animation:nrPulse .8s ease-in-out infinite; }
+.nr-mode-pill.is-live .nr-dot { background:#F3C46B; box-shadow:0 0 7px #F3C46B; }
+@keyframes nrPulse { 0%,100%{ opacity:1; transform:scale(1); } 50%{ opacity:0.35; transform:scale(0.75); } }
+.nr-mode-sub { font-size:9px; font-weight:700; color:rgba(255,253,248,0.74); }
+.nr-cap-pill { pointer-events:auto; flex:0 0 auto; display:inline-flex; align-items:center; gap:4px; background:rgba(28,22,10,0.88); color:#F7DA96; border:1px solid rgba(243,196,107,0.62); border-radius:999px; padding:5px 8px; font-size:9.5px; font-weight:800; cursor:pointer; box-shadow:0 4px 12px rgba(0,0,0,0.26); backdrop-filter:blur(8px); }
+.nr-cap-pill:hover { background:rgba(243,196,107,0.22); color:#FFFDF8; }
+.nr-rail { position:absolute; right:9px; top:74px; z-index:6; display:flex; flex-direction:column; gap:6px; }
+.nr-rail-btn { width:32px; height:32px; border-radius:10px; border:1px solid rgba(230,184,92,0.44); background:rgba(15,28,20,0.84); color:#F3C46B; display:grid; place-items:center; cursor:pointer; box-shadow:0 3px 10px rgba(0,0,0,0.28); backdrop-filter:blur(8px); position:relative; transition:all .15s ease; }
+.nr-rail-btn:hover { background:rgba(26,46,34,0.95); border-color:#F7DA96; transform:translateY(-1px); }
+.nr-rail-btn.is-active { background:rgba(243,196,107,0.24); border-color:#F7DA96; color:#FFFDF8; }
+.nr-rail-btn.is-pro::after { content:""; position:absolute; right:4px; top:4px; width:5px; height:5px; border-radius:50%; background:#F3C46B; box-shadow:0 0 4px rgba(243,196,107,0.9); }
+.nr-bottom { position:absolute; left:8px; right:8px; bottom:18px; z-index:6; display:flex; flex-direction:column; align-items:center; gap:5px; }
+.nr-active-sp { background:rgba(13,24,18,0.88); color:#F7DA96; border:1px solid rgba(230,184,92,0.48); border-radius:999px; padding:3px 11px; font-size:10px; font-weight:800; letter-spacing:0.01em; backdrop-filter:blur(8px); box-shadow:0 3px 10px rgba(0,0,0,0.28); white-space:nowrap; }
+.nr-dock { width:100%; display:grid; grid-template-columns:repeat(7, 1fr); gap:4px; padding:5px; background:rgba(13,24,18,0.90); border:1px solid rgba(230,184,92,0.46); border-radius:15px; backdrop-filter:blur(10px); box-shadow:0 6px 18px rgba(0,0,0,0.36); }
+.nr-dock-btn { height:36px; border-radius:10px; border:1px solid transparent; background:rgba(255,255,255,0.04); color:rgba(255,253,248,0.88); display:grid; place-items:center; cursor:pointer; transition:all .15s ease; padding:0; }
+.nr-dock-btn:hover { background:rgba(255,255,255,0.11); }
+.nr-dock-btn img { width:26px; height:26px; object-fit:contain; filter:drop-shadow(0 2px 3px rgba(0,0,0,0.5)); pointer-events:none; }
+.nr-dock-all { width:24px; height:24px; border-radius:50%; display:grid; place-items:center; background:rgba(243,196,107,0.22); border:1px solid rgba(243,196,107,0.70); color:#F7DA96; font-size:11px; font-weight:900; }
+.nr-dock-btn.is-active { background:rgba(243,196,107,0.24); border-color:#F3C46B; }
+.nr-dock-btn.is-active .nr-dock-all { background:#F3C46B; color:#122018; }
+.nr-dock-btn.is-more { color:#F3C46B; border:1px dashed rgba(243,196,107,0.42); background:rgba(243,196,107,0.06); }
+.nr-dock-btn.is-more:hover { background:rgba(243,196,107,0.16); border-color:#F7DA96; }
+.nr-sheet { position:absolute; inset:0; z-index:12; background:rgba(8,15,11,0.68); backdrop-filter:blur(5px); display:none; align-items:flex-end; justify-content:center; padding:12px 10px 18px; }
+.nr-sheet.is-open { display:flex; }
+.nr-sheet-card { width:100%; background:rgba(18,33,24,0.97); border:1px solid rgba(243,196,107,0.68); border-radius:18px; padding:14px 13px 11px; color:#FFFDF8; text-align:center; box-shadow:0 12px 30px rgba(0,0,0,0.55); }
+.nr-sheet-icon { width:44px; height:44px; object-fit:contain; margin:0 auto 6px; display:none; filter:drop-shadow(0 3px 6px rgba(0,0,0,0.45)); }
+.nr-sheet-card h4 { margin:0 0 5px; font-size:13px; color:#F7DA96; }
+.nr-sheet-card p { margin:0 0 11px; font-size:10.8px; line-height:1.45; color:#D5DFD4; }
+.nr-sheet-cta { display:inline-block; width:100%; padding:8px 10px; border-radius:10px; background:linear-gradient(180deg, #F7D483, #DFAA45); color:#112018; font-weight:800; font-size:11.5px; text-decoration:none; margin-bottom:6px; }
+.nr-sheet-close { background:transparent; border:none; color:rgba(255,253,248,0.72); font-size:10.5px; font-weight:700; cursor:pointer; padding:4px 8px; }
+.nr-lock-gate { position:absolute; inset:0; z-index:15; background:rgba(10,18,13,0.92); backdrop-filter:blur(7px); display:none; align-items:center; justify-content:center; padding:16px 13px; }
+.nr-lock-gate.is-open { display:flex; }
+.nr-lock-card { width:100%; background:#14241B; border:1.5px solid rgba(243,196,107,0.78); border-radius:18px; padding:16px 14px; color:#FFFDF8; text-align:center; box-shadow:0 14px 36px rgba(0,0,0,0.65); }
+.nr-lock-card h4 { margin:0 0 6px; font-size:13.5px; color:#F7DA96; }
+.nr-lock-card p { margin:0 0 12px; font-size:10.8px; line-height:1.45; color:#D5DFD4; }
+.nr-lock-refresh { display:inline-block; width:100%; padding:8px 10px; border-radius:10px; background:rgba(255,255,255,0.10); border:1px solid rgba(255,255,255,0.24); color:#FFFDF8; font-weight:700; font-size:11px; cursor:pointer; margin-bottom:7px; }
+.nr-lock-refresh:hover { background:rgba(255,255,255,0.18); }
+.nr-loc-tabs { display:flex; gap:6px; flex-wrap:wrap; justify-content:center; max-width:330px; }
+.nr-loc-btn { padding:5px 10px; border-radius:999px; font-size:0.74rem; font-weight:700; background:rgba(255,255,255,0.10); color:rgba(255,253,248,0.88); border:1px solid rgba(255,255,255,0.20); cursor:pointer; transition:all .15s ease; }
+.nr-loc-btn:hover { border-color:rgba(243,196,107,0.75); color:#fff; }
+.nr-loc-btn.active { background:var(--accent); color:#13221A; border-color:var(--accent-hi); }
+.nr-demo-caption { font-size:0.78rem; color:rgba(245,248,243,0.84); text-align:center; max-width:308px; line-height:1.35; }
+</style>
+"""
+
+    demo_js = """
+<script>
+(function(){
+  const API = 'https://api.naturradar.se';
+  const ICONS = __ICONS_JSON__;
+  const BIOS = __BIO_JSON__;
+  const LABELS = __LABELS_JSON__;
+  const FREE_IDS = __FREE_IDS_JSON__;
+  const TOTAL_SP = __TOTAL_SP__;
+  const LOCKED_ZOOM = 11.5;
+  const MIN_PX_GAP = 72;
+  const MAX_DEMO_PINS = 12;
+  const SESSION_LIMIT_MS = 5 * 60 * 1000;
+  const WORLD_PX = 512 * Math.pow(2, LOCKED_ZOOM);
+
+  const FOREST_REGIONS = [
+    { id: 'sodertorn',  name: 'Södertörn',   lon: 17.87,  lat: 59.175, rain30: '48 mm', rain14: '19 mm' },
+    { id: 'vastkust',   name: 'Västskogen',  lon: 12.24,  lat: 57.66,  rain30: '64 mm', rain14: '27 mm' },
+    { id: 'hoglandet',  name: 'Höglandet',   lon: 14.82,  lat: 56.92,  rain30: '56 mm', rain14: '22 mm' },
+    { id: 'dalarna',    name: 'Dalaskogen',  lon: 15.56,  lat: 60.62,  rain30: '41 mm', rain14: '15 mm' },
+    { id: 'norrskog',   name: 'Norrskogen',  lon: 19.72,  lat: 63.88,  rain30: '36 mm', rain14: '14 mm' },
+  ];
+
+  const EXTRA_FOREST_HUBS = [
+    { regionId: 'sodertorn', name: 'Södertörn',   lon: 17.87, lat: 59.175 },
+    { regionId: 'sodertorn', name: 'Roslagen',    lon: 18.62, lat: 59.78  },
+    { regionId: 'vastkust',  name: 'Västskogen',  lon: 12.16, lat: 57.68  },
+    { regionId: 'vastkust',  name: 'Tiveden',     lon: 14.59, lat: 58.72  },
+    { regionId: 'hoglandet', name: 'Höglandet',   lon: 14.82, lat: 56.92  },
+    { regionId: 'hoglandet', name: 'Söderåsen',   lon: 13.25, lat: 56.03  },
+    { regionId: 'dalarna',   name: 'Dalaskogen',  lon: 15.56, lat: 60.62  },
+    { regionId: 'dalarna',   name: 'Värmland',    lon: 13.52, lat: 59.48  },
+    { regionId: 'norrskog',  name: 'Norrskogen',  lon: 19.72, lat: 63.88  },
+    { regionId: 'norrskog',  name: 'Höga Kusten', lon: 18.32, lat: 62.95  },
+  ];
+
+  const wrap = document.getElementById('ph-live-demo');
+  if (!wrap) return;
+
+  const mapEl = document.getElementById('nrDemoMap');
+  const modeBtn = document.getElementById('nrModeBtn');
+  const modeLbl = document.getElementById('nrModeLabel');
+  const modeSub = document.getElementById('nrModeSub');
+  const activeSpEl = document.getElementById('nrActiveSp');
+  const locTabsEl = document.getElementById('nrLocTabs');
+  const sheet = document.getElementById('nrDemoSheet');
+  const sheetIcon = document.getElementById('nrSheetIcon');
+  const sheetTitle = document.getElementById('nrSheetTitle');
+  const sheetBody = document.getElementById('nrSheetBody');
+  const sheetClose = document.getElementById('nrSheetClose');
+  const lockGate = document.getElementById('nrLockGate');
+  const lockRefresh = document.getElementById('nrLockRefresh');
+
+  let map = null;
+  let initialized = false;
+  let sessionExpired = false;
+  let staticOnly = true;
+  let activeSpecies = 'all5';
+  let currentRegion = FOREST_REGIONS[0];
+  let fetchTimer = null;
+  let reqSeq = 0;
+  let acceptedPins = [];
+  let fetchedRects = [];
+
+  const sessionStart = Date.now();
+  const lockTimer = setTimeout(() => {
+    sessionExpired = true;
+    clearTimeout(fetchTimer);
+    if (lockGate) lockGate.classList.add('is-open');
+  }, SESSION_LIMIT_MS);
+
+  if (lockRefresh) {
+    lockRefresh.addEventListener('click', () => { window.location.reload(); });
+  }
+
+  function openSheet(title, body, iconUrl) {
+    if (sessionExpired) return;
+    sheetTitle.textContent = title;
+    sheetBody.textContent = body;
+    if (iconUrl) {
+      sheetIcon.src = iconUrl;
+      sheetIcon.style.display = 'block';
+    } else {
+      sheetIcon.style.display = 'none';
+    }
+    sheet.classList.add('is-open');
+  }
+  sheetClose.addEventListener('click', () => sheet.classList.remove('is-open'));
+  sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.classList.remove('is-open'); });
+
+  function renderLocationButtons(list) {
+    if (!locTabsEl) return;
+    locTabsEl.innerHTML = '';
+    list.forEach((loc, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'nr-loc-btn' + (idx === 0 ? ' active' : '');
+      btn.textContent = loc.name;
+      btn.addEventListener('click', () => {
+        if (sessionExpired) { if (lockGate) lockGate.classList.add('is-open'); return; }
+        locTabsEl.querySelectorAll('.nr-loc-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        if (!map) return;
+        map.easeTo({ center: [loc.lon, loc.lat], zoom: LOCKED_ZOOM, duration: 600 });
+      });
+      locTabsEl.appendChild(btn);
+    });
+  }
+
+  function buildRegionsForVisitor(geo) {
+    if (geo && geo.country === 'SE' && typeof geo.lat === 'number' && typeof geo.lon === 'number'
+        && geo.lat >= 55.2 && geo.lat <= 69.0 && geo.lon >= 10.8 && geo.lon <= 24.2) {
+      let bestHub = EXTRA_FOREST_HUBS[0], bestD = 1e9;
+      EXTRA_FOREST_HUBS.forEach((h) => {
+        const d = Math.hypot(h.lat - geo.lat, (h.lon - geo.lon) * 0.55);
+        if (d < bestD) { bestD = d; bestHub = h; }
+      });
+      const baseReg = FOREST_REGIONS.find(r => r.id === bestHub.regionId) || FOREST_REGIONS[0];
+      const homeRegion = {
+        id: bestHub.regionId,
+        name: bestHub.name,
+        lon: bestHub.lon,
+        lat: bestHub.lat,
+        rain30: baseReg.rain30,
+        rain14: baseReg.rain14,
+      };
+      const others = FOREST_REGIONS.filter(r => r.id !== bestHub.regionId).slice(0, 4);
+      return [homeRegion, ...others];
+    }
+    return FOREST_REGIONS.slice();
+  }
+
+  async function detectVisitorRegions() {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 900);
+      const res = await fetch(API + '/api/v1/web-preview/geo', { signal: ctrl.signal });
+      clearTimeout(t);
+      if (!res.ok) return FOREST_REGIONS.slice();
+      const geo = await res.json();
+      return buildRegionsForVisitor(geo);
+    } catch (e) {
+      return FOREST_REGIONS.slice();
+    }
+  }
+
+  function toWorldPx(lon, lat) {
+    const x = ((lon + 180) / 360) * WORLD_PX;
+    const sin = Math.sin(lat * Math.PI / 180);
+    const y = (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * WORLD_PX;
+    return [x, y];
+  }
+
+  function viewportCovered(b) {
+    const w = b.getWest(), s = b.getSouth(), e = b.getEast(), n = b.getNorth();
+    return fetchedRects.some(r => w >= r.w && s >= r.s && e <= r.e && n <= r.n);
+  }
+
+  function registerIcon(slug, url) {
+    return new Promise((resolve) => {
+      if (!url || !map || map.hasImage(slug)) return resolve();
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          const size = 96;
+          const c = document.createElement('canvas');
+          c.width = size; c.height = size;
+          const ctx = c.getContext('2d');
+          ctx.shadowColor = 'rgba(10, 18, 13, 0.68)';
+          ctx.shadowBlur = 7;
+          ctx.shadowOffsetY = 3;
+          const pad = 8;
+          ctx.drawImage(img, pad, pad, size - pad * 2, size - pad * 2);
+          const data = ctx.getImageData(0, 0, size, size);
+          if (!map.hasImage(slug)) {
+            map.addImage(slug, { width: size, height: size, data: data.data }, { pixelRatio: 2 });
+          }
+        } catch (e) {}
+        resolve();
+      };
+      img.onerror = () => resolve();
+      img.src = url;
+    });
+  }
+
+  function syncGeoJson() {
+    if (!map) return;
+    const src = map.getSource('nr-pins');
+    if (!src) return;
+    src.setData({
+      type: 'FeatureCollection',
+      features: acceptedPins.map(h => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [h.lon, h.lat] },
+        properties: {
+          species: h.species,
+          label: h.label || LABELS[h.species] || h.species,
+          score: h.score || 0
+        }
+      }))
+    });
+    updateVisibleCount();
+  }
+
+  function updateVisibleCount() {
+    if (!map) return;
+    const b = map.getBounds();
+    const w = b.getWest(), s = b.getSouth(), e = b.getEast(), n = b.getNorth();
+    let vis = 0;
+    for (let i = 0; i < acceptedPins.length; i++) {
+      const p = acceptedPins[i];
+      if (p.lon >= w && p.lon <= e && p.lat >= s && p.lat <= n) vis++;
+    }
+    modeSub.textContent = vis > 0 ? (vis + ' i bild') : (staticOnly ? 'Skogsregion' : 'Vilande');
+  }
+
+  function mergePinsDeterministically(incoming) {
+    const gap2 = MIN_PX_GAP * MIN_PX_GAP;
+    const bySp = {};
+    for (let i = 0; i < incoming.length; i++) {
+      const k = incoming[i].species || 'x';
+      (bySp[k] || (bySp[k] = [])).push(incoming[i]);
+    }
+    const queues = Object.values(bySp).map(arr =>
+      arr.sort((a, b) => (b.score - a.score) || (a.lat - b.lat) || (a.lon - b.lon))
+    );
+    const sorted = [];
+    for (let idx = 0, alive = true; alive; idx++) {
+      alive = false;
+      for (let q = 0; q < queues.length; q++) {
+        if (idx < queues[q].length) { sorted.push(queues[q][idx]); alive = true; }
+      }
+    }
+    let added = 0;
+    for (let i = 0; i < sorted.length; i++) {
+      if (acceptedPins.length >= MAX_DEMO_PINS) break;
+      const cand = sorted[i];
+      const [cx, cy] = toWorldPx(cand.lon, cand.lat);
+      let collides = false;
+      for (let j = 0; j < acceptedPins.length; j++) {
+        const dx = cx - acceptedPins[j]._x;
+        const dy = cy - acceptedPins[j]._y;
+        if (dx * dx + dy * dy < gap2) { collides = true; break; }
+      }
+      if (!collides) {
+        acceptedPins.push({
+          lon: cand.lon,
+          lat: cand.lat,
+          species: cand.species,
+          label: cand.label,
+          score: cand.score,
+          _x: cx,
+          _y: cy
+        });
+        added++;
+      }
+    }
+    return added;
+  }
+
+  function pruneOffscreenCache(b, tight) {
+    const pad = tight ? 0.05 : 0.85;
+    const dLon = (b.getEast() - b.getWest()) * pad;
+    const dLat = (b.getNorth() - b.getSouth()) * pad;
+    const kw = b.getWest() - dLon, ke = b.getEast() + dLon;
+    const ks = b.getSouth() - dLat, kn = b.getNorth() + dLat;
+    const before = acceptedPins.length;
+    acceptedPins = acceptedPins.filter(p => p.lon >= kw && p.lon <= ke && p.lat >= ks && p.lat <= kn);
+    fetchedRects = fetchedRects.filter(r => r.w >= kw && r.e <= ke && r.s >= ks && r.n <= kn);
+    return acceptedPins.length !== before;
+  }
+
+  async function loadPins(forceReset) {
+    if (!map || sessionExpired || !map.getSource('nr-pins')) return;
+    if (forceReset) {
+      acceptedPins = [];
+      fetchedRects = [];
+    }
+    const b = map.getBounds();
+    if (!forceReset && viewportCovered(b)) {
+      updateVisibleCount();
+      return;
+    }
+    const mySeq = ++reqSeq;
+    const dLon = (b.getEast() - b.getWest()) * 0.15;
+    const dLat = (b.getNorth() - b.getSouth()) * 0.15;
+    const rect = {
+      w: Math.max(10.5, b.getWest() - dLon),
+      s: Math.max(55.0, b.getSouth() - dLat),
+      e: Math.min(24.5, b.getEast() + dLon),
+      n: Math.min(69.5, b.getNorth() + dLat),
+    };
+    const bbox = [rect.w.toFixed(4), rect.s.toFixed(4), rect.e.toFixed(4), rect.n.toFixed(4)].join(',');
+    const spParam = activeSpecies === 'all5' ? FREE_IDS.join(',') : activeSpecies;
+    modeBtn.classList.add('is-loading');
+    try {
+      const url = API + '/api/v1/web-preview/hotspots?species=' + encodeURIComponent(spParam)
+        + '&bbox=' + encodeURIComponent(bbox) + '&static=' + (staticOnly ? '1' : '0') + '&maxP=18';
+      const res = await fetch(url);
+      if (mySeq !== reqSeq || sessionExpired) return;
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      const list = Array.isArray(data.hotspots) ? data.hotspots : [];
+      let pruned = false;
+      if (!forceReset) {
+        const curB = map.getBounds();
+        pruned = pruneOffscreenCache(curB, false);
+        if (acceptedPins.length >= Math.floor(MAX_DEMO_PINS * 0.70)) {
+          pruned = pruneOffscreenCache(curB, true) || pruned;
+        }
+      }
+      const added = mergePinsDeterministically(list);
+      if (acceptedPins.length < MAX_DEMO_PINS) {
+        fetchedRects.push(rect);
+        if (fetchedRects.length > 24) fetchedRects.shift();
+      }
+      if (forceReset || pruned || added > 0) {
+        syncGeoJson();
+      } else {
+        updateVisibleCount();
+      }
+    } catch (e) {
+      if (mySeq !== reqSeq || sessionExpired) return;
+      modeSub.textContent = 'Panorera';
+    } finally {
+      if (mySeq === reqSeq) modeBtn.classList.remove('is-loading');
+    }
+  }
+
+  function scheduleLoad(ms, forceReset) {
+    if (sessionExpired) return;
+    clearTimeout(fetchTimer);
+    fetchTimer = setTimeout(() => loadPins(!!forceReset), ms);
+  }
+
+  function updateModeUI() {
+    wrap.classList.toggle('is-live', !staticOnly);
+    modeBtn.classList.toggle('is-live', !staticOnly);
+    modeLbl.textContent = staticOnly ? 'HABITAT-LÄGE' : 'LIVE IDAG';
+  }
+
+  modeBtn.addEventListener('click', () => {
+    if (sessionExpired) { if (lockGate) lockGate.classList.add('is-open'); return; }
+    staticOnly = !staticOnly;
+    updateModeUI();
+    scheduleLoad(20, true);
+  });
+
+  document.getElementById('nrCapPill').addEventListener('click', () => {
+    openSheet(
+      'Topp 50 % dolda i webb-demon',
+      'På webben döljs de 50 % starkaste träffarna. Ladda ner iPhone-appen med 7 dagars gratisversion för full karta, skogs-GPS och fler träffar.',
+      ICONS[activeSpecies] || ICONS['brunsopp'] || ''
+    );
+  });
+
+  document.getElementById('nrProZoom').addEventListener('click', () => openSheet('10 m skogszoom i appen', 'Webb-demon visar en begränsad regionvy. I iPhone-appen (7 dagars gratisversion) kan du zooma in till 10 m skogsbestånd med skogs-GPS.'));
+  document.getElementById('nrProRain').addEventListener('click', () => openSheet('SMHI Regnhistorik (i appen)', 'Följ ackumulerat regn (14–42 dagar) och väderläge direkt i Svampradar på iPhone.'));
+  document.getElementById('nrProOffline').addEventListener('click', () => openSheet('Offline-karta 5×5 km', 'Spara din hemmaskog krypterat på iPhone så kartan och svampställena fungerar utan mobiltäckning.'));
+  document.getElementById('nrProGold').addEventListener('click', () => openSheet('Topp 50 % & Guldglitter', 'De bästa fyndzonerna döljs på webben. Testa 7 dagars gratisversion i iPhone-appen för full träffbild.'));
+  document.getElementById('nrMoreSpecies').addEventListener('click', () => openSheet(
+    'Alla ' + TOTAL_SP + ' svamparter i appen',
+    'Webb-demon visar de 5 gratisarterna. Ladda ner Svampradar (7 dagars gratisversion) för Kantarell, Karljohan, Trattkantarell, Svart trumpetsvamp och hela katalogen.'
+  ));
+
+  wrap.querySelectorAll('.nr-dock-btn[data-sp]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (sessionExpired) { if (lockGate) lockGate.classList.add('is-open'); return; }
+      wrap.querySelectorAll('.nr-dock-btn[data-sp]').forEach(b => b.classList.remove('is-active'));
+      btn.classList.add('is-active');
+      activeSpecies = btn.dataset.sp;
+      if (activeSpEl) activeSpEl.textContent = btn.dataset.label || 'Alla 5 gratisarter';
+      scheduleLoad(20, true);
+    });
+  });
+
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      if (window.maplibregl) return resolve();
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = 'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css';
+      document.head.appendChild(link);
+      const s = document.createElement('script');
+      s.src = src;
+      s.async = true;
+      s.onload = resolve;
+      s.onerror = reject;
+      document.head.appendChild(s);
+    });
+  }
+
+  async function initMap() {
+    if (initialized) return;
+    initialized = true;
+    const [regions] = await Promise.all([
+      detectVisitorRegions(),
+      loadScript('https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js').catch(() => null),
+    ]);
+    renderLocationButtons(regions);
+    if (!window.maplibregl) {
+      modeSub.textContent = 'Offline';
+      return;
+    }
+    map = new window.maplibregl.Map({
+      container: mapEl,
+      style: API + '/api/v1/basemap/style.json?v=12',
+      center: [currentRegion.lon, currentRegion.lat],
+      zoom: LOCKED_ZOOM,
+      minZoom: LOCKED_ZOOM,
+      maxZoom: LOCKED_ZOOM,
+      maxBounds: [[10.2, 55.0], [24.8, 69.3]],
+      scrollZoom: false,
+      doubleClickZoom: false,
+      touchZoomRotate: false,
+      boxZoom: false,
+      dragRotate: false,
+      pitchWithRotate: false,
+      fadeDuration: 0,
+      attributionControl: { compact: true },
+    });
+    window.addEventListener('resize', () => { if (map) map.resize(); });
+    map.on('load', async () => {
+      await Promise.all(FREE_IDS.map(id => registerIcon(id, ICONS[id])));
+      map.addSource('nr-pins', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({
+        id: 'nr-pins-layer',
+        type: 'symbol',
+        source: 'nr-pins',
+        layout: {
+          'icon-image': ['get', 'species'],
+          'icon-size': 0.84,
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+        }
+      });
+      map.on('click', 'nr-pins-layer', (e) => {
+        if (sessionExpired) { if (lockGate) lockGate.classList.add('is-open'); return; }
+        const f = e.features && e.features[0];
+        if (!f) return;
+        const pr = f.properties || {};
+        const bio = BIOS[pr.species] || '';
+        openSheet(
+          (pr.label || pr.species) + ' · Biotop ' + pr.score + '/100',
+          (bio ? bio + ' ' : '') + 'Topp 50 % av träffarna döljs på webben. Testa 7 dagars gratisversion i iPhone-appen för full karta och skogs-GPS.',
+          ICONS[pr.species] || ''
+        );
+      });
+      map.on('mouseenter', 'nr-pins-layer', () => { map.getCanvas().style.cursor = 'pointer'; });
+      map.on('mouseleave', 'nr-pins-layer', () => { map.getCanvas().style.cursor = ''; });
+      loadPins(true);
+    });
+    map.on('moveend', () => scheduleLoad(180, false));
+  }
+
+  renderLocationButtons(FOREST_REGIONS);
+  if ('IntersectionObserver' in window) {
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some(e => e.isIntersecting)) { io.disconnect(); initMap(); }
+    }, { rootMargin: '160px' });
+    io.observe(wrap);
+  } else {
+    initMap();
+  }
+})();
+</script>
+""".replace("__ICONS_JSON__", icons_json).replace("__BIO_JSON__", bio_json).replace("__LABELS_JSON__", labels_json).replace("__FREE_IDS_JSON__", free_ids_json).replace("__TOTAL_SP__", str(total_sp))
+
     return f"""<div class="phone-col">
-  <div class="phone-frame" aria-label="Förhandsvisning av Svampradar i iPhone">
-    <div class="phone-screen">
-      <svg class="phone-map-svg" viewBox="0 0 260 520" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-        <rect width="260" height="520" fill="#5486A6"/>
-        <path d="M98,22 L152,32 L176,105 L164,185 L192,250 L174,335 L155,410 L118,478 L72,464 L54,390 L66,295 L48,200 L72,102 Z" fill="#C9BD9D" stroke="#375E75" stroke-width="2"/>
-        <path d="M88,130 C115,120 154,155 150,210 C145,260 94,265 82,220 Z" fill="#7EA173" opacity="0.76"/>
-        <path d="M92,290 C130,280 164,312 152,370 C140,415 86,408 82,355 Z" fill="#6F9765" opacity="0.78"/>
-      </svg>
-      {pin_imgs}
-      <div class="phone-hud">
-        <div class="phone-top">
-          <div class="phone-pill">Blek taggs… ▾</div>
-          <div class="phone-pill">5 gratisarter</div>
+  {demo_css}
+  <div class="phone-frame" aria-label="Interaktiv demo av Svampradar i iPhone">
+    <div class="phone-screen" style="padding:0;">
+      <div id="ph-live-demo" class="nr-demo-wrap">
+        <div class="nr-top-edge" aria-hidden="true"></div>
+        <div class="nr-demo-notch" aria-hidden="true"></div>
+        <div id="nrDemoMap"></div>
+        <div class="nr-demo-top">
+          <button type="button" id="nrModeBtn" class="nr-mode-pill" title="Växla mellan Habitat och Live idag">
+            <span class="nr-mode-left"><span class="nr-dot"></span><span id="nrModeLabel">HABITAT-LÄGE</span></span>
+            <span id="nrModeSub" class="nr-mode-sub">Laddar…</span>
+          </button>
+          <button type="button" id="nrCapPill" class="nr-cap-pill" title="Topp 50 % dolda i webb-demon">
+            <svg viewBox="0 0 16 16" width="10" height="10" fill="currentColor" aria-hidden="true"><path d="M11 7V5a3 3 0 0 0-6 0v2H4v6h8V7h-1zm-4.5-2a1.5 1.5 0 0 1 3 0v2h-3V5z"/></svg>
+            <span>50%</span>
+          </button>
         </div>
-        <div class="phone-habitat">● HABITAT-LÄGE • Året-runt biotop</div>
-      </div>
-      <div class="phone-footer">
-        <strong>Svenska svampzoner i fickan</strong><br>
-        10 m skogsmodell · Offline 5×5 km · Privat GPS
+        <div class="nr-rail" aria-label="Kartlager och appfunktioner">
+          <button type="button" id="nrProRain" class="nr-rail-btn is-pro" title="SMHI Regnhistorik (i appen)" aria-label="SMHI Regnhistorik">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 14a4 4 0 0 0-.6-7.95A5.5 5.5 0 0 0 6.7 7.6 3.5 3.5 0 0 0 7.5 14H18z"/><path d="M9 17.5l-1 2.5M13 17.5l-1 2.5M17 17.5l-1 2.5"/></svg>
+          </button>
+          <button type="button" id="nrProZoom" class="nr-rail-btn is-pro" title="10 m skogszoom (i appen)" aria-label="Detaljzoom i appen">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2M11 8.5v5M8.5 11h5"/></svg>
+          </button>
+          <button type="button" id="nrProOffline" class="nr-rail-btn is-pro" title="Offline 5×5 km (i appen)" aria-label="Offline-karta">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10m0 0l-4-4m4 4l4-4"/><path d="M5 17v1a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1"/></svg>
+          </button>
+          <button type="button" id="nrProGold" class="nr-rail-btn is-pro" title="Topp 50 % &amp; Guldglitter (i appen)" aria-label="Topp 50 procent">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l2-9 4.5 4L12 6l2.5 6L19 8l2 9H3z"/></svg>
+          </button>
+        </div>
+        <div class="nr-bottom">
+          <div id="nrActiveSp" class="nr-active-sp">Alla 5 gratisarter</div>
+          <div class="nr-dock" aria-label="Välj svampart">{dock_html}</div>
+        </div>
+        <div id="nrDemoSheet" class="nr-sheet" role="dialog" aria-modal="true">
+          <div class="nr-sheet-card">
+            <img id="nrSheetIcon" class="nr-sheet-icon" src="" alt="">
+            <h4 id="nrSheetTitle">Lås upp i Svampradar</h4>
+            <p id="nrSheetBody"></p>
+            <a class="nr-sheet-cta" href="/r/appstore">Testa 7 dagar gratis i appen</a>
+            <button type="button" id="nrSheetClose" class="nr-sheet-close">Fortsätt testa</button>
+          </div>
+        </div>
+        <div id="nrLockGate" class="nr-lock-gate" role="dialog" aria-modal="true">
+          <div class="nr-lock-card">
+            <h4>Webb-sessionen har pausats</h4>
+            <p>Uppdatera sidan om du vill fortsätta utforska den begränsade webbkartan — eller ladda ner <strong>7 dagars gratisversion</strong> i iPhone-appen för full karta och skogs-GPS.</p>
+            <a class="nr-sheet-cta" href="/r/appstore">Ladda ner (7 dagar gratis)</a>
+            <button type="button" id="nrLockRefresh" class="nr-lock-refresh">Uppdatera sidan</button>
+          </div>
+        </div>
       </div>
     </div>
   </div>
+  <div id="nrLocTabs" class="nr-loc-tabs" aria-label="Hoppa till skogsregion i Sverige"></div>
+  <div class="nr-demo-caption">Begränsad webbkarta i skogsregion (topp 50 % dolda). <strong>Gratisversionen av appen</strong> ger tydligare bild med 10 m skogszoom &amp; skogs-GPS — testa 7 dagar gratis.</div>
+  {demo_js}
 </div>"""
 
 
@@ -1253,6 +2002,38 @@ section#priser.sec-alt{background:linear-gradient(180deg,rgba(10,20,14,0.36),rgb
 #skogsnotiser .act-tab,#skogsnotiser .act-region-chip{background:rgba(10,18,13,0.66);border-color:rgba(255,255,255,0.28);color:#f3f6f1;backdrop-filter:blur(6px)}
 #skogsnotiser .act-tab.is-active{background:#f3c46b;color:#121d15;border-color:#f3c46b}
 #skogsnotiser .act-region-chip.is-active{background:rgba(243,196,107,0.24);border-color:#f3c46b;color:#f3c46b}
+.lb-panel{margin-top:26px;padding:20px 22px;border-radius:18px;background:rgba(10,18,13,0.74);border:1px solid rgba(243,196,107,0.30);backdrop-filter:blur(8px);color:#fff}
+.lb-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.lb-head h3{margin:0;font-size:1.12rem;color:#fff}
+.lb-sub{font-size:0.84rem;color:rgba(235,242,235,0.82)}
+.lb-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}
+.lb-row{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:linear-gradient(135deg,rgba(255,255,255,0.08),rgba(255,255,255,0.03));border:1px solid rgba(255,255,255,0.14);transition:transform .16s ease,border-color .16s ease}
+.lb-row:hover{transform:translateY(-1px);border-color:rgba(243,196,107,0.45)}
+.lb-rank{width:30px;height:30px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:0.86rem;background:rgba(255,255,255,0.12);color:#f3c46b;flex:0 0 auto;box-shadow:0 2px 8px rgba(0,0,0,0.28)}
+.lb-row.is-top1 .lb-rank{background:linear-gradient(135deg,#f8d682,#d9a441);color:#121d15}
+.lb-row.is-top2 .lb-rank{background:linear-gradient(135deg,#eef2f4,#b8c2c7);color:#121d15}
+.lb-row.is-top3 .lb-rank{background:linear-gradient(135deg,#e4a972,#b8743d);color:#121d15}
+.lb-name{font-weight:700;font-size:0.96rem;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lb-meta{font-size:0.79rem;color:rgba(235,242,235,0.82);margin-top:2px}
+.lb-species{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+.lb-sp-chip{display:inline-flex;align-items:center;gap:5px;padding:3px 8px 3px 4px;border-radius:999px;background:rgba(243,196,107,0.12);border:1px solid rgba(243,196,107,0.32);color:#f7e5b7;font-size:0.74rem;font-weight:600;text-decoration:none}
+.lb-sp-chip:hover{background:rgba(243,196,107,0.24);color:#fff}
+.lb-sp-chip img{width:18px;height:18px;border-radius:999px;object-fit:cover}
+.lb-pts{margin-left:auto;padding:5px 10px;border-radius:999px;background:rgba(243,196,107,0.16);border:1px solid rgba(243,196,107,0.36);font-weight:800;font-size:0.86rem;color:#f7da96;white-space:nowrap}
+.rating-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 18px}
+.rating-pill{display:inline-flex;align-items:center;gap:7px;padding:8px 13px;border-radius:10px;background:rgba(243,196,107,0.14);border:1px solid rgba(243,196,107,0.46);color:#f7da96;font-size:0.84rem;font-weight:700;text-decoration:none;backdrop-filter:blur(8px)}
+.rating-pill:hover{background:rgba(243,196,107,0.24);color:#fff}
+.rating-pill[hidden]{display:none!important}
+.appstore-rate-badge{display:inline-flex;align-items:center;gap:10px;padding:7px 14px 7px 12px;border-radius:10px;background:#000;border:1px solid #A6A6A6;color:#fff;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text",system-ui,sans-serif;box-shadow:0 8px 22px rgba(0,0,0,0.42);transition:transform .16s ease,border-color .16s ease,box-shadow .16s ease}
+.appstore-rate-badge:hover{transform:translateY(-1.5px);border-color:#fff;box-shadow:0 12px 26px rgba(0,0,0,0.52);color:#fff}
+.appstore-rate-badge svg{width:23px;height:23px;fill:#fff;flex:0 0 auto;margin-top:-1px}
+.appstore-rate-text{display:flex;flex-direction:column;line-height:1.08}
+.appstore-rate-kicker{font-size:0.66rem;letter-spacing:0.01em;color:rgba(255,255,255,0.86);font-weight:500}
+.appstore-rate-title{font-size:1.05rem;font-weight:600;letter-spacing:-0.02em;color:#fff}
+.appstore-rate-div{width:1px;height:26px;background:rgba(255,255,255,0.24);margin:0 2px;flex:0 0 auto}
+.appstore-rate-right{display:flex;flex-direction:column;align-items:flex-start;line-height:1.12}
+.appstore-rate-stars{font-size:0.84rem;letter-spacing:1.2px;color:#FFCC00}
+.appstore-rate-sub{font-size:0.64rem;color:rgba(255,255,255,0.72);font-weight:500;margin-top:1px}
 """
 
 from pathlib import Path as _P
@@ -1285,6 +2066,14 @@ LIVE_ACTIVITY_SECTION_HTML = """
 
     <div class="act-regions" id="actRegions" aria-label="Filtrera på region"></div>
     <div class="act-ticker-wrap"><div class="act-ticker-track" id="actTicker"></div></div><button type="button" class="act-toggle-btn" id="actToggleAll">Visa alla notiser</button><div class="act-grid is-collapsed" id="actGrid"></div>
+
+    <div class="lb-panel" id="actLeaderboardBox" aria-labelledby="lbHeading">
+      <div class="lb-head">
+        <h3 id="lbHeading">Topplista – flitigaste svampplockarna (30 dagar)</h3>
+        <span class="lb-sub" id="lbStatus">Hämtar topplista…</span>
+      </div>
+      <ol class="lb-list" id="actLeaderboardList"></ol>
+    </div>
 
     <p class="act-note">Integritet: Användarfynd visar endast svensk region och valt användarnamn — aldrig exakta koordinater eller svampställen.</p>
   </div>
@@ -1391,6 +2180,83 @@ LIVE_ACTIVITY_SECTION_HTML = """
       if (upd) upd.textContent = "Kunde inte hämta liveflödet just nu.";
       grid.innerHTML = '<div class="act-stat" style="grid-column:1/-1;">Skogsnotiser laddas direkt från api.naturradar.se när anslutning finns.</div>';
     });
+
+  // Topplista på bidragsgivare (endast valda unika svampnamn, aldrig svamp-xxxxxx)
+  const lbList = document.getElementById("actLeaderboardList");
+  const lbStatus = document.getElementById("lbStatus");
+  if (lbList) {
+    fetch("https://api.naturradar.se/api/leaderboard?days=30")
+      .then(function(r){ return r.ok ? r.json() : Promise.reject(r.status); })
+      .then(function(data){
+        const raw = Array.isArray(data.entries) ? data.entries
+          : (Array.isArray(data.leaderboard) ? data.leaderboard.map(function(x){
+              return { username: x.alias, points: Math.round(Number(x.s) || 0), finds: Number(x.n) || 0 };
+            }) : []);
+        const entries = raw.filter(function(e){
+          const u = String(e.username || "").trim();
+          return u && !/^svamp-[a-z0-9]+$/i.test(u) && u.toLowerCase() !== "anonym" && u.toLowerCase() !== "anonym medlem";
+        }).slice(0, 10);
+        if (!entries.length) {
+          if (lbStatus) lbStatus.textContent = "Öppen för säsongens första bidrag";
+          lbList.innerHTML = '<li class="lb-row" style="grid-column:1/-1;"><span class="lb-meta">Inga namngivna fynd senaste 30 dagarna ännu — välj ditt unika svampnamn i Svampradar och bli först på listan!</span></li>';
+          return;
+        }
+        if (lbStatus) lbStatus.textContent = "Topp " + entries.length + " · senaste 30 dagarna";
+        const prettySp = function(slug){
+          const s = String(slug || "").replace(/-/g, " ").trim();
+          return s ? (s.charAt(0).toUpperCase() + s.slice(1)) : "";
+        };
+        lbList.innerHTML = entries.map(function(e, i){
+          const rank = i + 1;
+          const topCls = rank <= 3 ? (" is-top" + rank) : "";
+          const medal = rank === 1 ? "🥇" : (rank === 2 ? "🥈" : (rank === 3 ? "🥉" : String(rank)));
+          const finds = Number(e.finds || 0);
+          const findTxt = finds > 0 ? (finds === 1 ? "1 fynd" : finds + " fynd") : "Bidragsgivare";
+          const regionTxt = e.region ? (" · " + e.region) : "";
+          const spList = Array.isArray(e.species) ? e.species.slice(0, 4) : [];
+          const spHtml = spList.length
+            ? '<div class="lb-species">' + spList.map(function(sp){
+                const iconSlug = sp === "jattemusseron" ? "goliatmusseron" : sp;
+                return '<a class="lb-sp-chip" href="/svamp/' + encodeURIComponent(iconSlug) + '/">' +
+                  '<img src="/assets/icons/' + encodeURIComponent(iconSlug) + '.webp?v=1796645986" width="18" height="18" loading="lazy" alt="">' +
+                  '<span>' + escHtml(prettySp(sp)) + '</span>' +
+                '</a>';
+              }).join("") + '</div>'
+            : '';
+          return '<li class="lb-row' + topCls + '">' +
+            '<span class="lb-rank">' + medal + '</span>' +
+            '<div style="min-width:0;flex:1;">' +
+              '<div class="lb-name">' + escHtml(e.username) + '</div>' +
+              '<div class="lb-meta">' + escHtml(findTxt + regionTxt) + '</div>' +
+              spHtml +
+            '</div>' +
+            '<span class="lb-pts">' + escHtml(e.points) + ' p</span>' +
+          '</li>';
+        }).join("");
+      })
+      .catch(function(){
+        if (lbStatus) lbStatus.textContent = "Laddas vid anslutning";
+      });
+  }
+
+  // App Store-betyg med autogöm (visas bara om rating >= 4.2 och minst 3 betyg)
+  const pill = document.getElementById("appStoreRatingPill");
+  if (pill) {
+    fetch("https://api.naturradar.se/api/v1/appstore-rating")
+      .then(function(r){ return r.ok ? r.json() : Promise.reject(r.status); })
+      .then(function(d){
+        if (d && d.show === true && Number(d.rating) >= 4.2 && Number(d.count) >= 3) {
+          const scoreStr = Number(d.rating).toFixed(1).replace(".", ",");
+          const cnt = Number(d.count);
+          pill.textContent = "★★★★★ " + scoreStr + " på App Store (" + cnt + " betyg)";
+          if (d.appStoreUrl) pill.href = d.appStoreUrl;
+          pill.hidden = false;
+        } else {
+          pill.hidden = true;
+        }
+      })
+      .catch(function(){ pill.hidden = true; });
+  }
 })();
 </script>
 """
@@ -1421,6 +2287,12 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
         if "section-biotop" in media["backdrops"] else ""
     )
 
+    pr = get_storekit_pricing()
+    pass_price_faq = (
+        f"öppningserbjudande & Early Bird {pr['passEb']} kr t.o.m. 31 mars inkl. resten av 2026, därefter ord. {pr['passReg']} kr fr.o.m. 1 april inför toppmurklan och vårsäsongen"
+        if pr["earlyBirdActive"]
+        else f"ordinarie pris {pr['passReg']} kr för hela säsongen 2027"
+    )
     faqs = [
         (
             "Vilken app hittar svamp i Sverige?",
@@ -1432,11 +2304,11 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
         ),
         (
             "Vilka svampar kan appen hitta?",
-            f"Svampradar täcker {sp_count} svenska mat- och signalarter – från kantarell, trattkantarell, karljohan, blek taggsvamp och svart trumpetsvamp till nordliga rariteter som goliatmusseron och jättemusseron samt vinterarter som frostvaxskivling och ostronmussling.",
+            f"Svampradar täcker {sp_count} svenska svamparter – från kantarell, trattkantarell, karljohan (stensopp), blek taggsvamp och svart trumpetsvamp till rariteter som goliatmusseron och sommartryffel samt vinterarter som frostvaxskivling och ostronmussling.",
         ),
         (
             "Kostar Svampradar något?",
-            f"Appen är gratis att ladda ner och 5 nybörjarvänliga arter (blek taggsvamp, brunsopp, sandsopp, frostvaxskivling och stolt fjällskivling) ingår alltid gratis. Du kan låsa upp enstaka arter från 39 kr (rariteter 79 kr), temakorgar för 129 kr, alla {sp_count} arter permanent för 399 kr, eller välja Årskort Pro 2027 (engångsköp utan automatisk förnyelse: öppningserbjudande & Early Bird 199 kr t.o.m. 31 mars inkl. resten av 2026, därefter ord. 249 kr fr.o.m. 1 april inför toppmurklan och vårsäsongen). Inget månadsabonnemang.",
+            f"Appen är gratis att ladda ner och 5 nybörjarvänliga arter (blek taggsvamp, brunsopp, sandsopp, frostvaxskivling och stolt fjällskivling) ingår alltid gratis. Du kan låsa upp enstaka arter från {pr['single']} kr (rariteter {pr['rarity']} kr), temakorgar för {pr['basket']} kr, alla {sp_count} arter permanent för {pr['all']} kr, eller välja Årskort Pro 2027 (engångsköp utan automatisk förnyelse: {pass_price_faq}). Inget månadsabonnemang.",
         ),
         (
             "Fungerar appen utan mobiltäckning i skogen?",
@@ -1490,16 +2362,33 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
       <h1>Hitta svamp – direkt i skogen</h1>
       <p class="hero-lead"><strong>Svampradar</strong> är en svensk iOS-app som förutsäger var {sp_count} svamparter växer utifrån mark-, skogs- och väderdata från SLU, NMD, SGU, Skogsstyrelsen och SMHI.</p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="/r/appstore">Ladda ner på App Store</a>
+        <a class="btn btn-primary" href="/r/appstore">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.69-.84 1.16-2 1.03-3.17-.99.04-2.19.66-2.9 1.5-.63.73-1.19 1.92-1.04 3.06 1.11.09 2.22-.56 2.91-1.39z"/></svg>
+          Ladda ner på App Store
+        </a>
         <a class="btn btn-ghost" href="/svamp/arter/">Utforska {sp_count} arter</a>
       </div>
+      <div class="rating-bar">
+        <a id="appStoreRatingPill" class="rating-pill" href="https://apps.apple.com/se/app/svampradar/id6843344740" target="_blank" rel="noopener" hidden></a>
+        <a class="appstore-rate-badge" href="https://apps.apple.com/se/app/svampradar/id6843344740?action=write-review" target="_blank" rel="noopener" aria-label="Betygsätt Svampradar på App Store">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.69-.84 1.16-2 1.03-3.17-.99.04-2.19.66-2.9 1.5-.63.73-1.19 1.92-1.04 3.06 1.11.09 2.22-.56 2.91-1.39z"/></svg>
+          <span class="appstore-rate-text">
+            <span class="appstore-rate-kicker">Betygsätt på</span>
+            <span class="appstore-rate-title">App Store</span>
+          </span>
+          <span class="appstore-rate-div" aria-hidden="true"></span>
+          <span class="appstore-rate-right">
+            <span class="appstore-rate-stars" aria-hidden="true">★★★★★</span>
+            <span class="appstore-rate-sub">Lämna omdöme</span>
+          </span>
+        </a>
+      </div>
       <div class="hero-micro">
-        <span>✓ 5 gratisarter ingår alltid</span>
-        <span>✓ Inget konto krävs</span>
+        <span><span class="chk">✓</span>5 gratisarter ingår alltid</span>
+        <span><span class="chk">✓</span>Inget konto krävs</span>
         <span>Android? <a href="mailto:{SUPPORT_EMAIL}?subject=Bevaka%20Svampradar%20Android">Bevaka lansering</a></span>
       </div>
       <div class="hero-species-strip" aria-label="Populära arter i Svampradar">{hero_strip}</div>
-      <button type="button" class="heatmap-hint" id="heatmapHint">◉ Appen ser vad du inte ser – tryck eller scrolla för att skärpa värmekartan</button>
     </div>
 
     {build_phone_mockup(media)}
@@ -1549,7 +2438,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
       <p id="seasonCountdown">Välj månad för att se vilka av Svampradars {sp_count} arter som är i säsong, och klicka på en art för komplett biotop- och säkerhetsguide.</p>
     </div>
     <div class="month-bar" role="tablist" aria-label="Välj månad">{month_buttons}</div>
-    <p id="calendarCount" style="font-weight:700;color:var(--forest);margin:0 0 14px;">{len(ssr_active)} av {sp_count} arter i säsong i {MONTHS_FULL_SV[now_m]}</p>
+    <p id="calendarCount" >{len(ssr_active)} av {sp_count} arter i säsong i {MONTHS_FULL_SV[now_m]}</p>
     <div class="species-grid" id="calendarGrid">{ssr_cards}</div>
     <p style="margin-top:22px;"><a class="btn btn-primary" href="/svamp/arter/">Visa hela katalogen med alla {sp_count} arter →</a></p>
   </div>
@@ -1660,19 +2549,19 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
       <article class="card price-card reveal">
         <span class="card-kicker">Engångsköp</span>
         <h3>Äg arter permanent</h3>
-        <div class="price-num">39–399 kr</div>
+        <div class="price-num">{pr['single']}–{pr['all']} kr</div>
         <ul class="price-list">
-          <li><strong>39 kr</strong> – enskild standardart</li>
-          <li><strong>79 kr</strong> – rariteter (Goliatmusseron / Jättemusseron)</li>
-          <li><strong>129 kr</strong> – temakorgar &amp; regionala paket</li>
-          <li><strong>399 kr</strong> – alla {sp_count} svenska arter permanent</li>
+          <li><strong>{pr['single']} kr</strong> – enskild standardart</li>
+          <li><strong>{pr['rarity']} kr</strong> – sällsynt raritet (Goliatmusseron)</li>
+          <li><strong>{pr['basket']} kr</strong> – {pr['basketCount']} blandade svampkorgar (4–5 arter/korg)</li>
+          <li><strong>{pr['all']} kr</strong> – alla {sp_count} svenska arter permanent</li>
         </ul>
       </article>
       <article class="card price-card featured reveal">
         <span class="card-kicker">Mest komplett</span>
         <h3>Årskort Pro 2027</h3>
-        <div class="price-num">199 kr <span style="font-size:.48em;opacity:.7;text-decoration:line-through;font-weight:500;">249 kr</span></div>
-        <p style="margin:-4px 0 12px;font-size:.86rem;color:var(--accent-warm,#e6b85c);font-weight:600;">Öppningserbjudande: resten av 2026 ingår + hela 2027! Early Bird t.o.m. 31 mars — höjs till 249 kr 1 april inför toppmurklan &amp; vårsäsongen.</p>
+        <div class="price-num">{f"{pr['passEb']} kr <span style=\"font-size:.48em;opacity:.7;text-decoration:line-through;font-weight:500;\">{pr['passReg']} kr</span>" if pr["earlyBirdActive"] else f"{pr['passReg']} kr"}</div>
+        <p style="margin:-4px 0 12px;font-size:.86rem;color:var(--accent-warm,#e6b85c);font-weight:600;">{f"Öppningserbjudande: resten av 2026 ingår + hela 2027! Early Bird t.o.m. 31 mars — höjs till {pr['passReg']} kr 1 april inför toppmurklan &amp; vårsäsongen." if pr["earlyBirdActive"] else "Engångsköp för hela säsongen 2027 — inget abonnemang och ingen automatisk förnyelse."}</p>
         <ul class="price-list">
           <li><strong>Engångsköp utan automatisk förnyelse</strong> – ingen prenumeration att säga upp</li>
           <li><strong>Svenska Klassiker</strong> (Kantarell, Trattkantarell, Karljohan, Svart trumpetsvamp, Mandelkremla) ingår under aktivt årskort</li>
@@ -1707,6 +2596,13 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
         <p style="color:var(--muted);">Driver du en blogg, friluftssida eller svampförening? Klistra in vår lätta säsongswidget gratis – den uppdateras automatiskt varje månad.</p>
         <pre class="code-box">{esc(embed_code)}</pre>
         <button type="button" class="btn btn-primary" data-copy="{esc(embed_code)}" style="padding:10px 18px;font-size:0.9rem;">Kopiera inbäddningskod</button>
+      <div class="widget-preview-wrap">
+        <div class="widget-preview-head">
+          <span class="widget-preview-dot"></span>
+          <span>Förhandsvisning – så ser kalendern ut på din sida</span>
+        </div>
+        <iframe src="/widget/sasong.html" width="100%" height="236" title="Live-exempel på Naturradars svampkalender" class="widget-preview-frame" loading="lazy"></iframe>
+      </div>
       </div>
     </div>
   </div>
@@ -1757,7 +2653,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
                 "@type": "AggregateOffer",
                 "priceCurrency": "SEK",
                 "lowPrice": "0",
-                "highPrice": "399",
+                "highPrice": str(pr["all"]),
                 "offerCount": "5",
             },
             "publisher": {"@type": "Organization", "name": "Naturradar"},
@@ -1869,7 +2765,7 @@ def build_species_directory(species_list, today_iso: str, media):
     sp_count = len(species_list)
     cards = "".join(species_card_html(sp, media, extra_tags=True) for sp in species_list)
     body = f"""
-<section class="sec">
+<section class="sec sp-dir-sec">
   <div class="wrap">
     <div class="crumb"><a href="/">Naturradar</a> / <a href="/svamp/">Svampradar</a> / Alla {sp_count} arter</div>
     <div class="sec-head">
@@ -1883,7 +2779,7 @@ def build_species_directory(species_list, today_iso: str, media):
       <button type="button" class="filter-btn" data-filter="safe">Nybörjarsäker</button>
       <button type="button" class="filter-btn" data-filter="season">I säsong nu</button>
     </div>
-    <p id="dirCount" style="font-weight:700;color:var(--forest);margin:0 0 14px;">Visar {sp_count} av {sp_count} arter</p>
+    <p id="dirCount" class="dir-count">Visar {sp_count} av {sp_count} arter</p>
     <div class="species-grid" id="dirGrid">{cards}</div>
   </div>
 </section>"""
@@ -1912,89 +2808,205 @@ def build_species_directory(species_list, today_iso: str, media):
 
 def build_species_page(sp, all_species, today_iso: str, media):
     sp_count = len(all_species)
+    pr = get_storekit_pricing()
+    disp_title = species_display_title(sp)
+    disp_lower = disp_title.lower()
+    season_full = species_season_full(sp)
+    traits_txt, look_txt, habitat_detail = split_safety_check(sp)
+    answer_txt = build_species_answer_text(sp)
+
     icon_url = media["icons"].get(sp["id"], "")
+    card_bg = species_card_bg(sp)
     hero_icon = (
-        f'<div class="sp-hero-icon"><img src="{icon_url}" width="92" height="92" alt="{esc(sp["title"])} ({esc(sp["scientific"])})"></div>'
+        f'<div class="sp-hero-icon"><img src="{icon_url}" width="92" height="92" alt="{esc(disp_title)} ({esc(sp["scientific"])}) – kännetecken och artikon"></div>'
         if icon_url else ""
     )
     strip = "".join(
         f'<div class="season-cell{" on" if in_season(sp, m) else ""}">{MONTHS_SV[m]}</div>'
         for m in range(1, 13)
     )
-    related = [
-        other for other in all_species
-        if other["id"] != sp["id"] and (
-            in_season(other, sp["seasonStart"]) or other["regionKey"] == sp["regionKey"]
-        )
-    ][:6]
+    related = pick_related_species(sp, all_species, limit=6)
     rel_html = "".join(species_card_html(o, media) for o in related)
-    stars = f"{sp['eatingScore']:.1f} / 5" if sp["eatingScore"] > 0 else "Signal-/studieart"
+
+    # Interna jämförelselänkar till närbesläktade arter i samma släkte eller nämnda i säkerhetskontrollen
+    my_genus = (sp.get("scientific") or "").split(" ")[0].lower()
+    my_check_lc = (sp.get("safetyCheck") or "").lower()
+    close_links = [
+        o for o in related
+        if ((o.get("scientific") or "").split(" ")[0].lower() == my_genus)
+        or (o["title"].lower() in my_check_lc)
+    ][:4]
+    close_links_html = ""
+    if close_links:
+        link_items = " · ".join(
+            f'<a href="/svamp/{o["id"]}/">{esc(species_display_title(o))}</a>'
+            for o in close_links
+        )
+        close_links_html = f'<p style="margin:12px 0 0;font-size:0.92rem;"><strong>Jämför med närstående arter:</strong> {link_items}</p>'
+
+    if sp["isFree"]:
+        access_answer = (
+            f"{disp_title} ingår gratis i Svampradar (en av 5 gratisarter som alltid är upplåsta). "
+            f"Appen visar artens biotopzoner i 10-metersupplösning baserat på SLU Skogskarta, NMD, SGU och SMHI."
+        )
+    elif sp["id"] in KLASSIKER_SPECIES:
+        pass_txt = (
+            f"Årskort Pro 2027 (Early Bird {pr['passEb']} kr t.o.m. 31 mars, ord. {pr['passReg']} kr fr.o.m. 1 april)"
+            if pr["earlyBirdActive"]
+            else f"Årskort Pro 2027 ({pr['passReg']} kr)"
+        )
+        access_answer = (
+            f"{disp_title} ingår i Svenska Klassiker via {pass_txt}, samt i utvalda temakorgar ({pr['basket']} kr) "
+            f"och i paketet Alla {sp_count} arter permanent ({pr['all']} kr). Inget abonnemang."
+        )
+    elif sp["id"] in RARITY_SPECIES:
+        access_answer = (
+            f"{disp_title} kan låsas upp som enskild raritet ({pr['rarity']} kr engångsköp) eller via paketet "
+            f"Alla {sp_count} arter permanent ({pr['all']} kr) i Svampradar. Inget abonnemang."
+        )
+    else:
+        access_answer = (
+            f"{disp_title} kan låsas upp som enskild art ({pr['single']} kr engångsköp), via temakorg ({pr['basket']} kr) "
+            f"eller i paketet Alla {sp_count} arter permanent ({pr['all']} kr) i Svampradar. Inget abonnemang."
+        )
+
+    sp_faqs = [
+        (
+            f"Var växer {disp_lower} i Sverige?",
+            f"{disp_title} ({sp['scientific']}) förekommer i {sp['regionLabel'].lower()} och trivs i biotoper med {sp['habitatSummary'].rstrip('.')}. {('Detaljerad ståndort: ' + habitat_detail + '.') if habitat_detail and habitat_detail.lower() != sp['habitatSummary'].rstrip('.').lower() else ''}".strip(),
+        ),
+        (
+            f"När är säsongen för {disp_lower}?",
+            f"Den huvudsakliga säsongen för {disp_lower} i Sverige sträcker sig normalt över {season_full} ({sp['seasonLabel']}), vilket motsvarar ett växtsäsongsfönster på {int(sp['gddMin'])}–{int(sp['gddMax'])} graddagar (GDD). Exakt start och topp varierar med breddgrad och nederbörd.",
+        ),
+        (
+            f"Hur känner man igen {disp_lower} och vilka förväxlingsarter finns?",
+            f"Kännetecken: {traits_txt} Förväxlingskontroll: {look_txt}",
+        ),
+        (
+            f"Vilken säkerhetsklassning har {disp_lower}?",
+            f'I Svampradar klassas {disp_lower} som "{sp["safetyLabel"]}". Kontrollera alltid hatt, undersida, fot och växtmiljö på varje exemplar – plocka eller ät aldrig en svamp du inte säkert kan artbestämma.',
+        ),
+        (
+            f"Hur hittar jag {disp_lower} i Svampradar?",
+            access_answer,
+        ),
+    ]
+    sp_faq_html = "".join(
+        f'<details class="faq"><summary>{esc(q)}</summary><p>{esc(a)}</p></details>'
+        for q, a in sp_faqs
+    )
+
     body = f"""
-<section class="sec">
+<section class="sec sp-page-sec" style="--page-bg:url('{card_bg}')">
   <div class="wrap">
-    <div class="crumb"><a href="/">Naturradar</a> / <a href="/svamp/">Svampradar</a> / <a href="/svamp/arter/">{sp_count} arter</a> / {esc(sp['title'])}</div>
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/svamp/">Svampradar</a> / <a href="/svamp/arter/">{sp_count} arter</a> / {esc(disp_title)}</div>
     <div class="grid-2" style="align-items:start;">
       <div>
-        <div class="sp-hero-box">
+        <div class="sp-hero-box" style="--card-bg:url('{card_bg}')">
           {hero_icon}
           <div>
             <span class="card-kicker" style="background:rgba(230,184,92,0.20);color:#F7DA96;">{esc(sp['regionLabel'])} · {esc(sp['seasonLabel'])}</span>
-            <h1 style="margin:0 0 4px;font-size:clamp(1.8rem,4vw,2.55rem);line-height:1.1;">{esc(sp['title'])}</h1>
+            <h1 style="margin:0 0 4px;font-size:clamp(1.8rem,4vw,2.55rem);line-height:1.1;">{esc(disp_title)}</h1>
             <p style="margin:0;font-style:italic;color:rgba(255,253,248,0.78);font-size:1.05rem;">{esc(sp['scientific'])}</p>
           </div>
         </div>
         <div class="sp-tags" style="margin-bottom:20px;">
           <span class="tag {sp['safetyCss']}">{esc(sp['safetyLabel'])}</span>
           <span class="tag {sp['tierCss']}">{esc(sp['tierLabel'])}</span>
-          <span class="tag">Matvärde: {esc(stars)}</span>
           <span class="tag">GDD-fönster: {int(sp['gddMin'])}–{int(sp['gddMax'])}</span>
         </div>
 
+        <section class="card answer-card" aria-label="Snabbsvar" style="margin-bottom:16px;border-left:3px solid var(--accent-warm,#e6b85c);">
+          <span class="card-kicker" style="margin-bottom:8px;">Snabbsvar</span>
+          <p style="margin:0;line-height:1.6;">{esc(answer_txt)}</p>
+        </section>
+
         <div class="card" style="margin-bottom:16px;">
-          <h2>Var växer {esc(sp['title'].lower())}?</h2>
-          <p>{esc(sp['habitatSummary'])}</p>
+          <h2>Var växer {esc(disp_lower)}?</h2>
+          <p style="margin:0 0 10px;"><strong>Växtmiljö:</strong> {esc(sp['habitatSummary'])}</p>
+          <p style="margin:0;color:var(--muted);font-size:0.94rem;"><strong>Utbredning i Sverige:</strong> {esc(sp['regionLabel'])}. I Svampradar kartläggs artens lämpliga ståndorter i 10-metersupplösning med skogsdata från SLU Skogskarta, marktäcke från Naturvårdsverkets NMD, jordarter från SGU och färska väderdata från SMHI.</p>
         </div>
 
         <div class="card" style="margin-bottom:16px;">
-          <h2>Säsong i Sverige ({esc(sp['seasonLabel'])})</h2>
-          <p>Typiskt säsongsfönster i Sverige baserat på temperatur och växtsäsongens graddagar (GDD {int(sp['gddMin'])}–{int(sp['gddMax'])}):</p>
+          <h2>När är säsongen för {esc(disp_lower)}? ({esc(sp['seasonLabel'])})</h2>
+          <p>Normal säsong i Sverige är <strong>{esc(season_full)}</strong>, kopplat till växtsäsongens graddagar (GDD {int(sp['gddMin'])}–{int(sp['gddMax'])}):</p>
           <div class="season-strip" aria-label="Säsong per månad">{strip}</div>
         </div>
 
-        <div class="safety-box">
-          <h3>Kännetecken &amp; förväxlingskontroll</h3>
-          <p style="margin:0 0 10px;">{esc(sp['safetyCheck'])}</p>
-          <p style="margin:0;font-size:0.9rem;"><strong>Ät aldrig en svamp du inte med säkerhet kan identifiera.</strong> Vid misstänkt förgiftning ring <strong>112</strong> (Giftinformationscentralen).</p>
+        <div class="safety-box" style="margin-bottom:16px;">
+          <h2>Kännetecken och förväxlingskontroll</h2>
+          <div style="overflow-x:auto;margin:12px 0;">
+            <table class="lookalike-table" style="width:100%;border-collapse:collapse;font-size:0.93rem;">
+              <thead>
+                <tr style="border-bottom:1px solid rgba(255,255,255,0.16);text-align:left;">
+                  <th style="padding:8px 10px 8px 0;width:30%;">Kontrollpunkt</th>
+                  <th style="padding:8px 0;">Fakta &amp; fältkontroll</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr style="border-bottom:1px solid rgba(255,255,255,0.08);">
+                  <td style="padding:8px 10px 8px 0;font-weight:600;vertical-align:top;">Kännetecken</td>
+                  <td style="padding:8px 0;vertical-align:top;">{esc(traits_txt)}</td>
+                </tr>
+                <tr style="border-bottom:1px solid rgba(255,255,255,0.08);">
+                  <td style="padding:8px 10px 8px 0;font-weight:600;vertical-align:top;">Förväxling &amp; risk</td>
+                  <td style="padding:8px 0;vertical-align:top;">{esc(look_txt)}</td>
+                </tr>
+                <tr style="border-bottom:1px solid rgba(255,255,255,0.08);">
+                  <td style="padding:8px 10px 8px 0;font-weight:600;vertical-align:top;">Växtmiljö</td>
+                  <td style="padding:8px 0;vertical-align:top;">{esc(habitat_detail or sp['habitatSummary'])}</td>
+                </tr>
+                <tr>
+                  <td style="padding:8px 10px 8px 0;font-weight:600;vertical-align:top;">Säkerhetsklassning</td>
+                  <td style="padding:8px 0;vertical-align:top;">{esc(sp['safetyLabel'])}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          {close_links_html}
+          <p style="margin:12px 0 0;font-size:0.9rem;"><strong>Ät aldrig en svamp du inte med säkerhet kan identifiera.</strong> Vid misstänkt förgiftning ring <strong>112</strong> (Giftinformationscentralen).</p>
+        </div>
+
+        <div class="card" style="margin-bottom:16px;">
+          <h2>Vanliga frågor om {esc(disp_lower)}</h2>
+          <div class="faq-list">{sp_faq_html}</div>
         </div>
       </div>
 
-      <aside class="card" style="position:sticky;top:86px;">
+      <aside class="card sp-cta-card" style="position:sticky;top:86px;--card-bg:url('{card_bg}')">
         <span class="card-kicker">Hitta i kartan</span>
-        <h2 style="margin-top:0;">Se var {esc(sp['title'].lower())} trivs nära dig</h2>
-        <p style="margin-bottom:16px;">I <strong>Svampradar</strong> för iPhone ser du lämpliga skogar för {esc(sp['title'].lower())} i 10-metersupplösning, kombinerat med aktuell SMHI-nederbörd och skogsdata från SLU och SGU.</p>
-        <p style="font-size:0.9rem;color:var(--forest);font-weight:600;margin-bottom:16px;">Tillgång i appen: {esc(sp['tierLabel'])}</p>
+        <h2 style="margin-top:0;">Se var {esc(disp_lower)} trivs nära dig</h2>
+        <p style="margin-bottom:16px;">I <strong>Svampradar</strong> för iPhone ser du lämpliga skogar för {esc(disp_lower)} i 10-metersupplösning, kombinerat med aktuell SMHI-nederbörd och skogsdata från SLU och SGU.</p>
+        <p class="sp-tier-note">Tillgång i appen: {esc(sp['tierLabel'])}</p>
         <a class="btn btn-primary" style="width:100%;" href="/r/appstore?src=art-{sp['id']}">Öppna i App Store</a>
         <p style="font-size:0.82rem;color:var(--muted);margin:12px 0 0;">5 gratisarter ingår alltid · Inget konto krävs · Privat GPS</p>
       </aside>
     </div>
 
     <div style="margin-top:44px;">
-      <h2>Fler svenska svampar i liknande säsong</h2>
+      <h2>Närbesläktade arter &amp; liknande säsong</h2>
       <div class="species-grid">{rel_html}</div>
     </div>
   </div>
 </section>"""
 
     canonical = f"{DOMAIN}/svamp/{sp['id']}/"
+    about_obj = {
+        "@type": "Thing",
+        "name": disp_title,
+        "alternateName": [sp["scientific"]] + list(sp.get("aliases") or []),
+    }
     json_ld = [
         {
             "@context": "https://schema.org",
             "@type": "Article",
-            "headline": f"{sp['title']} ({sp['scientific']}) – var, när och hur den växer i Sverige",
-            "description": f"Guide till {sp['title']} ({sp['scientific']}): biotop, säsong ({sp['seasonLabel']}) och förväxlingskontroll i Sverige.",
+            "headline": f"{disp_title} ({sp['scientific']}) – kännetecken, växtmiljö, säsong och förväxling",
+            "description": f"Faktasida om {disp_title} ({sp['scientific']}): kännetecken, växtmiljö, säsong ({sp['seasonLabel']}) och förväxlingskontroll i Sverige.",
             "image": f"{DOMAIN}{icon_url}" if icon_url else f"{DOMAIN}/assets/brand/og-svampradar.jpg",
-            "inLanguage": "sv",
+            "inLanguage": "sv-SE",
             "dateModified": today_iso,
+            "about": about_obj,
             "author": {"@type": "Organization", "name": "Naturradar"},
             "publisher": {"@type": "Organization", "name": "Naturradar"},
             "mainEntityOfPage": canonical,
@@ -2006,13 +3018,21 @@ def build_species_page(sp, all_species, today_iso: str, media):
                 {"@type": "ListItem", "position": 1, "name": "Naturradar", "item": f"{DOMAIN}/"},
                 {"@type": "ListItem", "position": 2, "name": "Svampradar", "item": f"{DOMAIN}/svamp/"},
                 {"@type": "ListItem", "position": 3, "name": f"{sp_count} arter", "item": f"{DOMAIN}/svamp/arter/"},
-                {"@type": "ListItem", "position": 4, "name": sp["title"], "item": canonical},
+                {"@type": "ListItem", "position": 4, "name": disp_title, "item": canonical},
+            ],
+        },
+        {
+            "@context": "https://schema.org",
+            "@type": "FAQPage",
+            "mainEntity": [
+                {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}}
+                for q, a in sp_faqs
             ],
         },
     ]
     return layout_html(
-        title=f"{sp['title']} – var, när och hur den växer | Svampradar",
-        desc=f"{sp['title']} ({sp['scientific']}): säsong {sp['seasonLabel']} i {sp['regionLabel']}. {sp['habitatSummary'][:140]}",
+        title=f"{disp_title} – var, när och hur den växer | Svampradar",
+        desc=f"{disp_title} ({sp['scientific']}): säsong {sp['seasonLabel']} i {sp['regionLabel']}. {sp['habitatSummary'][:135]}",
         canonical=canonical,
         active_slug="svamp",
         body=body,
@@ -2113,7 +3133,7 @@ def build_privacy_page(today_iso: str, media, sp_count: int):
       </div>
       <div>
         <h2>5. Köp i App Store</h2>
-        <p>Alla engångsköp (enskilda arter, temakorgar, Alla arter och Årskort Pro) hanteras av Apple via StoreKit 2. Vi ser aldrig dina kort- eller betalningsuppgifter.</p>
+        <p>Alla engångsköp (enskilda arter, svampkorgar, Alla arter och Årskort Pro) hanteras av Apple via StoreKit 2. Vi ser aldrig dina kort- eller betalningsuppgifter.</p>
       </div>
       <div>
         <h2>6. Kontakt</h2>
@@ -2144,11 +3164,11 @@ def build_support_page(today_iso: str, media, sp_count: int):
     <div class="card" style="display:grid;gap:16px;margin-bottom:20px;">
       <div>
         <h2>Återställa köp</h2>
-        <p>Öppna <strong>Butiken</strong> i Svampradar och tryck på <em>Återställ köp</em>. Alla engångsköp (enskilda arter, temakorgar och Alla arter) samt aktivt Årskort Pro är knutna till ditt Apple-ID.</p>
+        <p>Öppna <strong>Butiken</strong> i Svampradar och tryck på <em>Återställ köp</em>. Alla engångsköp (enskilda arter, svampkorgar och Alla arter) samt aktivt Årskort Pro är knutna till ditt Apple-ID.</p>
       </div>
       <div>
         <h2>Offlinekarta (5×5 km)</h2>
-        <p>Offlinekartor ingår i <strong>Årskort Pro 2027</strong> (Early Bird 199 kr t.o.m. 31 mars inkl. resten av 2026, ord. 249 kr fr.o.m. 1 april). En krypterad 5×5 km-ruta kan vara lagrad på enheten åt gången och fungerar helt i flygplansläge.</p>
+        <p>Offlinekartor ingår i <strong>Årskort Pro 2027</strong> ({f"Early Bird {get_storekit_pricing()['passEb']} kr t.o.m. 31 mars inkl. resten av 2026, ord. {get_storekit_pricing()['passReg']} kr fr.o.m. 1 april" if get_storekit_pricing()["earlyBirdActive"] else f"ordinarie pris {get_storekit_pricing()['passReg']} kr för hela 2027"}). En krypterad 5×5 km-ruta kan vara lagrad på enheten åt gången och fungerar helt i flygplansläge.</p>
       </div>
       <div>
         <h2>Giltighet för Årskort Pro</h2>
@@ -2192,6 +3212,8 @@ def build_invite_page(today_iso: str, media, sp_count: int):
   if (ref) {
     if (codeBox) codeBox.textContent = 'Aktiv inbjudningskod: ' + ref;
     if (openBtn) openBtn.href = 'svampradar://bjud-in?ref=' + encodeURIComponent(ref);
+    const meta = document.querySelector('meta[name="apple-itunes-app"]');
+    if (meta) meta.setAttribute('content', 'app-id=6843344740, app-argument=https://naturradar.se/bjud-in/?ref=' + encodeURIComponent(ref));
   }
 })();
 </script>"""
@@ -2203,15 +3225,15 @@ def build_invite_page(today_iso: str, media, sp_count: int):
       <span class="card-kicker">Inbjudan till Svampradar</span>
       <h1 style="margin:0 0 10px;">Du har blivit inbjuden till Svampradar</h1>
       <p style="margin-bottom:10px;">Utforska {sp_count} svenska svamparter med nationella skogs-, mark- och väderdata – 5 gratisarter ingår alltid från start.</p>
-      <p id="inviteCodeBox" style="font-weight:700;color:var(--forest);margin-bottom:14px;">Följ de 3 stegen nedan för att aktivera inbjudan i appen.</p>
+      <p id="inviteCodeBox" style="font-weight:700;margin-bottom:14px;">Följ de 3 stegen nedan för att aktivera inbjudan i appen.</p>
       <ol class="step-list">
         <li><span class="step-num">1</span><span><strong>Ladda ner Svampradar gratis på App Store</strong> om du inte redan har appen på din iPhone.</span></li>
         <li><span class="step-num">2</span><span><strong>Tryck på ”Öppna i Svampradar”</strong> här nedan efter installationen så skickas din inbjudningskod direkt in i appen.</span></li>
         <li><span class="step-num">3</span><span><strong>Automatisk verifiering i appen:</strong> Belöningar godkänns endast en gång per ny iPhone-enhet (egna klick på webben räknas aldrig) – upp till 5 permanenta belöningsarter kan tjänas in.</span></li>
       </ol>
       <div class="cta-row">
-        <a id="openAppBtn" class="btn btn-primary" href="svampradar://bjud-in">Öppna i Svampradar</a>
-        <a class="btn" style="background:var(--surface-alt);color:var(--forest);" href="/r/appstore?src=invite">Ladda ner på App Store</a>
+        <a class="btn btn-primary" href="/r/appstore?src=invite">1. Ladda ner på App Store</a>
+        <a id="openAppBtn" class="btn btn-ghost" href="svampradar://bjud-in">2. Öppna i Svampradar</a>
       </div>
     </div>
   </div>
@@ -2229,35 +3251,197 @@ def build_invite_page(today_iso: str, media, sp_count: int):
     )
 
 
-def build_widget_html(today_iso: str, sp_count: int):
-    return f"""<!doctype html>
-<html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Svampsäsongen i Sverige – Svampradar</title>
+def build_widget_html(today_iso: str, sp_count: int) -> str:
+    return f"""<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Svampradar Säsongskalender</title>
 <style>
-body{{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#13221A;color:#FFFDF8;padding:16px;}}
-.top{{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;}}
-.badge{{background:#C8922A;color:#13221A;font-weight:700;font-size:12px;padding:4px 9px;border-radius:999px;}}
-h1{{margin:0 0 8px;font-size:17px;}}
-.chips{{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 12px;}}
-.chip{{display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,0.11);color:#FFFDF8;text-decoration:none;font-size:12px;font-weight:600;padding:4px 9px 4px 5px;border-radius:999px;}}
-.chip img{{width:18px;height:18px;object-fit:contain;}}
-.foot{{font-size:12px;color:rgba(255,253,248,0.78);display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;}}
-a.cta{{color:#F7DA96;font-weight:700;}}
-</style></head><body>
-<div class="top"><strong>◉ Svampradar · Säsong just nu</strong><span class="badge" id="mBadge">Sverige</span></div>
-<h1 id="wTitle">Laddar aktuell svampsäsong…</h1>
-<div class="chips" id="wChips"></div>
-<div class="foot"><span>Uppdaterad {today_iso}</span><a class="cta" href="{DOMAIN}/svamp/" target="_blank" rel="noopener">Se hela kartan på naturradar.se →</a></div>
+  * {{ box-sizing: border-box; }}
+  html, body {{
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: #F6F3EA;
+  }}
+  .nr-w {{
+    position: relative;
+    overflow: hidden;
+    border-radius: 16px;
+    padding: 16px 18px;
+    min-height: 214px;
+    background-color: #0b1610;
+    background-image:
+      linear-gradient(125deg, rgba(8, 17, 12, 0.88) 0%, rgba(11, 24, 17, 0.72) 55%, rgba(8, 17, 12, 0.56) 100%),
+      url("/assets/bg/bg-hero.jpg");
+    background-size: cover;
+    background-position: center;
+    border: 1px solid rgba(230, 184, 92, 0.34);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32);
+    transition: border-color 0.7s ease, box-shadow 0.7s ease;
+  }}
+  .nr-top {{
+    position: relative;
+    z-index: 1;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+  }}
+  .nr-brand {{
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 800;
+    font-size: 0.88rem;
+    letter-spacing: 0.01em;
+    color: #F7F3E8;
+  }}
+  .nr-dot {{
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #52B788;
+    box-shadow: 0 0 8px rgba(82, 183, 136, 0.75);
+  }}
+  .nr-month {{
+    background: linear-gradient(135deg, #F0C86E, #C8922A);
+    color: #102016;
+    font-weight: 800;
+    font-size: 0.76rem;
+    padding: 4px 11px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 236, 184, 0.45);
+    transition: box-shadow 0.7s ease, filter 0.7s ease;
+  }}
+  .nr-h {{
+    position: relative;
+    z-index: 1;
+    margin: 0 0 12px;
+    font-size: 1.14rem;
+    font-weight: 800;
+    letter-spacing: -0.015em;
+    color: #FAF7F0;
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+  }}
+  .nr-chips {{
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }}
+  .nr-chip {{
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    background: rgba(10, 20, 14, 0.66);
+    backdrop-filter: blur(6px);
+    border: none;
+    border-radius: 999px;
+    padding: 6px 12px 6px 8px;
+    font-size: 0.81rem;
+    font-weight: 600;
+    color: #F6F4EC;
+    text-decoration: none;
+    transition: background 0.16s ease, transform 0.16s ease;
+  }}
+  .nr-chip:hover {{
+    background: rgba(20, 38, 27, 0.86);
+    transform: translateY(-1px);
+  }}
+  .nr-chip img {{
+    width: 20px;
+    height: 20px;
+    object-fit: contain;
+    flex-shrink: 0;
+  }}
+  .nr-foot {{
+    position: relative;
+    z-index: 1;
+    margin-top: 13px;
+    padding-top: 9px;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 0.75rem;
+    color: rgba(235, 242, 236, 0.72);
+  }}
+  .nr-foot a {{
+    color: #F2CB72;
+    font-weight: 700;
+    text-decoration: none;
+  }}
+  .nr-foot a:hover {{ text-decoration: underline; }}
+</style>
+</head>
+<body>
+  <div class="nr-w" id="wCard">
+    <div class="nr-top">
+      <span class="nr-brand"><span class="nr-dot"></span>Svampradar · Säsong just nu</span>
+      <span class="nr-month" id="wMonth"></span>
+    </div>
+    <p class="nr-h" id="wHead">Laddar säsong…</p>
+    <div class="nr-chips" id="wChips"></div>
+    <div class="nr-foot">
+      <span>Uppdaterad {today_iso}</span>
+      <a href="https://naturradar.se/svamp/" target="_blank" rel="noopener">Se hela kartan på naturradar.se →</a>
+    </div>
+  </div>
 <script>
-const months=['','Januari','Februari','Mars','April','Maj','Juni','Juli','Augusti','September','Oktober','November','December'];
-const m=new Date().getMonth()+1;
-document.getElementById('mBadge').textContent=months[m];
-fetch('/data/species.json').then(r=>r.json()).then(list=>{{
-  const act=list.filter(s=>s.seasonStart<=s.seasonEnd?(m>=s.seasonStart&&m<=s.seasonEnd):(m>=s.seasonStart||m<=s.seasonEnd));
-  document.getElementById('wTitle').textContent=act.length+' av {sp_count} svenska svamparter är i säsong i '+months[m].toLowerCase();
-  document.getElementById('wChips').innerHTML=act.slice(0,8).map(s=>'<a class="chip" target="_blank" rel="noopener" href="{DOMAIN}/svamp/'+s.id+'/">'+(s.iconUrl?'<img src="'+s.iconUrl+'" alt="">':'')+s.title+'</a>').join('');
-}});
-</script></body></html>"""
+const COUNT_WORDS = {{
+  0: "Inga", 1: "En", 2: "Två", 3: "Tre", 4: "Fyra", 5: "Fem",
+  6: "Sex", 7: "Sju", 8: "Åtta", 9: "Nio", 10: "Tio", 11: "Elva", 12: "Tolv"
+}};
+(async () => {{
+  const mIdx = new Date().getMonth();
+  const mNum = mIdx + 1;
+  const mNames = ["Januari","Februari","Mars","April","Maj","Juni","Juli","Augusti","September","Oktober","November","December"];
+  const mCap = mNames[mIdx];
+  document.getElementById("wMonth").textContent = mCap;
+  try {{
+    const res = await fetch("/data/species.json", {{cache: "no-store"}});
+    const data = await res.json();
+    const list = Array.isArray(data) ? data : (data.species || []);
+    const active = list.filter(sp => {{
+      const s = sp.seasonStart || 8, e = sp.seasonEnd || 10;
+      return s <= e ? (mNum >= s && mNum <= e) : (mNum >= s || mNum <= e);
+    }});
+    const countLabel = COUNT_WORDS[active.length] || String(active.length);
+    document.getElementById("wHead").textContent = `${{countLabel}} svenska svamparter i säsong i ${{mCap}}`;
+    document.getElementById("wChips").innerHTML = active.slice(0, 7).map(sp => {{
+      const icon = sp.iconUrl ? `<img src="${{sp.iconUrl}}" alt="">` : "🍄";
+      return `<a class="nr-chip" href="https://naturradar.se/svamp/${{sp.id}}/" target="_blank" rel="noopener">${{icon}}<span>${{sp.title}}</span></a>`;
+    }}).join("");
+  }} catch (e) {{
+    document.getElementById("wHead").textContent = `Svenska svamparter i säsong i ${{mCap}}`;
+  }}
+  // Mycket diskret glimning på själva guldramen var ~14s
+  const card = document.getElementById("wCard");
+  const monthBadge = document.getElementById("wMonth");
+  if (card && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {{
+    setInterval(() => {{
+      if (document.hidden) return;
+      card.style.borderColor = "rgba(255, 224, 148, 0.72)";
+      card.style.boxShadow = "0 0 18px rgba(230, 184, 92, 0.24), 0 10px 26px rgba(0,0,0,0.34)";
+      if (monthBadge) monthBadge.style.boxShadow = "0 0 14px rgba(242, 203, 114, 0.55)";
+      setTimeout(() => {{
+        card.style.borderColor = "rgba(230, 184, 92, 0.34)";
+        card.style.boxShadow = "0 10px 26px rgba(0, 0, 0, 0.32)";
+        if (monthBadge) monthBadge.style.boxShadow = "none";
+      }}, 950);
+    }}, 14000);
+  }}
+}})();
+</script>
+</body>
+</html>"""
+
 
 
 def main():
@@ -2304,10 +3488,12 @@ def main():
     }
     write_file(".well-known/apple-app-site-association", json.dumps(aasa, indent=2))
 
-    write_file("_redirects", f"""/r/appstore   {APP_STORE_URL} 302
-/r/appstore/* {APP_STORE_URL} 302
-/r/support    /support/ 302
-/r/privacy    /privacy/ 302
+    write_file("_redirects", f"""/r/appstore      {APP_STORE_URL} 302
+/r/appstore/*    {APP_STORE_URL} 302
+/r/support       /support/ 302
+/r/privacy       /privacy/ 302
+/svamp/stensopp  /svamp/karljohan/ 301
+/svamp/stensopp/ /svamp/karljohan/ 301
 """)
 
     write_file("_headers", """/*
@@ -2324,6 +3510,33 @@ def main():
 
 /.well-known/apple-app-site-association
   Content-Type: application/json; charset=utf-8
+
+/.well-known/api-catalog
+  Content-Type: application/linkset+json
+
+/
+  Link: </.well-known/api-catalog>; rel="api-catalog"
+""")
+
+    write_file(".well-known/api-catalog", """{
+  "linkset": [
+    {
+      "anchor": "https://api.naturradar.se/",
+      "service-doc": [
+        {
+          "href": "https://naturradar.se/",
+          "type": "text/html"
+        }
+      ],
+      "status": [
+        {
+          "href": "https://api.naturradar.se/health",
+          "type": "application/json"
+        }
+      ]
+    }
+  ]
+}
 """)
 
     write_file("robots.txt", f"""User-agent: *
@@ -2356,29 +3569,57 @@ Allow: /
 User-agent: CCBot
 Allow: /
 
+Content-Signal: ai-train=no, search=yes, ai-input=no
+
 Sitemap: {DOMAIN}/sitemap.xml
 """)
 
+    pr = get_storekit_pricing()
     sp_lines = "\n".join(
-        f"- [{sp['title']} ({sp['scientific']})]({DOMAIN}/svamp/{sp['id']}/) — {sp['seasonLabel']}, {sp['regionLabel']}, {sp['safetyLabel']}"
+        f"- [{species_display_title(sp)} ({sp['scientific']})]({DOMAIN}/svamp/{sp['id']}/) — {sp['seasonLabel']}, {sp['regionLabel']}, {sp['safetyLabel']}. {build_species_answer_text(sp)}"
         for sp in species_list
+    )
+    write_file("auth.md", """# auth.md – Naturradar
+
+## Audience
+AI agents and automated clients reading public species, season, habitat, and service information for Naturradar and Svampradar.
+
+## Agent Registration & Login
+External AI agents do not register accounts, sign in, or log in on behalf of users on `https://naturradar.se` or `https://api.naturradar.se`. Public endpoints and web pages are open for read access without agent registration or user login credentials.
+
+## Supported Flow
+- **Identity type:** `anonymous` (public read access, no agent account provisioning or login endpoint).
+- **Credentials:** None required for public data. App purchases and user-specific iOS/watchOS features are handled directly on-device / via Apple App Store (StoreKit 2), not via AI agent login.
+""")
+
+    pass_llms_txt = (
+        f"öppningserbjudande & Early Bird {pr['passEb']} kr t.o.m. 31 mars 2027 (resten av 2026 ingår på köpet), höjs automatiskt till ordinarie {pr['passReg']} kr fr.o.m. 1 april 2027 inför vårsäsongen"
+        if pr["earlyBirdActive"]
+        else f"ordinarie pris {pr['passReg']} kr för hela säsongen 2027"
     )
     write_file("llms.txt", f"""# Naturradar & Svampradar
 
 > Svampradar är en svensk iOS-app från Naturradar som förutsäger var {sp_count} svenska svamparter växer, baserat på öppna nationella geodata från SLU Skogskarta, Naturvårdsverket (NMD), SGU, Skogsstyrelsen, SMHI, Artportalen, Lantmäteriet och OpenStreetMap.
 
 ## Snabbfakta
-- **Plattform:** iOS (iPhone)
-- **Antal arter:** {sp_count} svenska svamparter
-- **Prismodell:** Gratis att ladda ner. 5 gratisarter ingår alltid (Blek taggsvamp, Brunsopp, Sandsopp, Frostvaxskivling, Stolt fjällskivling) samt Apple Watch-app med fläckvarning och riktningspil. Engångsköp: 39 kr (standardart), 79 kr (raritet: Goliatmusseron, Jättemusseron), 129 kr (temakorgar/regionala paket), 399 kr (alla {sp_count} arter permanent). Årskort Pro 2027 (engångsköp utan automatisk förnyelse): öppningserbjudande & Early Bird 199 kr t.o.m. 31 mars 2027 (resten av 2026 ingår på köpet), höjs till ordinarie 249 kr fr.o.m. 1 april 2027 inför vårsäsongen (inkl. 5 Svenska Klassiker och krypterad 5×5 km offlinekarta). Inget månadsabonnemang.
+- **Plattform:** iOS (iPhone) + Apple Watch
+- **Antal arter:** {sp_count} svenska svamparter (inkl. karljohan/stensopp, finluden stensopp och rödbrun stensopp; `/svamp/stensopp/` vidarebefordras med 301 till `/svamp/karljohan/`)
+- **Innehållsram:** Artsidorna fokuserar strikt på kännetecken, växtmiljö, säsong (GDD) och förväxlingskontroll — inga recept eller matvärdesbetyg.
+- **Prismodell (synkad mot StoreKit):** Gratis att ladda ner. 5 gratisarter ingår alltid (Blek taggsvamp, Brunsopp, Sandsopp, Frostvaxskivling, Stolt fjällskivling) samt Apple Watch-app med fläckvarning och riktningspil. Engångsköp: {pr['single']} kr (standardart), {pr['rarity']} kr (raritet: Goliatmusseron), {pr['basket']} kr ({pr['basketCount']} temakorgar/regionala paket), {pr['all']} kr (alla {sp_count} arter permanent). Årskort Pro 2027 (engångsköp utan automatisk förnyelse): {pass_llms_txt} (inkl. 5 Svenska Klassiker och krypterad 5×5 km offlinekarta). Inget månadsabonnemang.
 - **Integritet:** Inget konto krävs. Privata svampställen delas aldrig.
 - **Säkerhet:** Ät aldrig en svamp du inte med 100 % säkerhet kan identifiera. Vid misstänkt förgiftning ring 112 (Giftinformationscentralen).
 - **Kontakt:** {SUPPORT_EMAIL}
 - **Uppdaterad:** {today_iso}
 
+## Metod & öppna geodata
+- **Skog & trädslag:** SLU Skogskarta (trädslag, volym, skogsålder) och Skogsstyrelsen (utförda avverkningar)
+- **Mark & berggrund:** Naturvårdsverkets Nationella Marktäckedata (NMD, 10 m) och SGU (jordarter och kalkmark)
+- **Väder & säsong:** SMHI nederbörd, temperatur och artvisa graddagar (GDD) + Artportalen / SLU Artdatabanken
+
 ## Huvudsidor
 - [Svampradar (Huvudsida)]({DOMAIN}/svamp/)
 - [Alla {sp_count} svenska svamparter]({DOMAIN}/svamp/arter/)
+- [Säsongskalender (embedbar widget)]({DOMAIN}/widget/sasong.html)
 - [Ladda ner på App Store]({DOMAIN}/r/appstore)
 - [Support]({DOMAIN}/support/)
 - [Integritetspolicy]({DOMAIN}/privacy/)
