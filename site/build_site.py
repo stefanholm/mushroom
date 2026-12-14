@@ -1141,6 +1141,7 @@ def footer_html(today_iso: str, sp_count: int) -> str:
         <strong style="color:#FFFDF8;">Trygghet &amp; Kontakt</strong>
         <ul style="list-style:none;padding:0;margin:8px 0 0;display:grid;gap:6px;">
           <li><a href="/support/">Support &amp; vanliga frågor</a></li>
+          <li><a href="/jamforelse/">Jämför svampappar</a></li>
           <li><a href="/metod/">Metod &amp; källor</a></li>
           <li><a href="/privacy/">Integritetspolicy</a></li>
           <li><a href="mailto:{SUPPORT_EMAIL}">{SUPPORT_EMAIL}</a></li>
@@ -3417,6 +3418,90 @@ def build_metod_page(today_iso: str, media, sp_count: int):
     )
 
 
+def build_jamforelse_page(today_iso: str, media, sp_count: int):
+    body = f"""
+<section class="sec">
+  <div class="wrap" style="max-width:920px;">
+    <div class="crumb"><a href="/">Naturradar</a> / Jämför svampappar</div>
+    <h1>Jämför svampappar – prognos, integritet och funktioner</h1>
+    <p style="color:var(--muted);">Senast uppdaterad: {today_iso}</p>
+    <p>Olika svampappar löser olika problem i skogen. Här är en rak jämförelse mellan modellbaserade biotop- och väderkartor (Svampradar), crowdsourcade fyndkartor och rena AI-appar för artbestämning.</p>
+
+    <div class="card" style="overflow-x:auto;margin:20px 0;">
+      <table style="width:100%;border-collapse:collapse;font-size:0.95rem;text-align:left;">
+        <thead>
+          <tr style="border-bottom:2px solid var(--border, #d8d2c5);">
+            <th style="padding:10px 12px;">Funktion</th>
+            <th style="padding:10px 12px;">Svampradar</th>
+            <th style="padding:10px 12px;">Crowdsourcade svampkartor</th>
+            <th style="padding:10px 12px;">AI-artbestämningsappar</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr style="border-bottom:1px solid var(--border, #e6e0d4);">
+            <td style="padding:10px 12px;"><strong>Grundprincip</strong></td>
+            <td style="padding:10px 12px;">Förutsäger lämpliga växtmiljöer och säsong utifrån öppna svenska geodata och väder.</td>
+            <td style="padding:10px 12px;">Visar platser som andra användare tidigare markerat.</td>
+            <td style="padding:10px 12px;">Analyserar foto på en plockad svamp för att föreslå art.</td>
+          </tr>
+          <tr style="border-bottom:1px solid var(--border, #e6e0d4);">
+            <td style="padding:10px 12px;"><strong>Integritet &amp; svampställen</strong></td>
+            <td style="padding:10px 12px;">Inget konto krävs. Dina sparade svampställen lagras privat lokalt och delas aldrig.</td>
+            <td style="padding:10px 12px;">Bygger på att användare delar koordinater; gamla ställen kan bli överplockade eller inaktuella.</td>
+            <td style="padding:10px 12px;">Varierar; kräver ofta konto eller molnuppladdning av bilder.</td>
+          </tr>
+          <tr style="border-bottom:1px solid var(--border, #e6e0d4);">
+            <td style="padding:10px 12px;"><strong>Hitta nya skogsområden</strong></td>
+            <td style="padding:10px 12px;">Ja – täcker hela Sverige för {sp_count} arter.</td>
+            <td style="padding:10px 12px;">Beroende av var andra användare råkat rapportera.</td>
+            <td style="padding:10px 12px;">Nej – hjälper först när du redan hittat svampen.</td>
+          </tr>
+          <tr style="border-bottom:1px solid var(--border, #e6e0d4);">
+            <td style="padding:10px 12px;"><strong>Offline i skogen</strong></td>
+            <td style="padding:10px 12px;">Ja – krypterad 5×5 km offlinekarta med Årskort Pro.</td>
+            <td style="padding:10px 12px;">Ofta begränsat utan mobilmottagning.</td>
+            <td style="padding:10px 12px;">Kräver oftast uppkoppling för bildanalys.</td>
+          </tr>
+          <tr style="border-bottom:1px solid var(--border, #e6e0d4);">
+            <td style="padding:10px 12px;"><strong>Apple Watch</strong></td>
+            <td style="padding:10px 12px;">Ja – ingår gratis med fläckvarning och riktningspil.</td>
+            <td style="padding:10px 12px;">Sällan.</td>
+            <td style="padding:10px 12px;">Nej.</td>
+          </tr>
+          <tr>
+            <td style="padding:10px 12px;"><strong>Prismodell</strong></td>
+            <td style="padding:10px 12px;">5 gratisarter ingår alltid. Engångsköp utan automatiskt abonnemang.</td>
+            <td style="padding:10px 12px;">Vanligtvis löpande prenumeration eller annonser.</td>
+            <td style="padding:10px 12px;">Vanligtvis månads- eller årsprenumeration.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card" style="display:grid;gap:14px;">
+      <div>
+        <h2>Vad Svampradar inte gör</h2>
+        <p>Svampradar är ingen kamera-AI för artbestämning och visar inte andra personers hemliga svampställen. Kartan hjälper dig att välja rätt skog och rätt tidpunkt – själva artbestämningen gör du alltid med egna ögon och säkra kännetecken.</p>
+      </div>
+      <div>
+        <h2>När passar vad bäst?</h2>
+        <p>Vill du planera nya turer i svenska skogar utan att dela dina egna fyndplatser är en modellbaserad prognoskarta som <a href="/svamp/">Svampradar</a> gjord för det. Vill du ha ett komplement för att slå upp kännetecken och förväxlingsarter hittar du alla <a href="/svamp/arter/">{sp_count} svenska svamparter</a> direkt på webbplatsen.</p>
+      </div>
+    </div>
+  </div>
+</section>"""
+    return layout_html(
+        title="Jämför svampappar – Svampradar vs crowdsourcing & AI | Naturradar",
+        desc="Ärlig jämförelse mellan Svampradar, crowdsourcade svampkartor och AI-artbestämningsappar: prognos, integritet, offlinekarta, Apple Watch och prismodell.",
+        canonical=f"{DOMAIN}/jamforelse/",
+        active_slug="svamp",
+        body=body,
+        today_iso=today_iso,
+        media=media,
+        sp_count=sp_count,
+    )
+
+
 def build_widget_html(today_iso: str, sp_count: int) -> str:
     return f"""<!DOCTYPE html>
 <html lang="sv">
@@ -3793,6 +3878,7 @@ External AI agents do not register accounts, sign in, or log in on behalf of use
 - [Säsongskalender (embedbar widget)]({DOMAIN}/widget/sasong.html)
 - [Ladda ner på App Store]({DOMAIN}/r/appstore)
 - [Support]({DOMAIN}/support/)
+- [Jämför svampappar]({DOMAIN}/jamforelse/)
 - [Metod & källor]({DOMAIN}/metod/)
 - [Integritetspolicy]({DOMAIN}/privacy/)
 
@@ -3814,6 +3900,7 @@ External AI agents do not register accounts, sign in, or log in on behalf of use
         f"{DOMAIN}/blommor/",
         f"{DOMAIN}/pollen/",
         f"{DOMAIN}/naturapoteket/",
+        f"{DOMAIN}/jamforelse/",
         f"{DOMAIN}/metod/",
         f"{DOMAIN}/privacy/",
         f"{DOMAIN}/support/",
@@ -3829,6 +3916,7 @@ External AI agents do not register accounts, sign in, or log in on behalf of use
 </urlset>
 """)
 
+    write_file("jamforelse/index.html", build_jamforelse_page(today_iso, media, sp_count))
     write_file("metod/index.html", build_metod_page(today_iso, media, sp_count))
 
     seen_titles = {}
