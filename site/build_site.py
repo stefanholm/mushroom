@@ -20,10 +20,25 @@ ANNUAL_PASS_REGULAR_PRICE = 249
 SPECIES_ALIASES = {
     "karljohan": ["Stensopp"],
 }
+WEB_SLUG_OVERRIDES = {
+    "mandelkremla": "kantkremla",
+    "gulsopp": "sammetssopp",
+}
+PHOTO_ROLE_LABELS = {
+    "hero": "Helhet i biotop",
+    "undersida": "Undersida & fot",
+    "variation": "Variation / snittyta",
+    "forvaxling": "Förväxlingskontrast",
+}
+SCIENTIFIC_SYNONYMS = {
+    "aspsopp": ["Leccinum leucopodium", "Leccinum aurantiacum"],
+}
 ICONS_SRC_DIR = "/Users/stefanh/Projects/mushroom/public/icons"
 XCASSETS_DIR = "/Users/stefanh/Documents/Svampradar/Svampradar/Assets.xcassets"
 SITE_DIR = "/Users/stefanh/Projects/mushroom/site"
 ASSETS_DIR = os.path.join(SITE_DIR, "assets")
+PHOTOS_MANIFEST_PATH = os.path.join(SITE_DIR, "data", "photos_manifest.json")
+PHOTOS_CACHE_DIR = os.path.join(ASSETS_DIR, "photos")
 BACKDROPS_SRC_DIR = os.path.join(ASSETS_DIR, "backdrops")
 SCREENS_SRC_DIR = os.path.join(ASSETS_DIR, "screens")
 DIST_DIR = os.path.join(SITE_DIR, "dist")
@@ -255,6 +270,71 @@ def build_media_assets(species_list):
     }
 
 
+def build_cc_photos(species_list):
+    """Laddar ner och konverterar enbart manuellt QA-godkända CC-foton ur site/data/photos_manifest.json till lokal WebP."""
+    if not os.path.exists(PHOTOS_MANIFEST_PATH):
+        return {}
+    import urllib.request
+    manifest = json.load(open(PHOTOS_MANIFEST_PATH, encoding="utf-8"))
+    sp_map = manifest.get("species") or {}
+    os.makedirs(PHOTOS_CACHE_DIR, exist_ok=True)
+    dist_photos_dir = os.path.join(DIST_DIR, "assets", "photos")
+    os.makedirs(dist_photos_dir, exist_ok=True)
+
+    valid_ids = {sp["id"] for sp in species_list}
+    headers = {"User-Agent": "Naturradar-CC-Builder/1.0 (https://naturradar.se; support@naturradar.se)"}
+    result = {}
+
+    for slug, items in sp_map.items():
+        if slug not in valid_ids or not isinstance(items, list):
+            continue
+        approved = []
+        for idx, it in enumerate(items[:4], 1):
+            lic_name = (it.get("licenseName") or "").strip()
+            if not any(k in lic_name for k in ("CC0", "CC BY")):
+                continue
+            if "NC" in lic_name.upper() or "ND" in lic_name.upper():
+                continue
+            dl_url = (it.get("downloadUrl") or "").strip()
+            if not dl_url.startswith("http"):
+                continue
+            h8 = hashlib.sha256(dl_url.encode("utf-8")).hexdigest()[:8]
+            fname = f"{slug}-{idx}-{h8}.webp"
+            cache_webp = os.path.join(PHOTOS_CACHE_DIR, fname)
+            if not os.path.exists(cache_webp) or os.path.getsize(cache_webp) < 1024:
+                tmp_raw = os.path.join(PHOTOS_CACHE_DIR, f".tmp_{slug}_{idx}_{h8}")
+                tmp_jpg = tmp_raw + ".jpg"
+                try:
+                    req = urllib.request.Request(dl_url, headers=headers)
+                    with urllib.request.urlopen(req, timeout=25) as resp:
+                        open(tmp_raw, "wb").write(resp.read())
+                    subprocess.run(["sips", "-s", "format", "jpeg", "-Z", "1200", tmp_raw, "--out", tmp_jpg], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    subprocess.run(["cwebp", "-quiet", "-q", "82", "-metadata", "none", tmp_jpg, "-o", cache_webp], check=True)
+                except Exception as e:
+                    print(f"Varning CC-bild {slug} #{idx} hoppades över: {e}")
+                    continue
+                finally:
+                    for tmp in (tmp_raw, tmp_jpg):
+                        if os.path.exists(tmp):
+                            os.remove(tmp)
+            shutil.copy2(cache_webp, os.path.join(dist_photos_dir, fname))
+            approved.append({
+                "url": f"/assets/photos/{fname}",
+                "role": it.get("role") or "hero",
+                "roleLabel": PHOTO_ROLE_LABELS.get(it.get("role") or "hero", "Fältfoto"),
+                "alt": (it.get("alt") or "").strip(),
+                "author": (it.get("author") or "Okänd fotograf").strip(),
+                "source": (it.get("source") or "Creative Commons").strip(),
+                "sourceUrl": (it.get("sourceUrl") or "").strip(),
+                "licenseName": lic_name,
+                "licenseUrl": (it.get("licenseUrl") or "https://creativecommons.org/licenses/by/4.0/").strip(),
+                "place": (it.get("place") or "").strip(),
+            })
+        if approved:
+            result[slug] = approved
+    return result
+
+
 def get_storekit_pricing(path: str = STOREKIT_PATH, today: datetime.date = None):
     today = today or datetime.date.today()
     data = json.load(open(path, encoding="utf-8"))
@@ -440,6 +520,7 @@ def parse_catalog(path: str):
 
         profiles[slug] = {
             "id": slug,
+            "urlSlug": WEB_SLUG_OVERRIDES.get(slug, slug),
             "title": str_field("title") or slug.replace("-", " ").title(),
             "aliases": SPECIES_ALIASES.get(slug, []),
             "scientific": str_field("scientific"),
@@ -1186,7 +1267,7 @@ def species_card_html(sp, media, extra_tags=False) -> str:
     )
     reg_tag = f'<span class="tag">{esc(sp["regionLabel"])}</span>' if extra_tags else ""
     free_tag = '<span class="tag free">Gratis</span>' if sp["isFree"] else ""
-    return f"""<a class="sp-card" style="--card-bg:url('{card_bg}')" href="/svamp/{sp['id']}/" data-name="{esc((sp['title'] + ' ' + sp['scientific']).lower())}" data-free="{1 if sp['isFree'] else 0}" data-safe="{1 if sp['safetyCss'] == 'safe' else 0}" data-start="{sp['seasonStart']}" data-end="{sp['seasonEnd']}">
+    return f"""<a class="sp-card" style="--card-bg:url('{card_bg}')" href="/svamp/{sp['urlSlug']}/" data-name="{esc((sp['title'] + ' ' + sp['scientific']).lower())}" data-free="{1 if sp['isFree'] else 0}" data-safe="{1 if sp['safetyCss'] == 'safe' else 0}" data-start="{sp['seasonStart']}" data-end="{sp['seasonEnd']}">
   <div class="sp-thumb">{img}</div>
   <div class="sp-meta">
     <div class="sp-title">{esc(sp['title'])}</div>
@@ -1270,7 +1351,7 @@ LANDING_JS = """
     const cardBgs = ['/assets/bg/bg-hero.jpg','/assets/bg/bg-features.jpg','/assets/bg/bg-geodata.jpg','/assets/bg/bg-community.jpg','/assets/bg/bg-familjen.jpg','/assets/bg/bg-watch.jpg','/assets/bg/bg-download.jpg'];
     const pickBg = id => (window.__NR_HABITAT_MAP && window.__NR_HABITAT_MAP[id]) || cardBgs[Array.from(id).reduce((s,c)=>s+c.charCodeAt(0),0) % cardBgs.length];
     calGrid.innerHTML = active.slice(0, 12).map(sp => `
-      <a class="sp-card" style="--card-bg:url('${pickBg(sp.id)}')" href="/svamp/${sp.id}/">
+      <a class="sp-card" style="--card-bg:url('${pickBg(sp.id)}')" href="/svamp/${sp.urlSlug || sp.id}/">
         <div class="sp-thumb">${sp.iconUrl ? '<img src="'+sp.iconUrl+'" width="52" height="52" loading="lazy" alt="'+sp.title+' ikon">' : '🍄'}</div>
         <div class="sp-meta">
           <div class="sp-title">${sp.title}</div>
@@ -2271,10 +2352,11 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
         for m in range(1, 13)
     )
 
-    featured_slugs = ["kantarell", "karljohan", "trattkantarell", "blek-taggsvamp", "svart-trumpetsvamp"]
+    featured_slugs = ["blek-taggsvamp", "brunsopp", "sandsopp", "frostvaxing", "stolt-fjallskivling"]
+    assert set(featured_slugs) == FREE_SPECIES, "Hero-chips måste matcha FREE_SPECIES exakt"
     sp_by_id = {s["id"]: s for s in species_list}
     hero_strip = "".join(
-        f'<a class="hero-pin-chip" href="/svamp/{s}/"><img src="{media["icons"][s]}" width="28" height="28" alt="{esc(sp_by_id[s]["title"])}"><span>{esc(sp_by_id[s]["title"])}</span></a>'
+        f'<a class="hero-pin-chip" href="/svamp/{sp_by_id[s]['urlSlug']}/"><img src="{media["icons"][s]}" width="28" height="28" alt="{esc(sp_by_id[s]["title"])}"><span>{esc(sp_by_id[s]["title"])}</span></a>'
         for s in featured_slugs if s in sp_by_id and s in media["icons"]
     )
 
@@ -2308,7 +2390,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
         ),
         (
             "Kostar Svampradar något?",
-            f"Appen är gratis att ladda ner och 5 nybörjarvänliga arter (blek taggsvamp, brunsopp, sandsopp, frostvaxskivling och stolt fjällskivling) ingår alltid gratis. Du kan låsa upp enstaka arter från {pr['single']} kr (rariteter {pr['rarity']} kr), temakorgar för {pr['basket']} kr, alla {sp_count} arter permanent för {pr['all']} kr, eller välja Årskort Pro 2027 (engångsköp utan automatisk förnyelse: {pass_price_faq}). Inget månadsabonnemang.",
+            f"Appen är gratis att ladda ner och 5 utvalda gratisarter (blek taggsvamp, brunsopp, sandsopp, frostvaxskivling och stolt fjällskivling) ingår alltid gratis. Du kan låsa upp enstaka arter från {pr['single']} kr (rariteter {pr['rarity']} kr), temakorgar för {pr['basket']} kr, alla {sp_count} arter permanent för {pr['all']} kr, eller välja Årskort Pro 2027 (engångsköp utan automatisk förnyelse: {pass_price_faq}). Inget månadsabonnemang.",
         ),
         (
             "Fungerar appen utan mobiltäckning i skogen?",
@@ -2388,7 +2470,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
         <span><span class="chk">✓</span>Inget konto krävs</span>
         <span>Android? <a href="mailto:{SUPPORT_EMAIL}?subject=Bevaka%20Svampradar%20Android">Bevaka lansering</a></span>
       </div>
-      <div class="hero-species-strip" aria-label="Populära arter i Svampradar">{hero_strip}</div>
+      <div class="hero-species-strip" aria-label="5 gratisarter som alltid ingår i Svampradar">{hero_strip}</div>
     </div>
 
     {build_phone_mockup(media)}
@@ -2420,7 +2502,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
       <article class="card reveal">
         <span class="card-kicker">{sp_count} svenska arter</span>
         <h3>Från kantarell till goliatmusseron</h3>
-        <p>Varje art har egen biotopmodell, säsongsfönster, egen kartikon, kännetecken och förväxlingskontroll – med 5 nybörjarvänliga arter helt gratis från start.</p>
+        <p>Varje art har egen biotopmodell, säsongsfönster, egen kartikon, kännetecken och förväxlingskontroll – med 5 utvalda gratisarter helt gratis från start.</p>
       </article>
       <article class="card reveal">
         <span class="card-kicker">Säsong, väder &amp; offline</span>
@@ -2540,7 +2622,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
         <h3>Startpaket</h3>
         <div class="price-num">0 kr</div>
         <ul class="price-list">
-          <li>5 nybörjarvänliga arter ingår alltid: Blek taggsvamp, Brunsopp, Sandsopp, Frostvaxskivling och Stolt fjällskivling</li>
+          <li>5 utvalda gratisarter ingår alltid: Blek taggsvamp, Brunsopp, Sandsopp, Frostvaxskivling och Stolt fjällskivling</li>
           <li>Full svensk kartvy &amp; egna sparade ställen</li>
           <li>Apple Watch-app med fläckvarning &amp; riktningspil ingår</li>
           <li>Inget konto och ingen reklam</li>
@@ -2564,7 +2646,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media):
         <p style="margin:-4px 0 12px;font-size:.86rem;color:var(--accent-warm,#e6b85c);font-weight:600;">{f"Öppningserbjudande: resten av 2026 ingår + hela 2027! Early Bird t.o.m. 31 mars — höjs till {pr['passReg']} kr 1 april inför toppmurklan &amp; vårsäsongen." if pr["earlyBirdActive"] else "Engångsköp för hela säsongen 2027 — inget abonnemang och ingen automatisk förnyelse."}</p>
         <ul class="price-list">
           <li><strong>Engångsköp utan automatisk förnyelse</strong> – ingen prenumeration att säga upp</li>
-          <li><strong>Svenska Klassiker</strong> (Kantarell, Trattkantarell, Karljohan, Svart trumpetsvamp, Mandelkremla) ingår under aktivt årskort</li>
+          <li><strong>Svenska Klassiker</strong> (Kantarell, Trattkantarell, Karljohan, Svart trumpetsvamp, Kantkremla) ingår under aktivt årskort</li>
           <li>Krypterad 5×5 km offlinekarta för skogar utan täckning</li>
           <li>Full väder- och regnradar samt proffsverktyg</li>
         </ul>
@@ -2839,7 +2921,7 @@ def build_species_page(sp, all_species, today_iso: str, media):
     close_links_html = ""
     if close_links:
         link_items = " · ".join(
-            f'<a href="/svamp/{o["id"]}/">{esc(species_display_title(o))}</a>'
+            f'<a href="/svamp/{o["urlSlug"]}/">{esc(species_display_title(o))}</a>'
             for o in close_links
         )
         close_links_html = f'<p style="margin:12px 0 0;font-size:0.92rem;"><strong>Jämför med närstående arter:</strong> {link_items}</p>'
@@ -2922,6 +3004,24 @@ def build_species_page(sp, all_species, today_iso: str, media):
           <p style="margin:0;line-height:1.6;">{esc(answer_txt)}</p>
         </section>
 
+        {"".join([
+            '<section class="card photo-gallery-card" aria-label="Fältfoton och kännetecken" style="margin-bottom:16px;">'
+            f'<h2>Fältfoton på {esc(disp_lower)}</h2>'
+            '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:10px;">'
+            + "".join(
+                f'<figure style="margin:0;background:rgba(0,0,0,0.22);border:1px solid rgba(255,255,255,0.10);border-radius:12px;overflow:hidden;">'
+                f'<img src="{esc(ph["url"])}" alt="{esc(ph["alt"] or disp_title)}" loading="lazy" decoding="async" style="width:100%;aspect-ratio:4/3;object-fit:cover;display:block;">'
+                f'<figcaption style="padding:8px 10px;font-size:0.78rem;line-height:1.4;color:var(--muted);">'
+                f'<strong style="color:var(--fg,#fff);display:block;margin-bottom:2px;">{esc(ph["roleLabel"])}</strong>'
+                f'Foto: {esc(ph["author"])} '
+                + (f'(<a href="{esc(ph["sourceUrl"])}" target="_blank" rel="noopener noreferrer">{esc(ph["source"])}</a>)' if ph["sourceUrl"] else f'({esc(ph["source"])})')
+                + f' · <a href="{esc(ph["licenseUrl"])}" target="_blank" rel="license noopener noreferrer">{esc(ph["licenseName"])}</a> · Beskuren'
+                f'</figcaption></figure>'
+                for ph in media.get("photos", {}).get(sp["id"], [])
+            )
+            + '</div></section>'
+        ]) if media.get("photos", {}).get(sp["id"]) else ""}
+
         <div class="card" style="margin-bottom:16px;">
           <h2>Var växer {esc(disp_lower)}?</h2>
           <p style="margin:0 0 10px;"><strong>Växtmiljö:</strong> {esc(sp['habitatSummary'])}</p>
@@ -2991,11 +3091,29 @@ def build_species_page(sp, all_species, today_iso: str, media):
   </div>
 </section>"""
 
-    canonical = f"{DOMAIN}/svamp/{sp['id']}/"
+    canonical = f"{DOMAIN}/svamp/{sp['urlSlug']}/"
+    sp_photos = media.get("photos", {}).get(sp["id"], [])
+    image_field = (
+        [
+            {
+                "@type": "ImageObject",
+                "contentUrl": f"{DOMAIN}{ph['url']}",
+                "url": f"{DOMAIN}{ph['url']}",
+                "caption": ph["alt"] or f"{disp_title} ({sp['scientific']})",
+                "creator": {"@type": "Person", "name": ph["author"]},
+                "creditText": f"Foto: {ph['author']} ({ph['source']})",
+                "license": ph["licenseUrl"],
+                "acquireLicensePage": ph["sourceUrl"] or ph["licenseUrl"],
+            }
+            for ph in sp_photos
+        ]
+        if sp_photos
+        else (f"{DOMAIN}{icon_url}" if icon_url else f"{DOMAIN}/assets/brand/og-svampradar.jpg")
+    )
     about_obj = {
         "@type": "Thing",
         "name": disp_title,
-        "alternateName": [sp["scientific"]] + list(sp.get("aliases") or []),
+        "alternateName": [sp["scientific"]] + list(sp.get("aliases") or []) + SCIENTIFIC_SYNONYMS.get(sp["id"], []),
     }
     json_ld = [
         {
@@ -3003,7 +3121,7 @@ def build_species_page(sp, all_species, today_iso: str, media):
             "@type": "Article",
             "headline": f"{disp_title} ({sp['scientific']}) – kännetecken, växtmiljö, säsong och förväxling",
             "description": f"Faktasida om {disp_title} ({sp['scientific']}): kännetecken, växtmiljö, säsong ({sp['seasonLabel']}) och förväxlingskontroll i Sverige.",
-            "image": f"{DOMAIN}{icon_url}" if icon_url else f"{DOMAIN}/assets/brand/og-svampradar.jpg",
+            "image": image_field,
             "inLanguage": "sv-SE",
             "dateModified": today_iso,
             "about": about_obj,
@@ -3416,7 +3534,7 @@ const COUNT_WORDS = {{
     document.getElementById("wHead").textContent = `${{countLabel}} svenska svamparter i säsong i ${{mCap}}`;
     document.getElementById("wChips").innerHTML = active.slice(0, 7).map(sp => {{
       const icon = sp.iconUrl ? `<img src="${{sp.iconUrl}}" alt="">` : "🍄";
-      return `<a class="nr-chip" href="https://naturradar.se/svamp/${{sp.id}}/" target="_blank" rel="noopener">${{icon}}<span>${{sp.title}}</span></a>`;
+      return `<a class="nr-chip" href="https://naturradar.se/svamp/${{sp.urlSlug || sp.id}}/" target="_blank" rel="noopener">${{icon}}<span>${{sp.title}}</span></a>`;
     }}).join("");
   }} catch (e) {{
     document.getElementById("wHead").textContent = `Svenska svamparter i säsong i ${{mCap}}`;
@@ -3454,6 +3572,7 @@ def main():
     os.makedirs(DIST_DIR, exist_ok=True)
 
     media = build_media_assets(species_list)
+    media["photos"] = build_cc_photos(species_list)
     for sp in species_list:
         sp["iconUrl"] = media["icons"].get(sp["id"], "")
 
@@ -3462,7 +3581,7 @@ def main():
     write_file("svamp/index.html", build_svamp_landing(species_list, today_iso, f"{DOMAIN}/svamp/", media))
     write_file("svamp/arter/index.html", build_species_directory(species_list, today_iso, media))
     for sp in species_list:
-        write_file(f"svamp/{sp['id']}/index.html", build_species_page(sp, species_list, today_iso, media))
+        write_file(f"svamp/{sp['urlSlug']}/index.html", build_species_page(sp, species_list, today_iso, media))
 
     for app in FAMILY_APPS:
         if app["status"] == "soon":
@@ -3492,8 +3611,12 @@ def main():
 /r/appstore/*    {APP_STORE_URL} 302
 /r/support       /support/ 302
 /r/privacy       /privacy/ 302
-/svamp/stensopp  /svamp/karljohan/ 301
-/svamp/stensopp/ /svamp/karljohan/ 301
+/svamp/stensopp      /svamp/karljohan/ 301
+/svamp/stensopp/     /svamp/karljohan/ 301
+/svamp/mandelkremla  /svamp/kantkremla/ 301
+/svamp/mandelkremla/ /svamp/kantkremla/ 301
+/svamp/gulsopp       /svamp/sammetssopp/ 301
+/svamp/gulsopp/      /svamp/sammetssopp/ 301
 """)
 
     write_file("_headers", """/*
@@ -3576,7 +3699,7 @@ Sitemap: {DOMAIN}/sitemap.xml
 
     pr = get_storekit_pricing()
     sp_lines = "\n".join(
-        f"- [{species_display_title(sp)} ({sp['scientific']})]({DOMAIN}/svamp/{sp['id']}/) — {sp['seasonLabel']}, {sp['regionLabel']}, {sp['safetyLabel']}. {build_species_answer_text(sp)}"
+        f"- [{species_display_title(sp)} ({sp['scientific']})]({DOMAIN}/svamp/{sp['urlSlug']}/) — {sp['seasonLabel']}, {sp['regionLabel']}, {sp['safetyLabel']}. {build_species_answer_text(sp)}"
         for sp in species_list
     )
     write_file("auth.md", """# auth.md – Naturradar
@@ -3645,7 +3768,7 @@ External AI agents do not register accounts, sign in, or log in on behalf of use
         f"{DOMAIN}/privacy/",
         f"{DOMAIN}/support/",
         f"{DOMAIN}/bjud-in/",
-    ] + [f"{DOMAIN}/svamp/{sp['id']}/" for sp in species_list]
+    ] + [f"{DOMAIN}/svamp/{sp['urlSlug']}/" for sp in species_list]
 
     sitemap_items = "\n".join(
         f"  <url><loc>{u}</loc><lastmod>{today_iso}</lastmod></url>" for u in urls
