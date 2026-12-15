@@ -3123,15 +3123,6 @@ html body .card-kicker {
   filter: drop-shadow(0 3px 8px rgba(0,0,0,0.35));
 }
 
-html body .sec .card .lan-card-badge {
-  padding: 14px 34px !important;
-  min-width: 210px !important;
-  min-height: 54px !important;
-  gap: 6px !important;
-  line-height: 1.3 !important;
-  font-size: 0.78rem !important;
-}
-
 html body .family-tabs a.active {
   background: transparent url('/assets/badges/btn-primary.png?v=17') center/100% 100% no-repeat !important;
   border: none !important;
@@ -5862,7 +5853,7 @@ def build_counties_hub_page(species_list, today_iso: str, media, sp_count: int):
         )
         bg_layer = (
             f'<div aria-hidden="true" style="position:absolute;inset:0;z-index:0;pointer-events:none;'
-            f'background:url('{hab_bg}') center/cover no-repeat;opacity:0.48;"></div>'
+            f"background:url('{hab_bg}') center/cover no-repeat;opacity:0.48;"></div>"
             f'<div aria-hidden="true" style="position:absolute;inset:0;z-index:0;pointer-events:none;'
             f'background:linear-gradient(95deg,rgba(12,24,17,0.74) 0%,rgba(14,28,20,0.52) 58%,rgba(12,24,17,0.78) 100%);"></div>'
         )
