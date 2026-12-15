@@ -1937,7 +1937,7 @@ LANDING_JS = """
       if (wxScoreDesc) wxScoreDesc.textContent = desc;
       if (wxSourceTag) wxSourceTag.textContent = isWinter ? 'Vintersäsong' : sourceLbl;
       if (wxTip) wxTip.textContent = isWinter
-        ? 'Reka nya skogar med Habitat-läge i appen inför våren, eller se vilka arter som går vid milt väder i ' + county.name + '.'
+        ? 'Utforska nya skogar med Habitat-läge i appen inför våren, eller se vilka arter som går vid milt väder i ' + county.name + '.'
         : 'Dela prognosen med svampkompisarna eller se vilka fem arter som har bäst chans i ' + county.name + '.';
       if (wxShareBtn) {
         wxShareBtn.dataset.shareText = txt + ' – se arterna i säsong på https://naturradar.se/svamp/korgar/?lan=' + county.slug;
@@ -3690,7 +3690,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media, pac
 
     return layout_html(
         title=(
-            "Naturradar – svenska appar för skog, mark och säsong"
+            "Svampradar & Naturradar – svensk svampkarta för skog, mark och säsong"
             if canonical.rstrip("/") == DOMAIN.rstrip("/")
             else "Svampradar – prognoskartor för svenska svamparter | Naturradar"
         ),
@@ -4410,29 +4410,45 @@ def build_invite_page(today_iso: str, media, sp_count: int):
 def build_metod_page(today_iso: str, media, sp_count: int):
     body = f"""
 <section class="sec">
-  <div class="wrap" style="max-width:820px;">
+  <div class="wrap" style="max-width:860px;">
     <div class="crumb"><a href="/">Naturradar</a> / Metod &amp; källor</div>
-    <h1>Metod &amp; källor – Naturradar</h1>
+    <h1>Metod &amp; källor – så räknar Svampradar ut var svampen växer</h1>
     <p style="color:var(--muted);">Senast uppdaterad: {today_iso}</p>
-    <div class="card" style="display:grid;gap:16px;">
+    <div class="card" style="display:grid;gap:22px;">
       <div>
-        <h2>1. Övergripande öppna geodata</h2>
-        <p>Naturradar bygger på öppna nationella och internationella naturdata från bland annat SLU, Naturvårdsverket (NMD), SGU, Skogsstyrelsen, SMHI, Artportalen, Lantmäteriet och OpenStreetMap för att ge en överblick över tänkbara växtmiljöer i svensk natur.</p>
+        <h2>1. Öppna svenska myndighetsdata i 10-metersupplösning</h2>
+        <p>Svampradar bygger inte på crowdsourcade plockplatser eller gissningar, utan på öppna nationella geodata som täcker hela Sverige i ett 10×10-metersrutnät. Varje art har en egen biotopmodell som väger samman skogstyp, markfuktighet, jordart och väder:</p>
+        <ul style="margin:10px 0 0 18px;display:grid;gap:6px;">
+          <li><strong>SLU Skogskarta:</strong> Trädslagsfördelning (gran, tall, björk, bok, ek m.fl.), virkesvolym och skogsålder.</li>
+          <li><strong>Naturvårdsverket (NMD – Nationella Marktäckedata):</strong> Skiljer skog, myr, hed och öppen mark och filtrerar automatiskt bort tätort, vägar, åkermark och vatten.</li>
+          <li><strong>Skogsstyrelsen:</strong> Markfuktighetskartan och avverkningsdata så att färska kalhyggen automatiskt räknas bort.</li>
+          <li><strong>SGU (Sveriges geologiska undersökning):</strong> Jordarter och kalkhalt – avgörande för kalkkrävande arter som svart trumpetsvamp, blodriska och goliatmusseron.</li>
+          <li><strong>SMHI:</strong> Löpande nederbördshistorik (14, 28 och 42 dygn), dygnsmedeltemperatur och graddagar (GDD) för växtsäsongen.</li>
+          <li><strong>SLU Artportalen:</strong> Öppna fyndobservationer används för att kalibrera säsongsstart och regionala skillnader mellan södra Sverige och fjällnära skog.</li>
+        </ul>
       </div>
       <div>
-        <h2>2. Bildlicenser &amp; TASL-kreditering</h2>
-        <p>Artfotografier som visas på webbplatsen hämtas under öppna Creative Commons-licenser (CC0, CC BY och CC BY-SA) och redovisas med fotograf/upphovsman, licens och källhänvisning (TASL) på respektive artsida.</p>
+        <h2>2. Habitat-läge året runt vs. Säsongsläge</h2>
+        <p>I <strong>Habitat-läge</strong> visar kartan var själva skogsbiotopen stämmer för vald art – perfekt för att utforska nya skogsområden redan på vintern eller våren. I <strong>Säsongsläge</strong> kombineras biotopen med SMHI:s senaste regn, marktemperatur och artens naturliga fruktsättningsfönster, så att kartan lyser upp när både mark och väder stämmer.</p>
       </div>
       <div>
-        <h2>3. Fältförbehåll</h2>
-        <p>Kartor och artkort är ett stöd i fält och ersätter aldrig säker artbestämning på plats. Ät aldrig en svamp du inte med 100 % säkerhet kan identifiera – vid misstänkt förgiftning, ring 112 (Giftinformationscentralen).</p>
+        <h2>3. Integritet och inga delade svampställen</h2>
+        <p>Dina egna sparade platser lagras privat på din enhet och i ditt personliga iCloud-konto. Svampradar kräver inget användarkonto, samlar inte in din GPS-position för spårning och delar aldrig dina svampställen med andra plockare.</p>
+      </div>
+      <div>
+        <h2>4. Bildlicenser &amp; TASL-kreditering</h2>
+        <p>Artfotografier och kartikoner som visas på webbplatsen redovisas med tydlig upphovsman, källa och licens (CC0, CC BY och CC BY-SA enligt TASL-standard) direkt på respektive artsida.</p>
+      </div>
+      <div>
+        <h2>5. Fältförbehåll &amp; säkerhet</h2>
+        <p>Kartor, biotopmodeller och artkort är ett planeringsstöd i fält och ersätter aldrig säker artbestämning på plats. Ät aldrig en svamp du inte med 100 % säkerhet kan identifiera. Vid misstänkt svampförgiftning, ring alltid 112 (Giftinformationscentralen).</p>
       </div>
     </div>
   </div>
 </section>"""
     return layout_html(
-        title="Metod &amp; källor – Naturradar",
-        desc="Övergripande källor, bildlicenser (TASL) och fältförbehåll för Naturradar och Svampradar.",
+        title="Metod &amp; källor – så fungerar Svampradars svampkarta | Naturradar",
+        desc="Så väger Svampradar samman öppna svenska geodata från SLU, NMD, SGU, Skogsstyrelsen och SMHI för att hitta rätt svampskog i 10-metersupplösning.",
         canonical=f"{DOMAIN}/metod/",
         active_slug="svamp",
         body=body,
@@ -4440,7 +4456,6 @@ def build_metod_page(today_iso: str, media, sp_count: int):
         media=media,
         sp_count=sp_count,
     )
-
 
 def build_jamforelse_page(today_iso: str, media, sp_count: int):
     body = f"""
