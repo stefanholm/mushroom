@@ -3123,6 +3123,18 @@ html body .card-kicker {
   filter: drop-shadow(0 3px 8px rgba(0,0,0,0.35));
 }
 
+html body .sec .card .lan-card-badge {
+  background: rgba(16, 31, 22, 0.90) !important;
+  border: 1px solid rgba(230, 184, 92, 0.48) !important;
+  border-radius: 14px !important;
+  padding: 12px 22px !important;
+  min-width: 192px !important;
+  min-height: 54px !important;
+  gap: 5px !important;
+  line-height: 1.3 !important;
+  font-size: 0.78rem !important;
+}
+
 html body .family-tabs a.active {
   background: transparent url('/assets/badges/btn-primary.png?v=17') center/100% 100% no-repeat !important;
   border: none !important;
@@ -5831,9 +5843,11 @@ def species_matches_county(sp: dict, c: dict) -> bool:
 def build_counties_hub_page(species_list, today_iso: str, media, sp_count: int):
     def _county_hab_bg(county_obj: dict) -> str:
         sl = county_obj.get("slug", "")
-        if sl in ("gotland", "kalmar", "skane", "ostergotland", "blekinge"):
+        if sl in ("gotland", "skane", "kalmar", "blekinge", "ostergotland"):
             return "/assets/habitats/hab-adellov.jpg"
-        if sl in ("jamtland", "norrbotten", "vasterbotten", "dalarna"):
+        if sl in ("sodermanland", "uppsala", "vastmanland", "orebro"):
+            return "/assets/habitats/hab-ang-bryn.jpg"
+        if sl in ("norrbotten", "vasterbotten", "jamtland", "dalarna"):
             return "/assets/habitats/hab-tallhed.jpg"
         if sl in ("vastra-gotaland", "halland", "kronoberg", "jonkoping", "gavleborg", "vasternorrland"):
             return "/assets/habitats/hab-gran.jpg"
@@ -5851,15 +5865,12 @@ def build_counties_hub_page(species_list, today_iso: str, media, sp_count: int):
             "display:inline-flex !important;flex-direction:column !important;align-items:center !important;"
             "justify-content:center !important;text-align:center !important;"
         )
-        bg_layer = (
-            f'<div aria-hidden="true" style="position:absolute;inset:0;z-index:0;pointer-events:none;'
-            f'background:url(\'{hab_bg}\') center/cover no-repeat;opacity:0.48;"></div>'
-            f'<div aria-hidden="true" style="position:absolute;inset:0;z-index:0;pointer-events:none;'
-            f'background:linear-gradient(95deg,rgba(12,24,17,0.74) 0%,rgba(14,28,20,0.52) 58%,rgba(12,24,17,0.78) 100%);"></div>'
-        )
+        bg_img_style = f"position:absolute;inset:0;z-index:0;pointer-events:none;background:url('{hab_bg}') center/cover no-repeat;opacity:0.46;"
+        bg_scrim_style = "position:absolute;inset:0;z-index:0;pointer-events:none;background:linear-gradient(95deg,rgba(12,24,17,0.78) 0%,rgba(14,28,20,0.56) 60%,rgba(12,24,17,0.82) 100%);"
         cards.append(
-            f'<article class="card" style="position:relative;overflow:hidden;display:flex;flex-direction:row;align-items:stretch;justify-content:space-between;gap:14px;">'
-            f'{bg_layer}'
+            f'<article class="card" data-county="{esc(c["slug"])}" style="position:relative;overflow:hidden;display:flex;flex-direction:row;align-items:stretch;justify-content:space-between;gap:14px;">'
+            f'<div aria-hidden="true" style="{bg_img_style}"></div>'
+            f'<div aria-hidden="true" style="{bg_scrim_style}"></div>'
             f'<div style="position:relative;z-index:1;display:flex;flex-direction:column;justify-content:space-between;gap:14px;min-width:0;flex:1;">'
             f'<div>'
             f'<span class="card-kicker lan-card-badge" style="{badge_style}"><span>{esc(zone_lbl)}</span><span style="white-space:nowrap;font-weight:700;">{len(matched)} arter</span></span>'
