@@ -5853,7 +5853,7 @@ def build_counties_hub_page(species_list, today_iso: str, media, sp_count: int):
         )
         bg_layer = (
             f'<div aria-hidden="true" style="position:absolute;inset:0;z-index:0;pointer-events:none;'
-            f"background:url('{hab_bg}') center/cover no-repeat;opacity:0.48;"></div>"
+            f'background:url(\'{hab_bg}\') center/cover no-repeat;opacity:0.48;"></div>'
             f'<div aria-hidden="true" style="position:absolute;inset:0;z-index:0;pointer-events:none;'
             f'background:linear-gradient(95deg,rgba(12,24,17,0.74) 0%,rgba(14,28,20,0.52) 58%,rgba(12,24,17,0.78) 100%);"></div>'
         )
