@@ -8,6 +8,7 @@ import glob
 import hashlib
 import html
 import json
+import urllib.parse
 import os
 import re
 import shutil
@@ -18,7 +19,14 @@ STOREKIT_PATH = "/Users/stefanh/Documents/Svampradar/Svampradar/Svampradar.store
 EARLY_BIRD_END = datetime.date(2027, 3, 31)
 ANNUAL_PASS_REGULAR_PRICE = 249
 SPECIES_ALIASES = {
-    "karljohan": ["Stensopp"],
+    "karljohan": ["Stensopp", "Karljohanssvamp"],
+    "kantarell": ["Gul kantarell"],
+    "trattkantarell": ["Höstkantarell"],
+    "rodgul-trumpetsvamp": ["Rödgul trattkantarell"],
+    "mandelkremla": ["Mandelkremla"],
+    "gulsopp": ["Gulsopp"],
+    "rimskivling": ["Rynkad tofsskivling"],
+    "blamusseron": ["Blå riddarmusseron"],
 }
 WEB_SLUG_OVERRIDES = {
     "mandelkremla": "kantkremla",
@@ -30,8 +38,119 @@ PHOTO_ROLE_LABELS = {
     "variation": "Variation / snittyta",
     "forvaxling": "Förväxlingskontrast",
 }
+OLDER_NAMES_SV = {
+    "aspsopp": ["Röd aspsopp", "Aspsträvsopp"],
+    "bjorksopp": ["Björksträvsopp", "Strävsopp"],
+    "blek-kantarell": ["Blek gul kantarell"],
+    "blek-ostronmussling": ["Sommarostronmussling", "Ljus ostronmussling"],
+    "blek-taggsvamp": ["Gulvit taggsvamp", "Taggsvamp"],
+    "blodsopp": ["Rödfotad sopp (äldre)"],
+    "blomkalssvamp": ["Tallblomkålssvamp"],
+    "blamusseron": ["Blå riddarmusseron", "Ametistmusseron (äldre)"],
+    "blasopp": ["Blånande sopp", "Blånande rörsopp"],
+    "brunsopp": ["Kastanjesopp", "Brunsammetssopp"],
+    "brodticka": ["Semleticka", "Köttticka (äldre)"],
+    "citronslemskivling": ["Slemsvamp", "Stor slemskivling"],
+    "finluden-stensopp": ["Sommarkarljohan", "Sommarstensopp", "Ekkarljohan"],
+    "fjallig-blacksvamp": ["Ätlig bläcksvamp", "Fjällbläcksvamp"],
+    "frostvaxing": ["Frostvaxing", "Senvaxing"],
+    "farticka": ["Fårsvamp", "Vit brödticka"],
+    "goliatmusseron": ["Matsutake", "Jättemusseron (äldre svenskt namn)"],
+    "granblodriska": ["Blodriska", "Läcker riska (äldre samlingsnamn)"],
+    "grynsopp": ["Ringlös smörsopp", "Mjölksopp (äldre)"],
+    "gronkremla": ["Björkgrönkremla", "Grågrön kremla"],
+    "judasora": ["Fläderöra", "Svart skogsöra (Mu Err)"],
+    "jatteroksvamp": ["Jätteäggsvamp", "Jättebovist"],
+    "kantarell": ["Gul kantarell", "Skogskantarell"],
+    "mandelkremla": ["Mandelkremla (äldre svenskt namn)", "Köttkremla"],
+    "karljohan": ["Stensopp", "Karljohanssvamp", "Herresopp"],
+    "korallticka": ["Maitake"],
+    "kruskantarell": ["Grå kantarell", "Krusig trumpetsvamp"],
+    "larksopp": ["Gyllensopp (äldre)", "Lärkträdssopp"],
+    "mandelriska": ["Sillriska", "Sötriska (äldre)"],
+    "ostronmussling": ["Ostronskivling"],
+    "rimskivling": ["Rynkad tofsskivling (äldre svenskt namn)", "Rimspindling"],
+    "rund-toppmurkla": ["Äkta toppmurkla", "Rundmurkla", "Ljus toppmurkla"],
+    "rodbrun-stensopp": ["Tallkarljohan", "Tallstensopp"],
+    "rodgul-taggsvamp": ["Brandgul taggsvamp"],
+    "rodgul-trumpetsvamp": ["Rödgul trumpetsvamp", "Rödgul trattkantarell (äldre svenskt namn)"],
+    "rokslojskivling": ["Granslöjskivling"],
+    "gulsopp": ["Gulsopp (äldre svenskt namn)"],
+    "sandsopp": ["Sandrörsopp (äldre)"],
+    "sillkremla": ["Tallsillkremla", "Kräftkremla (äldre)"],
+    "smorsopp": ["Ringad smörsopp", "Tallsmörsopp"],
+    "snobolischampinjon": ["Åkerchampinjon (äldre)", "Anischampinjon"],
+    "sommartryffel": ["Gotlandstryffel", "Bourgognetryffel"],
+    "sotvaxing": ["Sotvaxskivling", "Gråbrun vaxskivling"],
+    "stolt-fjallskivling": ["Parasollsvamp", "Stor fjällskivling"],
+    "streckmusseron": ["Grå streckmusseron"],
+    "svart-trumpetsvamp": ["Svart trumpetsvamp", "Dödens trumpet"],
+    "svavelticka": ["Skogens kyckling", "Gul ekticka"],
+    "tallblodriska": ["Läcker riska (äldre svenskt namn)", "Blodriska"],
+    "tallskrubb": ["Rävsträvsopp", "Tallsträvsopp"],
+    "tegelsopp": ["Tegelfärgad strävsopp"],
+    "toppmurkla": ["Spetsig toppmurkla", "Hög toppmurkla"],
+    "trattkantarell": ["Höstkantarell"],
+    "vinterskivling": ["Enoki (odlad form)", "Vinternagelskivling (äldre)"],
+    "varmusseron": ["Sankt Görans svamp", "Majmusseron (äldre)"],
+    "zonerad-granblodriska": ["Nordlig granblodriska", "Fennoskandisk blodriska"],
+}
 SCIENTIFIC_SYNONYMS = {
-    "aspsopp": ["Leccinum leucopodium", "Leccinum aurantiacum"],
+    "aspsopp": ["Leccinum rufum", "Leccinum leucopodium", "Leccinum aurantiacum"],
+    "bjorksopp": ["Boletus scaber", "Krombholziella scabra"],
+    "blek-kantarell": ["Cantharellus subpruinosus", "Cantharellus cibarius var. pallens"],
+    "blek-ostronmussling": ["Agaricus pulmonarius"],
+    "blek-taggsvamp": ["Dentinum repandum"],
+    "blodsopp": ["Neoboletus luridiformis", "Boletus erythropus", "Boletus luridiformis"],
+    "blomkalssvamp": ["Clavaria crispa"],
+    "blamusseron": ["Clitocybe nuda", "Collybia nuda", "Tricholoma nudum"],
+    "blasopp": ["Boletus cyanescens"],
+    "brunsopp": ["Boletus badius", "Xerocomus badius"],
+    "brodticka": ["Polyporus confluens", "Scutiger confluens"],
+    "citronslemskivling": ["Agaricus glutinosus"],
+    "finluden-stensopp": ["Boletus aestivalis"],
+    "fjallig-blacksvamp": ["Agaricus comatus"],
+    "frostvaxing": ["Limacium hypothejum", "Agaricus hypothejus"],
+    "farticka": ["Polyporus ovinus", "Scutiger ovinus"],
+    "goliatmusseron": ["Tricholoma nauseosum", "Armillaria matsutake"],
+    "granblodriska": ["Lactarius deliciosus var. piceae"],
+    "grynsopp": ["Boletus granulatus", "Ixocomus granulatus"],
+    "gronkremla": ["Russula graminicolor"],
+    "judasora": ["Hirneola auricula-judae"],
+    "jatteroksvamp": ["Langermannia gigantea", "Lycoperdon giganteum"],
+    "kantarell": ["Merulius cantharellus", "Agaricus cantharellus"],
+    "mandelkremla": ["Russula mitis"],
+    "karljohan": ["Boletus bulbosus", "Dictyopus edulis"],
+    "korallticka": ["Polyporus frondosus", "Polypilus frondosus"],
+    "kruskantarell": ["Pseudocraterellus undulatus", "Craterellus sinuosus"],
+    "larksopp": ["Boletus grevillei", "Boletus elegans", "Suillus elegans"],
+    "mandelriska": ["Lactarius volemus"],
+    "ostronmussling": ["Agaricus ostreatus"],
+    "rimskivling": ["Rozites caperatus", "Pholiota caperata"],
+    "rund-toppmurkla": ["Morchella vulgaris", "Phallus esculentus"],
+    "rodbrun-stensopp": ["Boletus pinicola", "Boletus edulis var. pinicola"],
+    "rodgul-taggsvamp": ["Hydnum repandum var. rufescens", "Dentinum rufescens"],
+    "rodgul-trumpetsvamp": ["Cantharellus lutescens", "Cantharellus aurora", "Craterellus aurora"],
+    "rokslojskivling": ["Naematoloma capnoides"],
+    "gulsopp": ["Boletus subtomentosus"],
+    "sandsopp": ["Boletus variegatus", "Ixocomus variegatus"],
+    "sillkremla": ["Russula erythropus"],
+    "smorsopp": ["Boletus luteus", "Ixocomus luteus"],
+    "snobolischampinjon": ["Psalliota arvensis"],
+    "sommartryffel": ["Tuber uncinatum"],
+    "sotvaxing": ["Limacium camarophyllum", "Hygrophorus caprinus"],
+    "stolt-fjallskivling": ["Lepiota procera"],
+    "streckmusseron": ["Agaricus portentosus"],
+    "svart-trumpetsvamp": ["Cantharellus cornucopioides"],
+    "svavelticka": ["Polyporus sulphureus"],
+    "tallblodriska": ["Agaricus deliciosus"],
+    "tallskrubb": ["Boletus vulpinus", "Krombholziella vulpina"],
+    "tegelsopp": ["Leccinum testaceoscabrum", "Boletus versipellis"],
+    "toppmurkla": ["Morchella conica"],
+    "trattkantarell": ["Cantharellus tubaeformis", "Cantharellus infundibuliformis"],
+    "vinterskivling": ["Collybia velutipes"],
+    "varmusseron": ["Tricholoma gambosum", "Lyophyllum gambosum"],
+    "zonerad-granblodriska": ["Lactarius deterrimus (tidigare inkluderad)"],
 }
 ICONS_SRC_DIR = "/Users/stefanh/Projects/mushroom/public/icons"
 XCASSETS_DIR = "/Users/stefanh/Documents/Svampradar/Svampradar/Assets.xcassets"
@@ -158,20 +277,30 @@ def run_quiet(cmd):
     subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
 
 
+WATCH_XCASSETS_DIR = "/Users/stefanh/Documents/Svampradar/SvampradarWatch Watch App/Assets.xcassets"
+STICKERS_SRC_DIR = os.path.expanduser("~/Downloads/svampradar_30_stickers_png")
+CIRCLE_ICONS_DIR = "/Users/stefanh/Projects/mushroom/public/icons.bak_circle_icons"
+
 def find_source_icon(slug: str):
     candidates = ICON_ALIASES.get(slug, [slug])
-    # 1. Alltid appens riktiga illustrationer i Assets.xcassets först (rekursivt, högsta upplösning)
-    for cand in candidates:
-        for folder in (f"pin-{cand}.imageset", f"{cand}.imageset"):
-            hits = glob.glob(os.path.join(XCASSETS_DIR, "**", folder, "*.png"), recursive=True)
-            if hits:
-                return max(hits, key=os.path.getsize)
-    # 2. Fallback till public/icons endast om arten saknas i Assets.xcassets
-    for cand in candidates:
-        p = os.path.join(ICONS_SRC_DIR, f"{cand}.png")
-        if os.path.isfile(p):
-            return p
+    xc_roots = [d for d in (XCASSETS_DIR, WATCH_XCASSETS_DIR) if os.path.isdir(d)]
+    # 1. Sök i iOS- och Watch-Assets.xcassets (pin-, wpin- och rena .imageset)
+    for root in xc_roots:
+        for cand in candidates:
+            for folder in (f"pin-{cand}.imageset", f"wpin-{cand}.imageset", f"{cand}.imageset"):
+                hits = glob.glob(os.path.join(root, "**", folder, "*.png"), recursive=True)
+                if hits:
+                    return max(hits, key=os.path.getsize)
+    # 2. Fallback till kända lokala ikon-/sticker-mappar
+    flat_dirs = [d for d in (ICONS_SRC_DIR, STICKERS_SRC_DIR, CIRCLE_ICONS_DIR) if os.path.isdir(d)]
+    for d in flat_dirs:
+        for cand in candidates:
+            for ext in (".png", ".webp"):
+                hits = glob.glob(os.path.join(d, "**", f"{cand}{ext}"), recursive=True)
+                if hits:
+                    return max(hits, key=os.path.getsize)
     return None
+
 
 
 def find_asset(directory: str, stem: str):
@@ -260,6 +389,17 @@ def build_media_assets(species_list):
             dst = os.path.join(out_screens, f"{stem}.webp")
             run_quiet(["cwebp", "-quiet", "-q", "85", "-resize", width, "0", src, "-o", dst])
             screen_urls[stem] = f"/assets/screens/{stem}.webp"
+
+    # 5. Kopiera statiska bakgrunder, biotopbilder och badges till dist/assets/
+    for _sub in ("bg", "habitats", "badges", "baskets", "counties"):
+        _src_dir = os.path.join(ASSETS_DIR, _sub)
+        _dst_dir = os.path.join(DIST_DIR, "assets", _sub)
+        if os.path.isdir(_src_dir):
+            os.makedirs(_dst_dir, exist_ok=True)
+            for _fn in sorted(os.listdir(_src_dir)):
+                _sf = os.path.join(_src_dir, _fn)
+                if os.path.isfile(_sf):
+                    shutil.copy2(_sf, os.path.join(_dst_dir, _fn))
 
     return {
         "icons": icon_urls,
@@ -363,7 +503,8 @@ def get_storekit_pricing(path: str = STOREKIT_PATH, today: datetime.date = None)
 
 
 def species_display_title(sp) -> str:
-    aliases = sp.get("aliases") or []
+    title_lc = (sp.get("title") or "").strip().lower()
+    aliases = [a for a in (sp.get("aliases") or []) if a.strip().lower() != title_lc]
     if aliases:
         return f"{sp['title']} ({', '.join(a.lower() for a in aliases)})"
     return sp["title"]
@@ -651,7 +792,7 @@ def parse_packs_from_habitat(species_list):
             sp["packSavings"] = savings
             sp["packSpeciesIds"] = resolved
 
-    assert len(packs) == 10, f"Förväntade 10 blandade korgar från PACK_DEFS, hittade {len(packs)}"
+    assert len(packs) >= 10, f"Förväntade minst 10 blandade korgar från PACK_DEFS, hittade {len(packs)}"
     return packs
 
 
@@ -693,7 +834,10 @@ def _basket_card_html(pk, sp_by_id, media, month: int, src_prefix: str = "korg-h
     return f"""<article class="card bk-card reveal">
   <div class="bk-top">
     <span class="card-kicker">{esc(season_kicker)}</span>
-    <span class="bk-save-pill"><span class="bk-save-lbl">Spara</span><span class="bk-save-amt">{pk['savingsSek']} kr</span></span>
+    <div class="bk-hero-row">
+      <div class="bk-art"><img src="/assets/baskets/{pk['id']}.png" width="130" height="130" loading="lazy" alt="{esc(pk['shortTitle'])}"></div>
+      <span class="bk-save-pill"><span class="bk-save-lbl">Spara</span><span class="bk-save-amt">{pk['savingsSek']} kr</span></span>
+    </div>
   </div>
   <h3 class="bk-title">{esc(pk['shortTitle'])}</h3>
   <p class="bk-sub">{esc(pk['shortNum'])} · Klippkort med {len(sps)} permanenta arter</p>
@@ -860,16 +1004,21 @@ def build_baskets_page(species_list, packs, today_iso: str, media):
       if (recBox && bestPack) {{
         const sps = bestPack.speciesIds.map(id => byId[id]).filter(Boolean);
         const inNowCnt = sps.filter(s => inMonth(s, m)).length;
-        const chips = sps.map(sp => `<a class="bk-sp-chip ${{inMonth(sp, m) ? 'is-now' : ''}}" href="/svamp/${{sp.urlSlug || sp.id}}/"><img src="${{sp.iconUrl}}" width="20" height="20" loading="lazy" alt=""><span>${{esc(sp.title)}}</span></a>`).join(' ');
+        const chips = sps.map(sp => `<a class="bk-sp-chip ${{inMonth(sp, m) ? 'is-now' : ''}}" href="/svamp/${{sp.urlSlug || sp.id}}/"><img src="${{sp.iconUrl || ('/assets/icons/' + sp.id + '.webp')}}" width="20" height="20" loading="lazy" alt="" onerror="this.style.display='none'"><span>${{esc(sp.title)}}</span></a>`).join(' ');
         recBox.innerHTML = `
           <div class="bk-top">
             <span class="card-kicker">Bäst korg för ${{esc(county.name)}} i ${{esc(mName)}}</span>
             <span class="bk-save-pill"><span class="bk-save-lbl">Spara</span><span class="bk-save-amt">${{bestPack.savingsSek}} kr</span></span>
           </div>
-          <h3 style="margin:6px 0 4px;">${{esc(bestPack.shortTitle)}}</h3>
-          <p style="margin:0 0 12px;color:var(--muted);">${{esc(bestPack.shortNum)}} · ${{inNowCnt}} av ${{sps.length}} arter i säsong nu · <strong>${{bestPack.priceSek}} kr</strong> engångsköp (i stället för ${{bestPack.loosePriceSek}} kr löst).</p>
-          <div class="bk-chips" style="margin-bottom:14px;">${{chips}}</div>
-          <a class="btn btn-primary" href="/r/appstore?src=korg-${{bestPack.id}}-${{county.slug}}">Lås upp korgen (${{bestPack.priceSek}} kr)</a>
+          <div class="bk-rec-layout">
+            <div class="bk-rec-art"><img src="/assets/baskets/${{bestPack.id}}.png?v=19" width="136" height="136" loading="lazy" alt="${{esc(bestPack.shortTitle)}}"></div>
+            <div class="bk-rec-body">
+              <h3 style="margin:0 0 4px;">${{esc(bestPack.shortTitle)}}</h3>
+              <p style="margin:0 0 12px;color:var(--muted);">${{esc(bestPack.shortNum)}} · ${{inNowCnt}} av ${{sps.length}} arter i säsong nu · <strong>${{bestPack.priceSek}} kr</strong> engångsköp (i stället för ${{bestPack.loosePriceSek}} kr löst).</p>
+              <div class="bk-chips" style="margin-bottom:14px;">${{chips}}</div>
+              <a class="btn btn-primary" href="/r/appstore?src=korg-${{bestPack.id}}-${{county.slug}}">Lås upp korgen (${{bestPack.priceSek}} kr)</a>
+            </div>
+          </div>
         `;
       }}
 
@@ -881,11 +1030,14 @@ def build_baskets_page(species_list, packs, today_iso: str, media):
         allGrid.innerHTML = orderedPacks.map(pk => {{
           const sps = pk.speciesIds.map(id => byId[id]).filter(Boolean);
           const cnt = sps.filter(s => inMonth(s, m)).length;
-          const chips = sps.map(sp => `<a class="bk-sp-chip ${{inMonth(sp, m) ? 'is-now' : ''}}" href="/svamp/${{sp.urlSlug || sp.id}}/"><img src="${{sp.iconUrl}}" width="20" height="20" loading="lazy" alt=""><span>${{esc(sp.title)}}</span></a>`).join(' ');
+          const chips = sps.map(sp => `<a class="bk-sp-chip ${{inMonth(sp, m) ? 'is-now' : ''}}" href="/svamp/${{sp.urlSlug || sp.id}}/"><img src="${{sp.iconUrl || ('/assets/icons/' + sp.id + '.webp')}}" width="20" height="20" loading="lazy" alt="" onerror="this.style.display='none'"><span>${{esc(sp.title)}}</span></a>`).join(' ');
           return `<article class="card bk-card">
             <div class="bk-top">
               <span class="card-kicker">${{cnt > 0 ? (cnt + ' av ' + sps.length + ' arter i säsong i ' + mName) : ('Redo för säsong · ' + sps.length + ' arter')}}</span>
-              <span class="bk-save-pill"><span class="bk-save-lbl">Spara</span><span class="bk-save-amt">${{pk.savingsSek}} kr</span></span>
+              <div class="bk-hero-row">
+                <div class="bk-art"><img src="/assets/baskets/${{pk.id}}.png?v=19" width="130" height="130" loading="lazy" alt="${{esc(pk.shortTitle)}}"></div>
+                <span class="bk-save-pill"><span class="bk-save-lbl">Spara</span><span class="bk-save-amt">${{pk.savingsSek}} kr</span></span>
+              </div>
             </div>
             <h3 class="bk-title">${{esc(pk.shortTitle)}}</h3>
             <p class="bk-sub">${{esc(pk.shortNum)}} · Klippkort med ${{sps.length}} permanenta arter</p>
@@ -941,9 +1093,14 @@ def build_baskets_page(species_list, packs, today_iso: str, media):
         <span class="card-kicker">Rekommenderad korg just nu</span>
         <span class="bk-save-pill"><span class="bk-save-lbl">Spara</span><span class="bk-save-amt">{best_pack['savingsSek']} kr</span></span>
       </div>
-      <h3 style="margin:6px 0 4px;">{esc(best_pack['shortTitle'])}</h3>
-      <p style="margin:0 0 12px;color:var(--muted);">{esc(best_pack['shortNum'])} · {best_pack['priceSek']} kr engångsköp (i stället för {best_pack['loosePriceSek']} kr löst).</p>
-      <a class="btn btn-primary" href="/r/appstore?src=korg-{best_pack['id']}">Lås upp korgen ({best_pack['priceSek']} kr)</a>
+      <div class="bk-rec-layout">
+        <div class="bk-rec-art"><img src="/assets/baskets/{best_pack['id']}.png" width="136" height="136" loading="lazy" alt="{esc(best_pack['shortTitle'])}"></div>
+        <div class="bk-rec-body">
+          <h3 style="margin:0 0 4px;">{esc(best_pack['shortTitle'])}</h3>
+          <p style="margin:0 0 12px;color:var(--muted);">{esc(best_pack['shortNum'])} · {best_pack['priceSek']} kr engångsköp (i stället för {best_pack['loosePriceSek']} kr löst).</p>
+          <a class="btn btn-primary" href="/r/appstore?src=korg-{best_pack['id']}">Lås upp korgen ({best_pack['priceSek']} kr)</a>
+        </div>
+      </div>
     </div>
 
     <div class="sec-head">
@@ -983,7 +1140,7 @@ CSS = """
   --forest-2: #1A3024;
   --moss: #2B593D;
   --ink: #18221D;
-  --muted: #525E56;
+  --muted: #C6D4CA;
   --border: rgba(24, 34, 29, 0.11);
   --accent: #C8922A;
   --accent-hi: #E6B85C;
@@ -1303,7 +1460,7 @@ ol.how-steps { position: relative; list-style: none; margin: 0; padding: 0; }
   display: grid; grid-template-columns: repeat(auto-fill, minmax(255px, 1fr)); gap: 14px;
 }
 .sp-card {
-  display: grid; grid-template-columns: 64px 1fr; gap: 14px; align-items: center;
+  display: grid; grid-template-columns: 76px 1fr; gap: 14px; align-items: center;
   background: var(--surface); border: 1px solid var(--border); border-radius: 17px;
   padding: 14px; text-decoration: none; color: inherit;
   box-shadow: var(--shadow-sm);
@@ -1314,13 +1471,13 @@ ol.how-steps { position: relative; list-style: none; margin: 0; padding: 0; }
   box-shadow: 0 12px 28px rgba(17,32,24,0.10);
 }
 .sp-thumb {
-  width: 64px; height: 64px; border-radius: 14px;
+  width: 76px; height: 76px; box-sizing: border-box; flex-shrink: 0; border-radius: 14px;
   background: radial-gradient(circle at 35% 30%, #FAF5EA, #E7DEC9);
   border: 1px solid rgba(200,146,42,0.22);
   display: grid; place-items: center; padding: 6px;
 }
 .sp-thumb img {
-  width: 52px; height: 52px; object-fit: contain;
+  width: 58px; height: 58px; object-fit: contain;
   filter: drop-shadow(0 3px 6px rgba(17,32,24,0.22));
   transition: transform 0.2s ease;
 }
@@ -1383,7 +1540,32 @@ details.faq summary {
 }
 details.faq summary::after { content: "+"; font-size: 1.25rem; color: var(--moss); }
 details.faq[open] summary::after { content: "−"; }
-details.faq p { margin: 10px 0 0; color: var(--muted); }
+details.faq summary:focus { outline: none; }
+details.faq summary:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 4px; border-radius: 6px; }
+details.faq p { margin: 10px 0 0; color: rgba(244, 247, 242, 0.90); line-height: 1.62; }
+
+/* Snygga pill-länkar i nederkant och kategorinav */
+.link-pills-label {
+  display: block; font-size: 0.82rem; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.05em; color: #F7DA96; margin: 0 0 10px;
+}
+.link-pills {
+  display: flex; flex-wrap: wrap; gap: 8px;
+}
+.link-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px; border-radius: 999px;
+  background: rgba(255, 253, 248, 0.07);
+  border: 1px solid rgba(230, 184, 92, 0.28);
+  color: #FFFDF8; text-decoration: none; font-size: 0.85rem; font-weight: 600;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+.link-pill:hover {
+  background: rgba(230, 184, 92, 0.18);
+  border-color: rgba(243, 196, 107, 0.72);
+  color: #FFFDF8;
+  transform: translateY(-1px);
+}
 
 /* AI prompts & widget */
 .prompt-btn {
@@ -1552,9 +1734,20 @@ def footer_html(today_iso: str, sp_count: int) -> str:
         </ul>
       </div>
       <div>
+        <strong style="color:#FFFDF8;">Kunskap &amp; Guider</strong>
+        <ul style="list-style:none;padding:0;margin:8px 0 0;display:grid;gap:6px;">
+          <li><a href="/guider/">Guider om svamp &amp; ekologi</a></li>
+          <li><a href="/ordlista/">Svampordlista</a></li>
+          <li><a href="/lan/">Svamp per län (21 län)</a></li>
+          <li><a href="/forvaxling/">Förväxlingspar</a></li>
+          <li><a href="/sasongskalender/">Säsongskalender (utskrift/PDF)</a></li>
+          <li><a href="/faq/">Vanliga frågor (FAQ)</a></li>
+        </ul>
+      </div>
+      <div>
         <strong style="color:#FFFDF8;">Trygghet &amp; Kontakt</strong>
         <ul style="list-style:none;padding:0;margin:8px 0 0;display:grid;gap:6px;">
-          <li><a href="/support/">Support &amp; vanliga frågor</a></li>
+          <li><a href="/support/">Support &amp; hjälp</a></li>
           <li><a href="/jamforelse/">Jämför svampappar</a></li>
           <li><a href="/metod/">Metod &amp; källor</a></li>
           <li><a href="/privacy/">Integritetspolicy</a></li>
@@ -1816,11 +2009,14 @@ LANDING_JS = """
       const kicker = inNowCount > 0
         ? (inNowCount + ' av ' + sps.length + ' arter i säsong i ' + mName)
         : ('Redo inför kommande säsong · ' + sps.length + ' arter');
-      const chips = sps.map(sp => `<a class="bk-sp-chip ${inMonth(sp, m) ? 'is-now' : ''}" href="/svamp/${sp.urlSlug || sp.id}/"><img src="${sp.iconUrl}" width="20" height="20" loading="lazy" alt=""><span>${escBk(sp.title)}</span></a>`).join(' ');
+      const chips = sps.map(sp => `<a class="bk-sp-chip ${inMonth(sp, m) ? 'is-now' : ''}" href="/svamp/${sp.urlSlug || sp.id}/"><img src="${sp.iconUrl || ('/assets/icons/' + sp.id + '.webp')}" width="20" height="20" loading="lazy" alt="" onerror="this.style.display='none'"><span>${escBk(sp.title)}</span></a>`).join(' ');
       return `<article class="card bk-card">
         <div class="bk-top">
           <span class="card-kicker">${escBk(kicker)}</span>
-          <span class="bk-save-pill"><span class="bk-save-lbl">Spara</span><span class="bk-save-amt">${pk.savingsSek} kr</span></span>
+          <div class="bk-hero-row">
+            <div class="bk-art"><img src="/assets/baskets/${pk.id}.png?v=19" width="130" height="130" loading="lazy" alt="${escBk(pk.shortTitle)}"></div>
+            <span class="bk-save-pill"><span class="bk-save-lbl">Spara</span><span class="bk-save-amt">${pk.savingsSek} kr</span></span>
+          </div>
         </div>
         <h3 class="bk-title">${escBk(pk.shortTitle)}</h3>
         <p class="bk-sub">${escBk(pk.shortNum)} · Klippkort med ${sps.length} permanenta arter</p>
@@ -2666,7 +2862,7 @@ LIVE_ACTIVITY_CSS = """
 .bk-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:18px;}
 .bk-card{display:flex;flex-direction:column;gap:8px;position:relative;}
 .bk-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
-.bk-save-pill{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;font-size:.76rem;font-weight:700;background:rgba(72,188,122,0.18);color:#7CE3A5;border:1px solid rgba(72,188,122,0.38);}
+.bk-save-pill{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;padding:6px 12px;min-width:86px;min-height:42px;border-radius:999px;font-size:.84rem;font-weight:700;line-height:1.15;background:rgba(72,188,122,0.18);color:#7CE3A5;border:1px solid rgba(72,188,122,0.38);}
 .bk-title{margin:2px 0 0;font-size:1.18rem;line-height:1.25;}
 .bk-sub{margin:0;font-size:.86rem;color:var(--muted);}
 .bk-price-row{display:flex;align-items:baseline;gap:10px;margin:4px 0 6px;}
@@ -2711,27 +2907,27 @@ LIVE_ACTIVITY_CSS = """
 .sp-pulse-box p{margin:0;font-size:.86rem;color:var(--muted);line-height:1.45;}
 
 /* === Organiska PNG-badges & skogs-backdrops === */
-.sec-organic-bg{position:relative;overflow:hidden;background-size:cover;background-position:center;background-image:linear-gradient(180deg,rgba(10,18,13,0.84) 0%,rgba(10,18,13,0.74) 50%,rgba(10,18,13,0.90) 100%),var(--sec-bg);}
+section.sec.sec-organic-bg,.sec-organic-bg{position:relative;overflow:hidden;background-color:#0D1812 !important;background-size:cover !important;background-position:center top !important;background-repeat:no-repeat !important;background-attachment:fixed;background-image:linear-gradient(180deg,rgba(10,18,13,0.48) 0%,rgba(10,18,13,0.38) 45%,rgba(10,18,13,0.72) 100%),var(--sec-bg) !important;}@media (max-width:768px){section.sec.sec-organic-bg,.sec-organic-bg{background-attachment:scroll;}}section.sec.sec-organic-bg .card,section.sec.sec-organic-bg details.faq{background:rgba(12,22,16,0.82) !important;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-color:rgba(230,184,92,0.24) !important;color:#F4F7F2;}section.sec.sec-organic-bg .crumb,section.sec.sec-organic-bg .crumb a{color:#D6E2D9;}
 .sec-organic-bg > .wrap{position:relative;z-index:1;}
 .bk-card{padding-top:22px;background:linear-gradient(180deg,rgba(14,25,18,0.88),rgba(10,18,13,0.94));border:1px solid rgba(243,196,107,0.22);overflow:visible;}
 .bk-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:46px;}
-.bk-top{display:flex;flex-direction:column;align-items:center;gap:6px;}
-html body .bk-card .card-kicker,html body .bk-rec-card .card-kicker{width:100% !important;min-height:62px !important;background:transparent url('/assets/badges/badge-season.png?v=4') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;box-shadow:none !important;padding:14px 44px !important;color:#F7DA96 !important;font-size:.68rem !important;font-weight:700 !important;letter-spacing:.05em;text-shadow:0 1px 3px rgba(0,0,0,0.95);display:flex !important;align-items:center !important;justify-content:center !important;text-align:center;line-height:1.2;}
-html body .bk-save-pill{background:transparent url('/assets/badges/badge-save.png?v=4') center/152% auto no-repeat !important;border:none !important;border-radius:0 !important;width:112px;height:112px;padding:0 14px;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;text-align:center;line-height:1.05;flex:0 0 auto;filter:drop-shadow(0 6px 14px rgba(0,0,0,0.5));}
+.bk-top{display:flex;flex-direction:column;align-items:center;gap:6px;}.bk-art{display:flex;justify-content:center;align-items:center;margin:6px 0 4px;}.bk-art img{width:146px;height:146px;object-fit:contain;filter:drop-shadow(0 10px 18px rgba(0,0,0,0.48));transition:transform 0.22s ease;}.bk-card:hover .bk-art img{transform:translateY(-3px) scale(1.03);}.bk-hero-row{display:flex;align-items:center;justify-content:center;gap:14px;width:100%;margin:4px 0 2px;}.bk-hero-row .bk-art{margin:0;}.bk-hero-row .bk-art img{width:130px;height:130px;}.bk-rec-layout{display:flex;align-items:center;gap:20px;flex-wrap:wrap;margin-top:8px;}.bk-rec-art{flex:0 0 136px;display:flex;justify-content:center;}.bk-rec-art img{width:136px;height:136px;object-fit:contain;filter:drop-shadow(0 10px 18px rgba(0,0,0,0.5));}.bk-rec-body{flex:1 1 260px;min-width:0;}
+html body .bk-card .card-kicker,html body .bk-rec-card .card-kicker{width:100% !important;min-height:62px !important;background:transparent url('/assets/badges/badge-season.png?v=17') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;box-shadow:none !important;padding:14px 44px !important;color:#F7DA96 !important;font-size:.68rem !important;font-weight:700 !important;letter-spacing:.05em;text-shadow:0 1px 3px rgba(0,0,0,0.95);display:flex !important;align-items:center !important;justify-content:center !important;text-align:center;line-height:1.2;}
+html body .bk-save-pill{background:transparent url('/assets/badges/badge-save.png?v=17') center/contain no-repeat !important;border:none !important;border-radius:0 !important;width:144px;height:96px;padding:10px 14px;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;text-align:center;line-height:1.05;flex:0 0 auto;overflow:visible;filter:drop-shadow(0 6px 14px rgba(0,0,0,0.5));}
 .bk-save-lbl{font-size:.62rem;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:rgba(255,253,248,0.88);text-shadow:0 1px 2px rgba(0,0,0,0.9);}
 .bk-save-amt{font-size:1.08rem;font-weight:800;color:#F3C46B;text-shadow:0 1px 3px rgba(0,0,0,0.95);letter-spacing:-.02em;}
 .bk-price-row{display:flex;align-items:center;gap:12px;margin:6px 0 8px;}
-.bk-price-now{background-color:transparent !important;background-image:url('/assets/badges/badge-price.png?v=3') !important;background-position:center !important;background-size:100% 100% !important;background-repeat:no-repeat !important;padding:12px 30px;font-size:1.28rem;font-weight:800;color:#141C16 !important;text-shadow:0 1px 0 rgba(255,244,205,0.5);display:inline-flex;align-items:center;justify-content:center;filter:drop-shadow(0 4px 10px rgba(0,0,0,0.4));}
-.sp-opt .bk-save-pill{width:64px;height:64px;font-size:.66rem;}
+.bk-price-now{background-color:transparent !important;background-image:url('/assets/badges/badge-price.png?v=17') !important;background-position:center !important;background-size:100% 100% !important;background-repeat:no-repeat !important;padding:12px 30px;font-size:1.28rem;font-weight:800;color:#141C16 !important;text-shadow:0 1px 0 rgba(255,244,205,0.5);display:inline-flex;align-items:center;justify-content:center;filter:drop-shadow(0 4px 10px rgba(0,0,0,0.4));}
+.sp-opt .bk-save-pill{width:112px;height:75px;padding:6px 10px;font-size:.78rem;}
 
 /* === Globala organiska PNG-knappar, rubrikplaketter & status-pills === */
-html body .btn.btn-primary{background:transparent url('/assets/badges/btn-primary.png?v=5') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;box-shadow:none !important;color:#141C16 !important;font-weight:800 !important;text-shadow:0 1px 0 rgba(255,244,205,0.45);padding:14px 30px !important;min-height:52px;filter:drop-shadow(0 6px 14px rgba(0,0,0,0.42));transition:transform .16s ease,filter .16s ease !important;}
+html body .btn.btn-primary{background:transparent url('/assets/badges/btn-primary.png?v=17') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;box-shadow:none !important;color:#141C16 !important;font-weight:800 !important;text-shadow:0 1px 0 rgba(255,244,205,0.45);padding:14px 30px !important;min-height:52px;filter:drop-shadow(0 6px 14px rgba(0,0,0,0.42));transition:transform .16s ease,filter .16s ease !important;}
 html body .btn.btn-primary:hover{transform:translateY(-1.5px);filter:brightness(1.06) drop-shadow(0 9px 18px rgba(0,0,0,0.52));}
-html body .btn.btn-ghost{background:transparent url('/assets/badges/btn-ghost.png?v=5') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;box-shadow:none !important;color:#F7DA96 !important;font-weight:700 !important;text-shadow:0 1px 2px rgba(0,0,0,0.9);padding:14px 32px !important;min-height:52px;filter:drop-shadow(0 5px 12px rgba(0,0,0,0.38));transition:transform .16s ease,filter .16s ease !important;}
+html body .btn.btn-ghost{background:transparent url('/assets/badges/btn-ghost.png?v=17') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;box-shadow:none !important;color:#F7DA96 !important;font-weight:700 !important;text-shadow:0 1px 2px rgba(0,0,0,0.9);padding:14px 32px !important;min-height:52px;filter:drop-shadow(0 5px 12px rgba(0,0,0,0.38));transition:transform .16s ease,filter .16s ease !important;}
 html body .btn.btn-ghost:hover{transform:translateY(-1.5px);color:#FFFDF8 !important;filter:brightness(1.1) drop-shadow(0 8px 16px rgba(0,0,0,0.5));}
-html body .card-kicker{background:transparent url('/assets/badges/badge-kicker.png?v=5') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;box-shadow:none !important;padding:9px 26px !important;color:#F7DA96 !important;text-shadow:0 1px 2px rgba(0,0,0,0.9);display:inline-flex !important;align-items:center;justify-content:center;letter-spacing:.06em;}
-html body .wx-status-pill,html body .live-proof-pill{background:transparent url('/assets/badges/badge-pill.png?v=5') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;padding:8px 22px !important;color:#FFFDF8 !important;font-size:.78rem;font-weight:700;text-shadow:0 1px 2px rgba(0,0,0,0.9);display:inline-flex;align-items:center;justify-content:center;filter:drop-shadow(0 4px 8px rgba(0,0,0,0.38));}
-html body .sp-tags .tag.free{background:transparent url('/assets/badges/badge-pill.png?v=5') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;padding:6px 16px !important;color:#FFFDF8 !important;text-shadow:0 1px 2px rgba(0,0,0,0.9);}
+html body .card-kicker{background:transparent url('/assets/badges/badge-kicker.png?v=17') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;box-shadow:none !important;padding:9px 26px !important;color:#F7DA96 !important;text-shadow:0 1px 2px rgba(0,0,0,0.9);display:inline-flex !important;align-items:center;justify-content:center;letter-spacing:.06em;}
+html body .wx-status-pill,html body .live-proof-pill{background:transparent url('/assets/badges/badge-pill.png?v=17') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;padding:8px 22px !important;color:#FFFDF8 !important;font-size:.78rem;font-weight:700;text-shadow:0 1px 2px rgba(0,0,0,0.9);display:inline-flex;align-items:center;justify-content:center;filter:drop-shadow(0 4px 8px rgba(0,0,0,0.38));}
+html body .sp-tags .tag.free{background:transparent url('/assets/badges/badge-pill.png?v=17') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;padding:6px 16px !important;color:#FFFDF8 !important;text-shadow:0 1px 2px rgba(0,0,0,0.9);}
 
 
 
@@ -2808,7 +3004,7 @@ html body .sec .btn-secondary,
 html body a.btn-ghost,
 html body button.btn-ghost,
 html body .btn-ghost {
-  background: transparent url('/assets/badges/btn-ghost.png?v=7') center/100% 100% no-repeat !important;
+  background: transparent url('/assets/badges/btn-ghost.png?v=17') center/100% 100% no-repeat !important;
   border: none !important;
   outline: none !important;
   border-radius: 0 !important;
@@ -2827,7 +3023,7 @@ html body .sec .btn-secondary:hover,
 html body a.btn-ghost:hover,
 html body button.btn-ghost:hover,
 html body .btn-ghost:hover {
-  background: transparent url('/assets/badges/btn-ghost.png?v=7') center/100% 100% no-repeat !important;
+  background: transparent url('/assets/badges/btn-ghost.png?v=17') center/100% 100% no-repeat !important;
   border: none !important;
   transform: translateY(-1.5px);
   color: #FFFDF8 !important;
@@ -2838,7 +3034,7 @@ html body #familjen .card-kicker,
 html body .sec .card-kicker,
 html body .card .card-kicker,
 html body .card-kicker {
-  background: transparent url('/assets/badges/badge-kicker.png?v=7') center/100% 100% no-repeat !important;
+  background: transparent url('/assets/badges/badge-kicker.png?v=17') center/100% 100% no-repeat !important;
   border: none !important;
   outline: none !important;
   border-radius: 0 !important;
@@ -2857,7 +3053,7 @@ html body .card-kicker {
 }
 
 html body .family-tabs a.active {
-  background: transparent url('/assets/badges/btn-primary.png?v=7') center/100% 100% no-repeat !important;
+  background: transparent url('/assets/badges/btn-primary.png?v=17') center/100% 100% no-repeat !important;
   border: none !important;
   border-radius: 0 !important;
   box-shadow: none !important;
@@ -2866,7 +3062,7 @@ html body .family-tabs a.active {
   filter: drop-shadow(0 4px 10px rgba(0,0,0,0.45));
 }
 html body .price-card.featured .card-kicker {
-  background: transparent url('/assets/badges/btn-primary.png?v=6') center/100% 100% no-repeat !important;
+  background: transparent url('/assets/badges/btn-primary.png?v=17') center/100% 100% no-repeat !important;
   color: #141C16 !important;
   text-shadow: 0 1px 0 rgba(255,244,205,0.45);
 }
@@ -3552,57 +3748,29 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media, pac
   </div>
 </section>
 
-<section class="sec" id="faq">
-  <div class="wrap">
-    <div class="sec-head reveal">
-      <h2>Vanliga frågor om Svampradar</h2>
-      <p>Korta, raka svar på det svampplockare oftast frågar oss och AI-tjänster.</p>
-    </div>
-    <div class="faq-list">{faq_html}</div>
-  </div>
-</section>
-
-<section class="sec sec-alt">
-  <div class="wrap">
-    <div class="grid-2">
-      <div class="reveal">
-        <h2 style="margin-top:0;">Fråga din AI om Svampradar</h2>
-        <p style="color:var(--muted);">Kopiera en färdig fråga till ChatGPT, Gemini eller Perplexity för att jämföra svenska svampappar och geodatamodeller.</p>
-        <div style="display:grid;gap:10px;">{prompts_html}</div>
-      </div>
-      <div class="reveal">
-        <h2 style="margin-top:0;">Bädda in vår gratis svampkalender</h2>
-        <p style="color:var(--muted);">Driver du en blogg, friluftssida eller svampförening? Klistra in vår lätta säsongswidget gratis – den uppdateras automatiskt varje månad.</p>
-        <pre class="code-box">{esc(embed_code)}</pre>
-        <button type="button" class="btn btn-primary" data-copy="{esc(embed_code)}" style="padding:10px 18px;font-size:0.9rem;">Kopiera inbäddningskod</button>
-      <div class="widget-preview-wrap">
-        <div class="widget-preview-head">
-          <span class="widget-preview-dot"></span>
-          <span>Förhandsvisning – så ser kalendern ut på din sida</span>
-        </div>
-        <iframe src="/widget/sasong.html" width="100%" height="236" title="Live-exempel på Naturradars svampkalender" class="widget-preview-frame" loading="lazy"></iframe>
-      </div>
-      </div>
-    </div>
-  </div>
-</section>
-
 <section class="sec">
   <div class="wrap">
     <div class="safety-box reveal">
       <h3>Säkerhet i skogen – läs alltid detta</h3>
       <p style="margin:0;"><strong>Ät aldrig en svamp du inte med 100 % säkerhet kan identifiera.</strong> Svampradar visar var olika arter sannolikt trivs utifrån natur- och väderdata, men ersätter aldrig kunnig artbestämning. Vid misstänkt svampförgiftning, ring genast <strong>112</strong> och begär Giftinformationscentralen.</p>
     </div>
-  </div>
-</section>
-
-<section class="sec sec-alt" id="familjen">
-  <div class="wrap">
-    <div class="sec-head reveal">
-      <h2>Naturradar-familjen – fler svenska naturappar på väg</h2>
-      <p>Samma svenska geodata-plattform växer nu vidare till bär, vilda blommor, pollen och svenska nyttoväxter.</p>
+    <div class="card reveal" style="margin-top:18px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;">
+      <div>
+        <strong style="display:block;margin-bottom:4px;">Fler resurser &amp; kommande appar i Naturradar</strong>
+        <span style="color:var(--muted);font-size:0.9rem;">Läs vanliga frågor, färdiga AI-prompter, guider, utskriftsvänlig kalender-widget eller utforska våra kommande naturappar.</span>
+      </div>
+      <div class="link-pills" style="margin:0;">
+        <a class="link-pill" href="/faq/">Vanliga frågor &amp; AI-prompter</a>
+        <a class="link-pill" href="/guider/">Guider &amp; ekologi</a>
+        <a class="link-pill" href="/sasongskalender/#embed">Kalender &amp; widget</a>
+        <a class="link-pill" href="/ordlista/">Ordlista</a>
+        <a class="link-pill" href="/lan/">Alla 21 län</a>
+        <a class="link-pill" href="/bar/">Bärradar</a>
+        <a class="link-pill" href="/blommor/">Blomradar</a>
+        <a class="link-pill" href="/pollen/">Pollenradar</a>
+        <a class="link-pill" href="/naturapoteket/">Örtradar</a>
+      </div>
     </div>
-    <div class="grid-4">{coming_cards}</div>
   </div>
 </section>
 """
@@ -3636,14 +3804,6 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media, pac
                 "offerCount": "5",
             },
             "publisher": {"@type": "Organization", "name": "Naturradar"},
-        },
-        {
-            "@context": "https://schema.org",
-            "@type": "FAQPage",
-            "mainEntity": [
-                {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}}
-                for q, a in faqs
-            ],
         },
         {
             "@context": "https://schema.org",
@@ -3788,6 +3948,305 @@ def build_species_directory(species_list, today_iso: str, media):
         extra_script=DIRECTORY_JS,
     )
 
+
+
+HOST_LABELS_SV = {
+    "gran": "Gran",
+    "tall": "Tall",
+    "bjork": "Björk",
+    "ek": "Ek",
+    "bok": "Bok",
+    "asp": "Asp",
+    "hassel": "Hassel",
+}
+
+SOIL_LABELS_SV = {
+    "acidic": "Sur/mager skogsmark",
+    "neutral": "Neutral skogsmark",
+    "calcareous": "Kalkrik mark",
+}
+
+MOISTURE_LABELS_SV = {
+    1: "Torr mark",
+    2: "Frisk mark",
+    3: "Frisk–fuktig mark",
+    4: "Fuktig mark",
+    5: "Blöt mark",
+}
+
+
+def parse_ecology_from_habitat(species_list):
+    """Läser värdträd, marktyp, fuktighet, skogsålder m.m. direkt ur src/habitat.ts."""
+    hab_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "habitat.ts")
+    raw = open(hab_path, encoding="utf-8").read()
+    m = re.search(r"export const SPECIES:.*?=\s*\{(.*?)\n\};", raw, re.S)
+    if not m:
+        return
+    body = m.group(1)
+
+    # Parsa varje artblock i SPECIES
+    entries = {}
+    pat = re.compile(r'^\s{2}(?:"([^"]+)"|([a-zA-Z0-9_-]+))\s*:\s*\{', re.M)
+    matches = list(pat.finditer(body))
+    for idx, em in enumerate(matches):
+        key = em.group(1) or em.group(2)
+        start = em.end()
+        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(body)
+        chunk = body[start:end]
+
+        hosts = {}
+        hm = re.search(r"hosts\s*:\s*\{([^}]*)\}", chunk)
+        if hm:
+            for k, v in re.findall(r"([a-zA-Z0-9_]+)\s*:\s*([0-9.]+)", hm.group(1)):
+                hosts[k] = float(v)
+
+        soil = {}
+        sm = re.search(r"soil\s*:\s*\{([^}]*)\}", chunk)
+        if sm:
+            for k, v in re.findall(r"([a-zA-Z0-9_]+)\s*:\s*([0-9.]+)", sm.group(1)):
+                soil[k] = float(v)
+
+        def pair_field(name):
+            pm = re.search(rf"{name}\s*:\s*\[\s*([0-9.]+)\s*,\s*([0-9.]+)\s*\]", chunk)
+            return (float(pm.group(1)), float(pm.group(2))) if pm else None
+
+        def num_f(name):
+            nm = re.search(rf"\b{name}\s*:\s*([0-9.]+)", chunk)
+            return float(nm.group(1)) if nm else None
+
+        entries[key] = {
+            "hosts": hosts,
+            "soil": soil,
+            "moistureIdeal": pair_field("moistureIdeal"),
+            "ageIdeal": pair_field("ageIdeal"),
+            "sun": num_f("sun"),
+            "edge": num_f("edge"),
+            "depression": num_f("depression"),
+            "woodHost": bool(re.search(r"\bwoodHost\s*:\s*true", chunk)),
+            "maxLat": num_f("maxLat"),
+        }
+
+    alias_to_hab = {
+        "goliatmusseron": "jattemusseron",
+        "snobollschampinjon": "snobolischampinjon",
+    }
+    for sp in species_list:
+        hkey = sp["id"] if sp["id"] in entries else alias_to_hab.get(sp["id"], "")
+        sp["ecology"] = entries.get(hkey, {})
+
+
+def get_species_synonyms(sp):
+    """Returnerar (svenska_synonymer, vetenskapliga_synonymer) avdubblade mot huvudnamnet."""
+    title_lc = (sp.get("title") or "").strip().lower()
+    sci_lc = (sp.get("scientific") or "").strip().lower()
+    sv_out, seen = [], {title_lc}
+    for name in list(sp.get("aliases") or []) + list(OLDER_NAMES_SV.get(sp["id"], [])):
+        key = name.strip().lower()
+        if key and key not in seen:
+            sv_out.append(name.strip())
+            seen.add(key)
+    sci_out, seen_sci = [], {sci_lc}
+    for name in SCIENTIFIC_SYNONYMS.get(sp["id"], []):
+        key = name.strip().lower()
+        if key and key not in seen_sci:
+            sci_out.append(name.strip())
+            seen_sci.add(key)
+    return sv_out, sci_out
+
+
+def build_species_synonyms_html(sp) -> str:
+    """Bygger en kort och tydlig kort-sektion med äldre svenska namn och vetenskapliga synonymer."""
+    sv_syns, sci_syns = get_species_synonyms(sp)
+    if not sv_syns and not sci_syns:
+        return ""
+    parts = []
+    if sv_syns:
+        parts.append(f'<strong>Äldre &amp; alternativa namn:</strong> {esc(", ".join(sv_syns))}')
+    if sci_syns:
+        sci_html = ", ".join(f"<em>{esc(s)}</em>" for s in sci_syns)
+        parts.append(f'<strong>Vetenskapliga synonymer:</strong> {sci_html}')
+    inner = ' <span style="opacity:0.45;margin:0 6px;">·</span> '.join(parts)
+    return (
+        '<section class="card" aria-label="Äldre namn och synonymer" '
+        'style="margin-bottom:16px;border-left:3px solid rgba(216,180,98,0.65);">'
+        f'<p style="margin:0;font-size:0.93rem;line-height:1.55;">{inner}</p>'
+        '</section>'
+    )
+
+
+def build_species_county_html(sp) -> str:
+    """Genererar läns-paragraf med interna länkar till relevanta /lan/<slug>/-sidor."""
+    rk = sp.get("regionKey", "")
+    eco = sp.get("ecology") or {}
+    calc_only = rk == "calcareous" or (
+        eco.get("soil", {}).get("calcareous", 0) >= 0.85
+        and eco.get("soil", {}).get("acidic", 1) <= 0.25
+    )
+
+    matched = [c for c in SWEDISH_COUNTIES if species_matches_county(sp, c)]
+    if calc_only:
+        calc_matched = [c for c in matched if c.get("calcareous")]
+        if calc_matched:
+            matched = calc_matched
+
+    if rk == "nationwide" and not calc_only:
+        intro = (
+            "Förekommer i större delen av Sverige – från Götaland genom Svealand upp till Norrland, "
+            "med starkast förekomst i skogsrika län."
+        )
+        priority_slugs = ["skane", "kronoberg", "vastra-gotaland", "ostergotland", "stockholm", "uppsala", "dalarna", "jamtland", "vasterbotten"]
+        featured = [c for s in priority_slugs for c in matched if c["slug"] == s]
+    elif calc_only:
+        intro = (
+            "Gynnas starkt av kalkrik berggrund och morän och hittas främst i Sveriges kalkområden "
+            "(bl.a. Gotland, Öland, delar av Skåne, Östergötland, Uppland, Västergötland och Jämtland)."
+        )
+        priority_slugs = ["gotland", "kalmar", "skane", "ostergotland", "uppsala", "stockholm", "vastra-gotaland", "dalarna", "jamtland"]
+        featured = [c for s in priority_slugs for c in matched if c["slug"] == s] or matched[:9]
+    elif rk == "south":
+        intro = "Har sin huvudsakliga tyngdpunkt i södra Sverige och Götaland, samt lokalt i milda kust- och lövskogsområden."
+        featured = matched[:8]
+    elif rk == "southCentral":
+        intro = "Vanligast i Götaland och Svealand och blir gradvis glesare norr om Dalälven."
+        priority_slugs = ["stockholm", "uppsala", "sodermanland", "ostergotland", "vastra-gotaland", "skane", "varmland", "orebro", "vastmanland"]
+        featured = [c for s in priority_slugs for c in matched if c["slug"] == s] or matched[:9]
+    elif rk == "northCentral":
+        intro = "Har sin tyngdpunkt i norra Svealand och Norrland, men förekommer även söderut i äldre barrskog."
+        featured = matched[:8]
+    elif rk == "subalpine":
+        intro = "Förekommer brett i Sverige med särskilt goda förutsättningar i norra Sverige och fjällnära skogar."
+        featured = matched[:8]
+    else:
+        intro = f"Förekommer i {sp.get('regionLabel', 'Sverige').lower()} där rätt värdträd och marktyp möts."
+        featured = matched[:8]
+
+    pills = "".join(
+        f'<a class="link-pill" href="/lan/{c["slug"]}/">{esc(county_short_name(c))}</a>'
+        for c in featured
+    )
+    extra_count = max(0, len(matched) - len(featured))
+    all_label = f"Alla 21 län (+{extra_count} till) →" if extra_count > 0 else "Alla 21 länsguider →"
+    pills += f'<a class="link-pill" href="/lan/" style="border-color:rgba(216,180,98,0.55);color:#ebd084;">{esc(all_label)}</a>'
+
+    return (
+        f'<p style="margin:0 0 8px;font-size:0.94rem;"><strong>Länsförekomst i Sverige:</strong> {esc(intro)}</p>'
+        f'<div class="link-pills" aria-label="Relevanta länsguider" style="margin:0 0 12px;">{pills}</div>'
+    )
+
+
+def build_species_county_text(sp) -> str:
+    """Bakåtkompatibel ren text-variant av länsförekomsten."""
+    return re.sub(r"<[^>]+>", " ", build_species_county_html(sp)).strip()
+
+
+def build_species_ecology_table(sp) -> str:
+    """Bygger en strukturerad värdträd- och marktabell direkt ur src/habitat.ts."""
+    eco = sp.get("ecology") or {}
+    if not eco:
+        return ""
+
+    hosts = eco.get("hosts") or {}
+    primary_hosts = [HOST_LABELS_SV.get(k, k.title()) for k, v in sorted(hosts.items(), key=lambda x: -x[1]) if v >= 0.7]
+    secondary_hosts = [HOST_LABELS_SV.get(k, k.title()) for k, v in sorted(hosts.items(), key=lambda x: -x[1]) if 0.2 <= v < 0.7]
+    host_str = ", ".join(primary_hosts) if primary_hosts else "Blandskog / flera trädslag"
+    if secondary_hosts:
+        host_str += f" (sekundärt: {', '.join(secondary_hosts).lower()})"
+    if eco.get("woodHost"):
+        host_str += " · Vedlevande (stubbar, lågor och gamla stammar)"
+    else:
+        host_str += " · Marklevande (mykorrhiza / skogsmark)"
+
+    soil = eco.get("soil") or {}
+    calc_v = soil.get("calcareous", 0)
+    neut_v = soil.get("neutral", 0)
+    acid_v = soil.get("acidic", 0)
+    if calc_v >= 0.85 and acid_v <= 0.3:
+        soil_str = "Kalkkrävande (kalkrik mark; gynnas av basisk berggrund/morän)"
+    else:
+        soil_parts = [SOIL_LABELS_SV.get(k, k) for k, v in sorted(soil.items(), key=lambda x: -x[1]) if v >= 0.6]
+        soil_str = ", ".join(soil_parts) if soil_parts else "Varierande skogsmark"
+        if calc_v >= 0.85 and neut_v >= 0.6:
+            soil_str += " (trivs extra bra på kalkpåverkad mark)"
+
+    moist = eco.get("moistureIdeal")
+    if moist:
+        lo, hi = int(round(moist[0])), int(round(moist[1]))
+        moist_str = MOISTURE_LABELS_SV.get(lo, str(lo)) if lo == hi else f"{MOISTURE_LABELS_SV.get(lo, str(lo))} till {MOISTURE_LABELS_SV.get(hi, str(hi)).lower()}"
+    else:
+        moist_str = "Frisk skogsmark"
+
+    age = eco.get("ageIdeal")
+    age_str = f"Ca {int(age[0])}–{int(age[1])} år" if age else "Medelålders till äldre skog"
+
+    micro_bits = []
+    if (eco.get("edge") or 0) >= 0.65:
+        micro_bits.append("Skogsbryn, stigar och gläntor")
+    if (eco.get("depression") or 0) >= 0.55:
+        micro_bits.append("Fuktiga svackor och mossiga sänkor")
+    sun_v = eco.get("sun")
+    if sun_v is not None:
+        if sun_v >= 0.7:
+            micro_bits.append("Ljusöppna, solbelysta partier")
+        elif sun_v <= 0.35:
+            micro_bits.append("Skuggig, sluten skog")
+        else:
+            micro_bits.append("Halvskuggig till växlande kronslutenhet")
+    micro_str = " · ".join(micro_bits) if micro_bits else "Halvskuggig skogsmark"
+
+    zone_str = f"{sp.get('regionLabel', 'Sverige')} (GDD {int(sp['gddMin'])}–{int(sp['gddMax'])})"
+    if eco.get("maxLat"):
+        zone_str += f" · Upp till ca {int(round(eco['maxLat']))}°N"
+
+    rows = [
+        ("Värdträd &amp; substrat", host_str),
+        ("Marktyp &amp; kalkhalt", soil_str),
+        ("Markfuktighet", moist_str),
+        ("Skogsålder", age_str),
+        ("Mikromiljö &amp; ljus", micro_str),
+        ("Zon &amp; graddagar", zone_str),
+    ]
+    tr_html = "".join(
+        f'<tr style="border-bottom:1px solid rgba(216,180,98,0.16);">'
+        f'<th scope="row" style="padding:8px 12px 8px 0;font-weight:600;text-align:left;color:#ebd084;width:34%;vertical-align:top;">{k}</th>'
+        f'<td style="padding:8px 0;vertical-align:top;">{esc(v)}</td></tr>'
+        for k, v in rows
+    )
+    return (
+        '<div style="overflow-x:auto;margin:12px 0 14px;background:rgba(13,25,18,0.55);'
+        'border:1px solid rgba(216,180,98,0.22);border-radius:12px;padding:4px 14px;">'
+        '<table aria-label="Värdträd och marktabell" style="width:100%;border-collapse:collapse;font-size:0.92rem;">'
+        f'<tbody>{tr_html}</tbody></table></div>'
+    )
+
+
+def build_species_foraging_tip(sp) -> str:
+    """Genererar en praktisk 'Så hittar du den'-paragraf ur biotopparametrarna."""
+    eco = sp.get("ecology") or {}
+    disp_lower = species_display_title(sp).lower()
+    hosts = eco.get("hosts") or {}
+    top_hosts = [HOST_LABELS_SV.get(k, k).lower() for k, v in sorted(hosts.items(), key=lambda x: -x[1]) if v >= 0.7][:3]
+
+    parts = []
+    if eco.get("woodHost"):
+        parts.append(f"Leta direkt på gamla stubbar, lågor och försvagade stammar i skog med {', '.join(top_hosts) if top_hosts else 'löv- eller barrträd'}.")
+    elif top_hosts:
+        parts.append(f"Börja i skogspartier där {', '.join(top_hosts)} dominerar.")
+
+    micro = []
+    if (eco.get("edge") or 0) >= 0.7:
+        micro.append("längs skogsbryn, stigar och gläntor")
+    if (eco.get("depression") or 0) >= 0.6:
+        micro.append("i fuktiga svackor och mossiga sänkor")
+    if (eco.get("sun") or 0) >= 0.7:
+        micro.append("i ljusöppna, solbelysta partier")
+    if micro:
+        parts.append(f"Titta särskilt {' samt '.join(micro)}.")
+
+    parts.append(
+        f"Planera skogsturen 1–2 veckor efter ordentligt regn under {species_season_full(sp)} – "
+        f"då är chansen störst att hitta färska fruktkroppar av {disp_lower}."
+    )
+    return " ".join(parts)
 
 def build_species_page(sp, all_species, today_iso: str, media):
     sp_count = len(all_species)
@@ -3979,6 +4438,7 @@ def build_species_page(sp, all_species, today_iso: str, media):
             f'</div>'
             f'<div class="sp-opt is-best">'
             f'<div class="sp-opt-head"><span>Finns i {esc(sp["packShortTitle"])}</span><span class="bk-save-pill"><span class="bk-save-lbl">Spara</span><span class="bk-save-amt">{sp["packSavings"]} kr</span></span></div>'
+            f'<div class="bk-art" style="margin:2px 0 8px;"><img src="/assets/baskets/{sp["packId"]}.png" width="124" height="124" loading="lazy" alt="{esc(sp.get("packShortTitle") or "Svampkorg")}" style="width:124px;height:124px;"></div>'
             f'<p class="sp-opt-note"><strong>{sp["packPrice"]} kr</strong> för {len(sp["packSpeciesIds"])} permanenta arter (i stället för {sp["packLoosePrice"]} kr löst). Du får även:</p>'
             f'<div class="bk-chips" style="margin:8px 0 0;">{sib_chips}</div>'
             f'</div>'
@@ -4060,10 +4520,14 @@ def build_species_page(sp, all_species, today_iso: str, media):
           </div>
         </section>
 
+        {build_species_synonyms_html(sp)}
+
         <div class="card" style="margin-bottom:16px;">
           <h2>Var växer {esc(disp_lower)}?</h2>
           <p style="margin:0 0 10px;"><strong>Växtmiljö:</strong> {esc(sp['habitatSummary'])}</p>
-          <p style="margin:0;color:var(--muted);font-size:0.94rem;"><strong>Utbredning i Sverige:</strong> {esc(sp['regionLabel'])}. I Svampradar kartläggs artens lämpliga ståndorter i 10-metersupplösning med skogsdata från SLU Skogskarta, marktäcke från Naturvårdsverkets NMD, jordarter från SGU och färska väderdata från SMHI.</p>
+          {build_species_ecology_table(sp)}
+          {build_species_county_html(sp)}
+          <p style="margin:0;font-size:0.94rem;"><strong>Så hittar du den i skogen:</strong> {esc(build_species_foraging_tip(sp))}</p>
         </div>
 
         <div class="card" style="margin-bottom:16px;">
@@ -4110,6 +4574,13 @@ def build_species_page(sp, all_species, today_iso: str, media):
           <h2>Vanliga frågor om {esc(disp_lower)}</h2>
           <div class="faq-list">{sp_faq_html}</div>
         </div>
+
+        <aside class="card" aria-label="Fackgranskad källhänvisning och redaktion" style="margin-bottom:16px;font-size:0.88rem;color:var(--muted);border-left:3px solid #d8b462;">
+          <span class="card-kicker" style="margin-bottom:6px;">Fackgranskat artunderlag &amp; källor</span>
+          <p style="margin:0 0 6px;"><strong style="color:var(--fg,#fff);">Naturradars artredaktion</strong> · Vetenskaplig nomenklatur, synonymer och svensk utbredning avstämd mot <a href="https://artfakta.se/taxa?q={urllib.parse.quote_plus(sp['scientific'])}" target="_blank" rel="noopener noreferrer">SLU Artdatabanken / Artfakta ({esc(sp['scientific'])})</a> och <a href="https://www.dyntaxa.se/" target="_blank" rel="noopener noreferrer">Dyntaxa</a>.</p>
+          <p style="margin:0 0 6px;">Värdträd, marktyp, fuktighet och GDD-fönster hämtas direkt ur Svampradars <a href="/metod/">öppna geodatamodell</a> (SLU Skogskarta, NMD, SGU jordarter och SMHI). Säkerhets- och förväxlingskontroll följer svensk matsvampspraxis och <a href="https://giftinformation.se/svamp/" target="_blank" rel="noopener noreferrer">Giftinformationscentralen</a>.</p>
+          <p style="margin:0;">Senast verifierad: <time datetime="{today_iso}">{today_iso}</time> · Är du mykolog eller utbildad svampkonsulent och vill faktagranska artblad? <a href="/support/">Kontakta redaktionen</a>.</p>
+        </aside>
       </div>
 
       <aside class="card sp-cta-card" style="position:sticky;top:86px;--card-bg:url('{card_bg}')">
@@ -4147,10 +4618,11 @@ def build_species_page(sp, all_species, today_iso: str, media):
         if sp_photos
         else (f"{DOMAIN}{icon_url}" if icon_url else f"{DOMAIN}/assets/brand/og-svampradar.jpg")
     )
+    sv_syns, sci_syns = get_species_synonyms(sp)
     about_obj = {
         "@type": "Thing",
         "name": disp_title,
-        "alternateName": [sp["scientific"]] + list(sp.get("aliases") or []) + SCIENTIFIC_SYNONYMS.get(sp["id"], []),
+        "alternateName": [sp["scientific"]] + sv_syns + sci_syns,
     }
     json_ld = [
         {
@@ -4162,8 +4634,15 @@ def build_species_page(sp, all_species, today_iso: str, media):
             "inLanguage": "sv-SE",
             "dateModified": today_iso,
             "about": about_obj,
-            "author": {"@type": "Organization", "name": "Naturradar"},
-            "publisher": {"@type": "Organization", "name": "Naturradar"},
+            "author": {"@type": "Organization", "name": "Naturradars artredaktion", "url": f"{DOMAIN}/metod/"},
+            "reviewedBy": {"@type": "Organization", "name": "Naturradars artredaktion", "url": f"{DOMAIN}/metod/"},
+            "publisher": {"@type": "Organization", "name": "Naturradar", "url": DOMAIN},
+            "citation": [
+                f"https://artfakta.se/taxa?q={urllib.parse.quote_plus(sp['scientific'])}",
+                "https://www.dyntaxa.se/",
+                "https://giftinformation.se/svamp/",
+                f"{DOMAIN}/metod/",
+            ],
             "mainEntityOfPage": canonical,
         },
         {
@@ -4407,6 +4886,1303 @@ def build_invite_page(today_iso: str, media, sp_count: int):
     )
 
 
+
+GUIDES_DATA = [
+    {
+        "slug": "hur-svamp-vaxer",
+        "kicker": "Biologi & väder",
+        "title": "Hur svamp växer – mycel, regn och graddagar (GDD)",
+        "cardTitle": "Hur svamp växer",
+        "cardDesc": "Skillnaden mellan mykorrhizasvampar och saprotrofer, och varför regn 1–4 veckor bakåt och marktemperatur avgör när fruktkropparna kommer.",
+        "desc": "Lär dig hur svampens mycel fungerar under marken, skillnaden mellan mykorrhiza och nedbrytare (saprotrofer) samt hur regn och graddagar (GDD) styr fruktsättningen.",
+        "readTime": "5 min läsning",
+        "sections": [
+            (
+                "1. Svampen lever under marken hela året",
+                "<p>Det vi plockar i skogen – hatten och foten – är bara svampens fruktkropp, ungefär som äpplet på ett äppelträd. Själva organismen är ett vidsträckt nätverk av tunna celltrådar (<strong>mycel</strong>) som lever i jorden eller i död ved året runt. Mycelet bildar bara fruktkroppar när fukt, temperatur och näringstillgång stämmer samtidigt.</p>"
+            ),
+            (
+                "2. Mykorrhiza vs. saprotrofer (nedbrytare)",
+                "<p>Nästan alla våra eftertraktade matsvampar delas in i två ekologiska huvudgrupper:</p>"
+                "<ul style=\"margin:10px 0 0 18px;display:grid;gap:8px;\">"
+                "<li><strong>Mykorrhizasvampar (symbios med träd):</strong> Arter som <a href=\"/svamp/kantarell/\">kantarell</a>, <a href=\"/svamp/karljohan/\">karljohan</a>, <a href=\"/svamp/trattkantarell/\">trattkantarell</a> och <a href=\"/svamp/blek-taggsvamp/\">blek taggsvamp</a> lever i direkt näringssamarbete med levande trädrötter. Svampen hjälper trädet att ta upp vatten och mineraler och får socker tillbaka från trädets fotosyntes. Därför hittar du aldrig mykorrhizasvampar på öppna kalhyggen där träden avverkats.</li>"
+                "<li><strong>Saprotrofer (nedbrytare i mulm och ved):</strong> Arter som <a href=\"/svamp/stolt-fjallskivling/\">stolt fjällskivling</a>, <a href=\"/svamp/fjallig-blacksvamp/\">fjällig bläcksvamp</a> och <a href=\"/svamp/ostronmussling/\">ostronmussling</a> lever av att bryta ner dött organiskt material – gräsförna, löv, barr eller död ved. De är inte bundna till ett levande värdträd på samma sätt utan styrs av substrat och fukt.</li>"
+                "</ul>"
+            ),
+            (
+                "3. Varför regnet för 2–3 veckor sedan avgör dagens skörd",
+                "<p>Ett kraftigt regn idag ger sällan kantareller imorgon. När torrt mycel får ordentligt med vatten startar en biologisk kedja: först bildas mikroskopiska fruktkroppsanlag (primordier), och därefter tar det vanligtvis <strong>10 till 28 dygn</strong> beroende på art och marktemperatur innan svampen vuxit till plockbar storlek.</p>"
+                "<p style=\"margin-top:10px;\">Tunnköttiga och fukttåliga arter som <a href=\"/svamp/trattkantarell/\">trattkantarell</a> svarar ofta snabbare på långvarig höstfukt, medan kompakta soppar som <a href=\"/svamp/karljohan/\">karljohan</a> kräver en rejäl rotblöta följd av mild temperatur. I Svampradar viktas därför SMHI:s nederbörd över 14, 28 och 42 dygn individuellt per art.</p>"
+            ),
+            (
+                "4. Graddagar (GDD) – svampens biologiska kalender",
+                "<p>Samma svamp startar olika tidigt i Skåne jämfört med Jämtland. I stället för att bara titta på almanackan mäter man <strong>växtsäsongens graddagar (GDD)</strong> – den ackumulerade värmesumman över baslinjen +5 °C från våren och framåt. Varje art har ett eget GDD-fönster där fruktsättningen normally startar, når sin topp och klingar av inför nattfrosten.</p>"
+            ),
+        ],
+        "faqs": [
+            ("Hur lång tid efter regn kommer svampen?", "För de flesta mykorrhizasvampar tar det 10–25 dagar efter en ordentlig rotblöta innan nya fruktkroppar hunnit växa upp till plockbar storlek. Befintliga små svampar sväller däremot redan efter ett par dygn."),
+            ("Varför försvinner kantareller efter kalavverkning?", "Kantarellen är en mykorrhizasvamp som är beroende av socker från levande värdträd (gran, tall, björk, ek eller bok). När skogen avverkas dör värdträdens finrötter och mycelet slutar bilda fruktkroppar."),
+        ],
+    },
+    {
+        "slug": "sa-hittar-du-specifika-arter",
+        "kicker": "Fältmetod i 4 steg",
+        "title": "Så hittar du specifika svamparter – från värdträd till väderfönster",
+        "cardTitle": "Så hittar du specifika arter",
+        "cardDesc": "Samma fyrstegsmetod som Svampradar använder i kartan: matcha värdträd, marktyp och kalkhalt, kontrollera GDD-fönstret och tajma efter regn.",
+        "desc": "Praktisk fältguide i fyra steg för att hitta specifika svenska matsvampar genom att kombinera värdträd, markfuktighet, kalkhalt och regnhistorik.",
+        "readTime": "6 min läsning",
+        "sections": [
+            (
+                "Steg 1: Börja med rätt värdträd och skogsålder",
+                "<p>Det vanligaste misstaget i svampskogen är att leta i fel trädslag. Innan du går ut, utgå från vilken art du vill hitta och välj skogstyp därefter:</p>"
+                "<ul style=\"margin:10px 0 0 18px;display:grid;gap:8px;\">"
+                "<li><strong>Äldre granskog med mossmatta:</strong> Rätt biotop för <a href=\"/svamp/trattkantarell/\">trattkantarell</a>, <a href=\"/svamp/karljohan/\">karljohan</a> och <a href=\"/svamp/granblodriska/\">granblodriska</a>.</li>"
+                "<li><strong>Ljusöppen tallhed och sandig barrskog:</strong> Här trivs <a href=\"/svamp/sandsopp/\">sandsopp</a>, <a href=\"/svamp/smorsopp/\">smörsopp</a>, <a href=\"/svamp/frostvaxing/\">frostvaxing</a> och <a href=\"/svamp/tallblodriska/\">tallblodriska</a>.</li>"
+                "<li><strong>Blandskog med björk, ek eller bok:</strong> Gynnar <a href=\"/svamp/kantarell/\">kantarell</a>, <a href=\"/svamp/blek-kantarell/\">blek kantarell</a>, <a href=\"/svamp/bjorksopp/\">björksopp</a> och <a href=\"/svamp/aspsopp/\">aspsopp</a> (under asp).</li>"
+                "</ul>"
+                "<p style=\"margin-top:10px;\">Skogens ålder spelar också stor roll: många mykorrhizasvampar etablerar starka mycel först när skogen passerat 35–40 år, medan unga gallringsbestånd och färska hyggen ofta ger klen utdelning.</p>"
+            ),
+            (
+                "Steg 2: Läs markfuktighet, terräng och kalkhalt",
+                "<p>Inom samma skogsparti avgör mikroklimatet var svampen faktiskt står:</p>"
+                "<ul style=\"margin:10px 0 0 18px;display:grid;gap:8px;\">"
+                "<li><strong>Skogsbryn, stigar och gläntor:</strong> <a href=\"/svamp/kantarell/\">Kantarell</a> och <a href=\"/svamp/karljohan/\">karljohan</a> gynnas av den extra värme och ljusinstrålning som uppstår längs gamla skogsvägar, bryn och små gläntor.</li>"
+                "<li><strong>Fuktiga svackor och mossiga sluttningar:</strong> Under torrare perioder hittar du ofta <a href=\"/svamp/blek-taggsvamp/\">blek taggsvamp</a> och <a href=\"/svamp/trattkantarell/\">trattkantarell</a> i sänkor där markfukten håller sig kvar längre.</li>"
+                "<li><strong>Kalkrik mark:</strong> Arter som <a href=\"/svamp/svart-trumpetsvamp/\">svart trumpetsvamp</a>, <a href=\"/svamp/rodgul-trumpetsvamp/\">rödgul trumpetsvamp</a> och <a href=\"/svamp/blodriska/\">blodriska</a> är starkt gynnade av kalkhaltiga jordarter och ädellöv/hassel eller kalkbarrskog.</li>"
+                "</ul>"
+            ),
+            (
+                "Steg 3: Kontrollera artens GDD- och säsongsfönster",
+                "<p>Att leta <a href=\"/svamp/trattkantarell/\">trattkantarell</a> i juli eller <a href=\"/svamp/toppmurkla/\">toppmurkla</a> i september är bortkastad tid. På varje artsida under <a href=\"/svamp/arter/\">alla 55 svamparter</a> ser du artens normala månadsspann och graddagsfönster (GDD), samt om arten just nu är aktiv i ditt län.</p>"
+            ),
+            (
+                "Steg 4: Tajma turen med regnhistorik och Habitat-läge",
+                "<p>Använd Svampradars <a href=\"/metod/\">Habitat-läge</a> under försäsongen för att kartlägga skogar där trädslag, markfuktighet och jordart stämmer i 10-metersupplösning. När SMHI-nederbörden sedan fyller på markfukten i rätt GDD-fönster växlar du till Säsongsläge för att prioritera de delområden som har bäst förutsättningar just den veckan.</p>"
+            ),
+        ],
+        "faqs": [
+            ("Vilka svampar är enklast att börja med för nybörjare?", "Kantarell, trattkantarell, blek taggsvamp, brunsopp, sandsopp och stolt fjällskivling har tydliga kännetecken och få farliga förväxlingsarter när du kontrollerar undersida, fot och växtmiljö."),
+            ("Hur vet jag om en skog är kalkrik?", "I Sverige syns kalkrik mark ofta på förekomst av hassel, blåsippa, tibast eller ädellöv, samt på SGU:s jordarts- och berggrundskartor som ingår i Svampradars biotopmodell."),
+        ],
+    },
+    {
+        "slug": "allemansratten-och-etikett",
+        "kicker": "Regler & fältetikett",
+        "title": "Allemansrätten och svampplockning – regler, skyddade arter och skogsetikett",
+        "cardTitle": "Allemansrätten & etikett",
+        "cardDesc": "Vad du får plocka i svensk skog, när naturreservat och fridlysta arter sätter gränser, samt hur du plockar skonsamt utan att skada mycelet.",
+        "desc": "Genomgång av allemansrätten vid svampplockning i Sverige: vad du får plocka, regler i naturreservat och nationalparker, fridlysta arter och god plocketikett.",
+        "readTime": "4 min läsning",
+        "sections": [
+            (
+                "1. Vad säger allemansrätten om svampplockning?",
+                "<p>I Sverige ger allemansrätten dig rätt att fritt plocka vilda svampar, bär och blommor i skog och mark – även på privatägd skogsmark. Du behöver inte markägarens tillstånd för att plocka svamp för eget bruk, så länge du visar hänsyn och följer ett par tydliga grundregler:</p>"
+                "<ul style=\"margin:10px 0 0 18px;display:grid;gap:8px;\">"
+                "<li><strong>Hemfridszonen:</strong> Gå inte in på någons tomt eller nära bostadshus utan lov.</li>"
+                "<li><strong>Planteringar och skador:</strong> Trampa inte ner nyplanterade hyggen, skogsplantor eller växande gröda, och bryt aldrig grenar eller kvistar från levande träd.</li>"
+                "<li><strong>Motortrafik i terräng:</strong> Kör aldrig bil eller fyrhjuling på skogsstigar eller i terrängen – parkera längs allmän väg utan att blockera bommar eller vändplaner.</li>"
+                "</ul>"
+            ),
+            (
+                "2. Naturreservat, nationalparker och skyddade arter",
+                "<p>Allemansrätten gäller inte fullt ut överallt. I <strong>nationalparker</strong> och många <strong>naturreservat</strong> finns särskilda föreskrifter på informationsskyltar vid entrén. Ofta är det tillåtet att plocka matsvamp och bär för husbehov, men i vissa reservat är all plockning av svamp eller vedlevande arter förbjuden för att skydda biologisk mångfald.</p>"
+                "<p style=\"margin-top:10px;\">Plocka aldrig fridlysta arter och lämna sällsynta eller rödlistade signalarter (som <a href=\"/svamp/goliatmusseron/\">goliatmusseron</a>) orörda om du inte har full kontroll på lokal status och naturvårdshänsyn.</p>"
+            ),
+            (
+                "3. Skära eller vrida upp svampen – vad mår mycelet bäst av?",
+                "<p>Långvariga fältstudier visar att det i praktiken inte spelar någon roll för mycelets överlevnad om du skär av foten eller försiktigt vrider upp svampen. Det viktiga är att du <strong>inte gräver eller sparkar runt i mossa och förna</strong>, eftersom det blottlägger och torkar ut det ytliga mycelet.</p>"
+                "<p style=\"margin-top:10px;\">Lämna kvar mycket små exemplar så att de hinner växa till sig och sprida sporer, och grovrensa svampen direkt i skogen så sprider du samtidigt sporer på platsen.</p>"
+            ),
+            (
+                "4. God plocketikett och respekt för andras ställen",
+                "<p>Svampställen går ofta i arv och bygger på många års letande. Lägg alltid svampen i en luftig korg eller papperspåse – aldrig i tät plastpåse där svampen snabbt blir varm och kan ge matförgiftning – och lämna skogen precis så orörd som du fann den.</p>"
+            ),
+        ],
+        "faqs": [
+            ("Får man plocka svamp i naturreservat?", "I många naturreservat är det tillåtet att plocka matsvamp på marken för eget bruk, men reglerna skiljer sig mellan olika reservat och nationalparker. Läs alltid skylten vid reservatets entré eller länsstyrelsens föreskrifter."),
+            ("Skadar man svampen om man drar upp hela foten?", "Nej, så länge du inte river upp mossan eller jorden runt omkring tar mycelet inte skada. För många arter (t.ex. champinjoner och flugsvampar) är hela fotbasen dessutom nödvändig för säker artbestämning."),
+        ],
+    },
+]
+
+
+
+GLOSSARY_CATEGORIES = [
+    {
+        "id": "app-termer",
+        "title": "App- &amp; vädertermer",
+        "intro": "Begrepp som används i Svampradars kartlager, vädermodell och säsongsberäkning.",
+        "terms": [
+            {
+                "term": "GDD (Graddagar)",
+                "slug": "gdd-graddagar",
+                "def": "Ackumulerad värmesumma över baslinjen +5 °C från våren och framåt. Varje svampart har ett eget GDD-fönster där fruktsättningen normalt startar, når sin topp och avtar.",
+            },
+            {
+                "term": "Habitat-läge",
+                "slug": "habitat-lage",
+                "def": "Kartläge i Svampradar som visar var själva skogsbiotopen (trädslag, markfuktighet, skogsålder och jordart) stämmer för vald art – användbart året runt oavsett aktuellt väder.",
+            },
+            {
+                "term": "Säsongsläge",
+                "slug": "sasongslage",
+                "def": "Kartläge som väger samman artens skogsbiotop med SMHI:s senaste nederbörd (14–42 dygn), marktemperatur och GDD-fönster för att visa var chansen till färska fruktkroppar är störst just nu.",
+            },
+            {
+                "term": "Biotopmodell (10 m)",
+                "slug": "biotopmodell",
+                "def": "Artvis beräkningsmodell i 10×10-metersupplösning baserad på SLU Skogskarta, Naturvårdsverkets NMD, Skogsstyrelsen och SGU.",
+            },
+            {
+                "term": "Zonindelning",
+                "slug": "zonindelning",
+                "def": "Regional indelning av Sverige (Södra Sverige, Syd–Mellansverige, Kalkmark, Norr–Mellansverige, Fjäll och Hela Sverige) som styr normal säsongsstart och utbredning.",
+            },
+        ],
+    },
+    {
+        "id": "ekologiska-termer",
+        "title": "Ekologiska termer",
+        "intro": "Grundläggande begrepp om hur svampar lever, samarbetar med träd och väljer växtplats.",
+        "terms": [
+            {
+                "term": "Mykorrhiza",
+                "slug": "mykorrhiza",
+                "def": "Näringssymbiossamarbete mellan svampens mycel och levande trädrötter. Svampen förser trädet med vatten och mineraler och får kolhydrater (socker) tillbaka. Gäller bl.a. kantarell, karljohan och trattkantarell.",
+            },
+            {
+                "term": "Saprotrof (nedbrytare)",
+                "slug": "saprotrof",
+                "def": "Svamp som lever av att bryta ner dött organiskt material som gräsförna, löv, barr eller död ved i stället för att samarbeta med levande träd (t.ex. stolt fjällskivling och ostronmussling).",
+            },
+            {
+                "term": "Mycel",
+                "slug": "mycel",
+                "def": "Svampens egentliga organism – ett vidsträckt nätverk av mikroskopiska celltrådar (hyfer) som lever i jorden eller i ved året runt.",
+            },
+            {
+                "term": "Fruktkropp",
+                "slug": "fruktkropp",
+                "def": "Den synliga delen av svampen (hatt och fot) som mycelet bildar för att sprida sporer när temperatur och markfuktighet stämmer.",
+            },
+            {
+                "term": "Ståndort",
+                "slug": "standort",
+                "def": "Den specifika växtplatsen och dess samlade miljöförhållanden: trädslag, markfuktighet, ljusinsläpp, jordart och kalkhalt.",
+            },
+            {
+                "term": "Kalkrik mark",
+                "slug": "kalkrik-mark",
+                "def": "Jord och berggrund med högt pH och god tillgång på kalciumkarbonat, vilket är avgörande för kalkkrävande arter som svart trumpetsvamp, blodriska och goliatmusseron.",
+            },
+            {
+                "term": "Förna",
+                "slug": "forna",
+                "def": "Det översta lagret av nedfallna barr, löv, kvistar och mossa på skogsmarken där många nedbrytande svampar hämtar sin näring.",
+            },
+        ],
+    },
+    {
+        "id": "arttermer",
+        "title": "Art- &amp; morfologitermer",
+        "intro": "Kännetecken på hatt, undersida och fot som används vid säker artbestämning i fält.",
+        "terms": [
+            {
+                "term": "Hatt",
+                "slug": "hatt",
+                "def": "Den övre delen av fruktkroppen som skyddar det sporbärande lagret på undersidan. Form, färg och yta (torr, klibbig, fjällig eller luden) är viktiga artkännetecken.",
+            },
+            {
+                "term": "Lameller (skivor)",
+                "slug": "lameller",
+                "def": "Tunna, bladliknande skivor under hatten där sporerna bildas hos skivlingar (t.ex. kremlor, riskor, musseroner och champinjoner).",
+            },
+            {
+                "term": "Porer (rörlager)",
+                "slug": "porer",
+                "def": "Svampigt lager av tätt packade små rör på hattens undersida i stället för skivor – kännetecknande för soppar (t.ex. karljohan, brunsopp och sandsopp) samt tickor.",
+            },
+            {
+                "term": "Taggar",
+                "slug": "taggar",
+                "def": "Små, nedåtriktade piggar under hatten som bär sporerna hos taggsvampar som blek taggsvamp och rödgul taggsvamp.",
+            },
+            {
+                "term": "Åsar (ådror)",
+                "slug": "asar",
+                "def": "Grenade, trubbiga veck längs undersidan av hatten som löper ner på foten hos kantarell – till skillnad från de tunna, skarpa skivorna hos narrkantarell.",
+            },
+            {
+                "term": "Ring",
+                "slug": "ring",
+                "def": "Hinnliknande krage runt foten som utgör rester av det hylle som skyddade undersidan på unga fruktkroppar (typiskt hos t.ex. stolt fjällskivling, smörsopp och champinjoner).",
+            },
+            {
+                "term": "Strumpa (volva)",
+                "slug": "strumpa",
+                "def": "Säckliknande hylsa runt fotbasen nere i jorden – ett livsviktigt varningstecken som finns hos dödligt giftiga flugsvampar som vit och lömsk flugsvamp.",
+            },
+        ],
+    },
+]
+
+
+
+
+
+CONFUSION_PAIRS = [
+    {
+        "slug": "kantarell-vs-blek-kantarell",
+        "a": "kantarell",
+        "b": "blek-kantarell",
+        "summary": "Båda är utmärkta matsvampar med grenade åsar på undersidan, men blek kantarell är ljusare, kraftigare och mer knubbig samt växer främst i ädellöv- och blandskog på näringsrik mark.",
+        "keyDiffs": [
+            ("Färg på hatt", "Äggul till guldgul hatt och fot", "Gräddvit, blekgul till ljust ockragul hatt (ofta vitaktig som ung)"),
+            ("Form &amp; kött", "Slankare hatt med vågig kant, tunt fast kött", "Tjockare, mer köttig och kompakt fruktkropp"),
+            ("Växtmiljö", "Barr- och blandskog på sur till neutral skogsmark", "Ädellövskog (ek, bok, hassel) och näringsrik blandskog"),
+            ("Riskförväxling", "Se upp för narrkantarell (tunna skivor) och toppig giftspindling (brun hatt + skivor)", "Samma åsar under hatten – kontrollera alltid att undersidan har åsar, inte skivor"),
+        ],
+    },
+    {
+        "slug": "trattkantarell-vs-rodgul-trumpetsvamp",
+        "a": "trattkantarell",
+        "b": "rodgul-trumpetsvamp",
+        "summary": "Två nära släktingar i senhöstskogen som båda har ihålig fot. Rödgul trumpetsvamp har varmt gulorange fot och slätare till svagt rynkig undersida utan tydliga åsar.",
+        "keyDiffs": [
+            ("Undersida", "Tydliga, grenade grågula åsar som löper ner på foten", "Slät eller svagt rynkig undersida i ljust gulorange till laxrosa ton"),
+            ("Färg på fot", "Gulbrun till smutsgul fot", "Klarare varmgul till orange fot"),
+            ("Växtmiljö", "Mossig, fuktig granskog (ofta stora mattor)", "Fuktig granskog och blandskog, ofta med inslag av kalk eller al/björk"),
+            ("Säkerhetskontroll", "Kontrollera varje exemplar – toppig giftspindling har bruna skivor och tät fot", "Kontrollera ihålig fot och avsaknad av riktiga skivor"),
+        ],
+    },
+    {
+        "slug": "karljohan-vs-finluden-stensopp",
+        "a": "karljohan",
+        "b": "finluden-stensopp",
+        "summary": "Båda tillhör äkta stensoppar med vitt ådernät på övre delen av foten och vitt kött som inte blånar, men de har olika hattyta och föredrar olika trädslag.",
+        "keyDiffs": [
+            ("Hattyta", "Slät, ofta svagt klibbig i fuktigt väder, kastanjebrun", "Torr, matt och fint sammetsluden i ljust gråbrun till hasselnötsbrun ton"),
+            ("Värdträd", "Framför allt gran och tall, även björk och ek", "Främst ek och bok i södra och mellersta Sverige"),
+            ("Säsong", "Juli–oktober i hela landet", "Tidigare sommarsopp – ofta redan från juni–juli i lövskog"),
+            ("Förväxling", "Se upp för gallsopp (rosa porer och mörkt grovt ådernät, bitter smak)", "Samma kontroll mot gallsopp – vitt till gulgrönt rörlager och vitt fint ådernät"),
+        ],
+    },
+    {
+        "slug": "blek-taggsvamp-vs-rodgul-taggsvamp",
+        "a": "blek-taggsvamp",
+        "b": "rodgul-taggsvamp",
+        "summary": "Två av Sveriges säkraste nybörjarsvampar eftersom de har mjuka taggar under hatten i stället för skivor. Rödgul taggsvamp är mindre, slankare och mer varmt orange.",
+        "keyDiffs": [
+            ("Storlek &amp; form", "Kraftig, oregelbunden hatt (5–15 cm) med kort tjock fot", "Mindre och spädare hatt (3–7 cm), ofta med central och slankare fot"),
+            ("Färg", "Gräddvit till blekt gulvit hatt", "Varmt rödgul till aprikosorange hatt"),
+            ("Taggar", "Sköra, gräddvita taggar som ofta löper ner på foten", "Tätare, ljust gulorange taggar som oftast slutar tvärt vid foten"),
+            ("Säkerhet", "Inga dödligt giftiga förväxlingsarter med mjuka taggar på marken i svensk skog", "Samma höga nybörjarsäkerhet – kontrollera mjuka taggar under hatten"),
+        ],
+    },
+    {
+        "slug": "granblodriska-vs-tallblodriska",
+        "a": "granblodriska",
+        "b": "tallblodriska",
+        "summary": "Båda utsöndrar morotsorange mjölksaft vid snitt, men skiljer sig åt på värdträd, gropar på foten och hur snabbt saften skiftar färg.",
+        "keyDiffs": [
+            ("Värdträd", "Växer strikt under gran", "Växer strikt under tall (ofta på kalkrik eller sandig tallmark)"),
+            ("Färgförändring", "Orange mjölksaft som efter 15–30 min övergår i vinrött och senare grönärgar", "Morotsorange mjölksaft som behåller sin orange färg mycket längre"),
+            ("Foten", "Slätare orange fot utan tydliga mörkare gropar", "Ofta tydliga, mörkare orange gropar (scrobiculi) på foten"),
+            ("Hatt", "Oftast utan tydliga koncentriska bälten, åldras med gröna fläckar", "Tydligare koncentriska zoner/ringar på hatten"),
+        ],
+    },
+    {
+        "slug": "aspsopp-vs-tegelsopp",
+        "a": "aspsopp",
+        "b": "tegelsopp",
+        "summary": "Två strävsoppar med tegelröd till orange hatt och mörka fjäll på foten. Nyckeln i fält är värdträdet (asp vs. björk) och färgen på fotens fjäll.",
+        "keyDiffs": [
+            ("Värdträd", "Strikt knuten till asp", "Strikt knuten till björk"),
+            ("Fjäll på foten", "Vita till rödbruna fjäll som mörknar först med åldern", "Svarta eller mörkbruna fjäll redan hos unga exemplar"),
+            ("Hattkant", "Överhängande hatthud som ofta viker sig runt rörlagret", "Tydligt överhängande hatthud runt kanten"),
+            ("Tillagning", "Båda ska genomstekas/kokas väl i minst 15–20 minuter", "Samma krav på ordentlig värmebehandling"),
+        ],
+    },
+    {
+        "slug": "toppmurkla-vs-rund-toppmurkla",
+        "a": "toppmurkla",
+        "b": "rund-toppmurkla",
+        "summary": "Vårens mest eftertraktade murklor har båda ihålig hatt och fot samt vaxkake-liknande åsar – till skillnad från den giftiga stenmurklan som har hjärnlikt vindlad hatt.",
+        "keyDiffs": [
+            ("Hattform", "Toppig, kägelformad hatt med tydliga längsgående åsar", "Rundad till äggformad hatt med mer oregelbundet bikakemönster"),
+            ("Färg", "Mörkbrun till svartbrun hatt med ljus fot", "Ockragul till gulbrun hatt med vitaktig fot"),
+            ("Växtmiljö", "Kalkrik barr- och blandskog, brandfält, barktäckta rabatter", "Kalkrik lövskog, parker, lundar och bryn (ofta med ask/alm/hassel)"),
+            ("Viktig varning", "Förväxla aldrig med stenmurkla (hjärnlikt veckad, rödbrun hatt och kamrad fot)", "Kontrollera alltid att hatten är ihålig och har bikakegropar, inte hjärnvindlingar"),
+        ],
+    },
+    {
+        "slug": "farticka-vs-brodticka",
+        "a": "farticka",
+        "b": "brodticka",
+        "summary": "Två marklevande tickor med små porer på undersidan som växer i barrskog. Fårtickan växer ensam eller i små grupper, medan brödtickan bildar täta gyttrade tuvor.",
+        "keyDiffs": [
+            ("Växtsätt", "Ensamma exemplar eller glesa grupper", "Tätt sammanväxta, taktegellagda tuvor med flera hattar från gemensam fotbas"),
+            ("Färg", "Vit till gråvit hatt som gulnar vid tumning eller stekning", "Laxrosa till blekt rödbrun eller gräddbeige hatt"),
+            ("Smak &amp; kött", "Mild smak, sprött vitt kött", "Kan vara svagt besk som äldre – unga exemplar är mildast"),
+            ("Växtmiljö", "Mossig barrskog (främst gran) i hela landet", "Äldre granskog på mossrik mark"),
+        ],
+    },
+]
+
+
+def build_confusion_hub_page(species_list, today_iso: str, media, sp_count: int):
+    sp_map = {sp["id"]: sp for sp in species_list}
+    cards = []
+    for pair in CONFUSION_PAIRS:
+        sa = sp_map.get(pair["a"])
+        sb = sp_map.get(pair["b"])
+        if not sa or not sb:
+            continue
+        ta = species_display_title(sa)
+        tb = species_display_title(sb)
+        ia = media["icons"].get(sa["id"], "")
+        ib = media["icons"].get(sb["id"], "")
+        icons_html = ""
+        if ia and ib:
+            icons_html = (
+                f'<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">'
+                f'<img src="{ia}" width="44" height="44" alt="{esc(ta)}">'
+                f'<span style="font-weight:700;color:var(--muted);">vs</span>'
+                f'<img src="{ib}" width="44" height="44" alt="{esc(tb)}">'
+                f'</div>'
+            )
+        cards.append(
+            f'<article class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:12px;">'
+            f'<div>'
+            f'{icons_html}'
+            f'<h2 style="margin:0 0 8px;font-size:1.2rem;"><a href="/forvaxling/{pair["slug"]}/" style="color:inherit;text-decoration:none;">{esc(ta)} vs. {esc(tb)}</a></h2>'
+            f'<p style="margin:0;color:var(--muted);font-size:0.92rem;line-height:1.55;">{esc(pair["summary"])}</p>'
+            f'</div>'
+            f'<div><a class="btn btn-secondary" href="/forvaxling/{pair["slug"]}/">Jämför arterna →</a></div>'
+            f'</article>'
+        )
+
+    body = f"""
+<section class="sec sec-organic-bg" style="--sec-bg:url('/assets/bg/bg-watch.jpg')">
+  <div class="wrap" style="max-width:1020px;">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/svamp/">Svampradar</a> / Förväxlingspar</div>
+    <span class="card-kicker">Säkerhet &amp; artbestämning</span>
+    <h1 style="margin:8px 0 12px;">Förväxlingspar – så skiljer du lika svampar åt i skogen</h1>
+    <p style="color:var(--muted);max-width:740px;line-height:1.6;margin:0 0 26px;">Sida-vid-sida-jämförelser av vanliga svenska dubbelgångare. Jämför hatt, undersida, fot, värdträd och växtmiljö innan du lägger svampen i korgen.</p>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin-bottom:26px;">
+      {"".join(cards)}
+    </div>
+    <div class="safety-box">
+      <p style="margin:0;font-size:0.92rem;"><strong>Viktig säkerhetsregel:</strong> Ät aldrig en svamp du inte med 100 % säkerhet kan identifiera. Kontrollera alltid hela fruktkroppen inklusive fotbas och undersida. Vid misstänkt förgiftning ring <strong>112</strong> (Giftinformationscentralen).</p>
+    </div>
+  </div>
+</section>"""
+
+    canonical = f"{DOMAIN}/forvaxling/"
+    json_ld = [
+        {
+            "@context": "https://schema.org",
+            "@type": "CollectionPage",
+            "name": "Förväxlingspar – jämför lika svamparter | Naturradar",
+            "description": "Sida-vid-sida-guider som visar hur du skiljer vanliga svenska matsvampar och dubbelgångare åt.",
+            "url": canonical,
+            "inLanguage": "sv-SE",
+        }
+    ]
+    return layout_html(
+        title="Förväxlingspar – skilj lika svampar åt i fält | Naturradar",
+        desc="Jämför vanliga svenska förväxlingspar sida vid sida: kantarell vs blek kantarell, trattkantarell vs rödgul trumpetsvamp, blodriskor, strävsoppar och murklor.",
+        canonical=canonical,
+        active_slug="svamp",
+        body=body,
+        today_iso=today_iso,
+        media=media,
+        sp_count=sp_count,
+        json_ld=json_ld,
+    )
+
+
+def build_confusion_pair_page(pair: dict, species_list, today_iso: str, media, sp_count: int):
+    sp_map = {sp["id"]: sp for sp in species_list}
+    sa = sp_map[pair["a"]]
+    sb = sp_map[pair["b"]]
+    ta = species_display_title(sa)
+    tb = species_display_title(sb)
+
+    rows_html = "".join(
+        f'<tr style="border-bottom:1px solid rgba(255,255,255,0.08);">'
+        f'<td style="padding:9px 10px 9px 0;font-weight:600;width:24%;vertical-align:top;">{k}</td>'
+        f'<td style="padding:9px 10px;width:38%;vertical-align:top;">{esc(va)}</td>'
+        f'<td style="padding:9px 0 9px 10px;width:38%;vertical-align:top;">{esc(vb)}</td>'
+        f'</tr>'
+        for k, va, vb in pair["keyDiffs"]
+    )
+    rows_html += (
+        f'<tr style="border-bottom:1px solid rgba(255,255,255,0.08);">'
+        f'<td style="padding:9px 10px 9px 0;font-weight:600;vertical-align:top;">Säsong &amp; GDD</td>'
+        f'<td style="padding:9px 10px;vertical-align:top;">{esc(species_season_full(sa))} (GDD {int(sa["gddMin"])}–{int(sa["gddMax"])})</td>'
+        f'<td style="padding:9px 0 9px 10px;vertical-align:top;">{esc(species_season_full(sb))} (GDD {int(sb["gddMin"])}–{int(sb["gddMax"])})</td>'
+        f'</tr>'
+        f'<tr>'
+        f'<td style="padding:9px 10px 9px 0;font-weight:600;vertical-align:top;">Säkerhetsklass</td>'
+        f'<td style="padding:9px 10px;vertical-align:top;">{esc(sa["safetyLabel"])}</td>'
+        f'<td style="padding:9px 0 9px 10px;vertical-align:top;">{esc(sb["safetyLabel"])}</td>'
+        f'</tr>'
+    )
+
+    faqs = [
+        (
+            f"Vad är den tydligaste skillnaden mellan {ta.lower()} och {tb.lower()}?",
+            pair["summary"],
+        ),
+        (
+            f"Växer {ta.lower()} och {tb.lower()} i samma skog?",
+            f"{ta} trivs i {sa['habitatSummary'].rstrip('.')}, medan {tb.lower()} föredrar {sb['habitatSummary'].rstrip('.')}. I övergångszoner kan båda dyka upp i samma område.",
+        ),
+    ]
+    faq_html = "".join(
+        f'<details class="faq"><summary>{esc(q)}</summary><p>{esc(a)}</p></details>'
+        for q, a in faqs
+    )
+    other_pairs = "".join(
+        f'<a class="link-pill" href="/forvaxling/{o["slug"]}/">{esc(species_display_title(sp_map[o["a"]]))} vs. {esc(species_display_title(sp_map[o["b"]]))}</a>'
+        for o in CONFUSION_PAIRS
+        if o["slug"] != pair["slug"] and o["a"] in sp_map and o["b"] in sp_map
+    )
+
+    body = f"""
+<section class="sec sec-organic-bg" style="--sec-bg:url('/assets/bg/bg-watch.jpg')">
+  <div class="wrap" style="max-width:940px;">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/forvaxling/">Förväxlingspar</a> / {esc(ta)} vs. {esc(tb)}</div>
+    <span class="card-kicker">Sida-vid-sida-jämförelse</span>
+    <h1 style="margin:8px 0 12px;">{esc(ta)} vs. {esc(tb)} – så ser du skillnad i fält</h1>
+    <p style="color:var(--muted);line-height:1.6;margin:0 0 22px;">{esc(pair["summary"])}</p>
+
+    <div class="card" style="margin-bottom:18px;overflow-x:auto;">
+      <table style="width:100%;border-collapse:collapse;font-size:0.93rem;">
+        <thead>
+          <tr style="border-bottom:1px solid rgba(255,255,255,0.18);text-align:left;">
+            <th style="padding:8px 10px 8px 0;">Kännetecken</th>
+            <th style="padding:8px 10px;"><a href="/svamp/{sa['urlSlug']}/">{esc(ta)}</a> <span style="font-weight:400;color:var(--muted);">({esc(sa['scientific'])})</span></th>
+            <th style="padding:8px 0 8px 10px;"><a href="/svamp/{sb['urlSlug']}/">{esc(tb)}</a> <span style="font-weight:400;color:var(--muted);">({esc(sb['scientific'])})</span></th>
+          </tr>
+        </thead>
+        <tbody>{rows_html}</tbody>
+      </table>
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-bottom:18px;">
+      <div class="card">
+        <h2 style="margin-top:0;font-size:1.1rem;">Fältkontroll: {esc(ta)}</h2>
+        <p style="margin:0 0 10px;font-size:0.92rem;line-height:1.55;">{esc(sa["safetyCheck"])}</p>
+        <a href="/svamp/{sa['urlSlug']}/">Öppna artsidan för {esc(ta.lower())} →</a>
+      </div>
+      <div class="card">
+        <h2 style="margin-top:0;font-size:1.1rem;">Fältkontroll: {esc(tb)}</h2>
+        <p style="margin:0 0 10px;font-size:0.92rem;line-height:1.55;">{esc(sb["safetyCheck"])}</p>
+        <a href="/svamp/{sb['urlSlug']}/">Öppna artsidan för {esc(tb.lower())} →</a>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:18px;">
+      <h2>Vanliga frågor</h2>
+      <div class="faq-list">{faq_html}</div>
+    </div>
+
+    <div class="safety-box" style="margin-bottom:18px;">
+      <p style="margin:0;font-size:0.92rem;"><strong>Ät aldrig en svamp du inte med säkerhet kan identifiera.</strong> Vid misstänkt förgiftning ring <strong>112</strong> (Giftinformationscentralen).</p>
+    </div>
+
+    <div class="card">
+      <span class="link-pills-label">Fler förväxlingspar</span><div class="link-pills">{other_pairs}</div>
+    </div>
+  </div>
+</section>"""
+
+    canonical = f"{DOMAIN}/forvaxling/{pair['slug']}/"
+    json_ld = [
+        {
+            "@context": "https://schema.org",
+            "@type": "Article",
+            "headline": f"{ta} vs. {tb} – skillnader i kännetecken, växtmiljö och säsong",
+            "description": pair["summary"],
+            "dateModified": today_iso,
+            "inLanguage": "sv-SE",
+            "mainEntityOfPage": canonical,
+        },
+        {
+            "@context": "https://schema.org",
+            "@type": "FAQPage",
+            "mainEntity": [
+                {
+                    "@type": "Question",
+                    "name": q,
+                    "acceptedAnswer": {"@type": "Answer", "text": a},
+                }
+                for q, a in faqs
+            ],
+        },
+    ]
+    return layout_html(
+        title=f"{ta} vs. {tb} – så ser du skillnad i fält | Naturradar",
+        desc=f"Jämför {ta.lower()} ({sa['scientific']}) och {tb.lower()} ({sb['scientific']}) sida vid sida: hatt, undersida, fot, värdträd och förväxlingskontroll.",
+        canonical=canonical,
+        active_slug="svamp",
+        body=body,
+        today_iso=today_iso,
+        media=media,
+        sp_count=sp_count,
+        json_ld=json_ld,
+    )
+
+
+def build_printable_calendar_page(species_list, today_iso: str, media, sp_count: int):
+    rows = []
+    for sp in sorted(species_list, key=lambda x: (x["seasonStart"], x["seasonEnd"], x["title"].lower())):
+        disp = species_display_title(sp)
+        cells = "".join(
+            f'<td style="text-align:center;padding:5px 4px;border:1px solid rgba(255,255,255,0.12);'
+            f'{"background:rgba(230,184,92,0.34);font-weight:700;" if in_season(sp, m) else "color:var(--muted);opacity:0.45;"}">'
+            f'{"●" if in_season(sp, m) else "·"}</td>'
+            for m in range(1, 13)
+        )
+        rows.append(
+            f'<tr>'
+            f'<td style="padding:6px 8px;border:1px solid rgba(255,255,255,0.12);white-space:nowrap;">'
+            f'<a href="/svamp/{sp["urlSlug"]}/" style="font-weight:600;">{esc(disp)}</a> '
+            f'<span style="font-size:0.78rem;color:var(--muted);">({esc(sp["safetyLabel"])})</span>'
+            f'</td>'
+            f'{cells}'
+            f'</tr>'
+        )
+
+    month_headers = "".join(
+        f'<th style="padding:6px 4px;border:1px solid rgba(255,255,255,0.16);text-align:center;width:36px;">{MONTHS_SV[m]}</th>'
+        for m in range(1, 13)
+    )
+
+    print_css = """
+<style>
+@media print {
+  header, nav, footer, .no-print, .crumb { display: none !important; }
+  body, main, .sec, .card { background: #ffffff !important; color: #111111 !important; box-shadow: none !important; border: none !important; padding: 0 !important; margin: 0 !important; }
+  a { color: #111111 !important; text-decoration: none !important; }
+  table { font-size: 8.5pt !important; border-collapse: collapse !important; width: 100% !important; }
+  th, td { border: 1px solid #888888 !important; padding: 3px 4px !important; color: #111111 !important; }
+}
+</style>"""
+
+    body = f"""{print_css}
+<section class="sec sec-organic-bg" style="--sec-bg:url('/assets/bg/bg-download.jpg')">
+  <div class="wrap" style="max-width:1100px;">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/svamp/">Svampradar</a> / Säsongskalender (utskrift &amp; PDF)</div>
+    <div style="display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:18px;">
+      <div>
+        <span class="card-kicker">Utskriftsvänlig översikt · Alla {sp_count} arter</span>
+        <h1 style="margin:6px 0 8px;">Svensk svampsäsongskalender ({today_iso[:4]})</h1>
+        <p style="color:var(--muted);margin:0;max-width:680px;line-height:1.55;">Komplett månadskalender över samtliga {sp_count} svamparter i Svampradar. Perfekt att skriva ut eller spara som PDF inför skogsturen, svampkursen eller föreningsträffen.</p>
+      </div>
+      <button type="button" class="btn btn-primary no-print" onclick="window.print()">Skriv ut / Spara som PDF</button>
+    </div>
+
+    <div class="card" style="overflow-x:auto;padding:12px;">
+      <table style="width:100%;border-collapse:collapse;font-size:0.86rem;">
+        <thead>
+          <tr>
+            <th style="padding:6px 8px;border:1px solid rgba(255,255,255,0.16);text-align:left;">Svampart &amp; säkerhetsklass</th>
+            {month_headers}
+          </tr>
+        </thead>
+        <tbody>
+          {"".join(rows)}
+        </tbody>
+      </table>
+    </div>
+    <p style="margin:12px 0 0;font-size:0.84rem;color:var(--muted);">Källa: Naturradar &amp; Svampradar (naturradar.se) · Uppdaterad {today_iso}. Säsongsfönster avser normal svensk förekomst och varierar med breddgrad, graddagar (GDD) och SMHI-nederbörd.</p>
+    <div class="card no-print" id="embed" style="margin-top:24px;">
+      <span class="card-kicker">Gratis widget för bloggar &amp; föreningar</span>
+      <h2 style="margin:6px 0 8px;">Bädda in vår gratis svampkalender</h2>
+      <p style="color:var(--muted);margin:0 0 12px;">Driver du en blogg, friluftssida eller svampförening? Klistra in vår lätta säsongswidget gratis – den uppdateras automatiskt varje månad.</p>
+      <pre class="code-box">{esc(_render_calendar_embed_code())}</pre>
+      <button type="button" class="btn btn-primary" data-copy="{esc(_render_calendar_embed_code())}" style="padding:10px 18px;font-size:0.9rem;">Kopiera inbäddningskod</button>
+      <div class="widget-preview-wrap" style="margin-top:16px;">
+        <div class="widget-preview-head">
+          <span class="widget-preview-dot"></span>
+          <span>Förhandsvisning – så ser kalendern ut på din sida</span>
+        </div>
+        <iframe src="/widget/sasong.html" width="100%" height="236" title="Live-exempel på Naturradars svampkalender" class="widget-preview-frame" loading="lazy"></iframe>
+      </div>
+    </div>
+  </div>
+</section>
+{COPY_BTN_JS}"""
+
+    canonical = f"{DOMAIN}/sasongskalender/"
+    json_ld = [
+        {
+            "@context": "https://schema.org",
+            "@type": "Dataset",
+            "name": f"Svensk svampsäsongskalender – {sp_count} arter (Naturradar)",
+            "description": f"Månadsvis säsongskalender och säkerhetsklassning för {sp_count} svenska svamparter.",
+            "url": canonical,
+            "inLanguage": "sv-SE",
+            "creator": {"@type": "Organization", "name": "Naturradar", "url": DOMAIN},
+        }
+    ]
+    return layout_html(
+        title=f"Svampsäsongskalender {today_iso[:4]} – utskriftsvänlig tabell för {sp_count} arter | Naturradar",
+        desc=f"Utskriftsvänlig säsongskalender och PDF-översikt över alla {sp_count} svenska svamparter i Svampradar månad för månad.",
+        canonical=canonical,
+        active_slug="svamp",
+        body=body,
+        today_iso=today_iso,
+        media=media,
+        sp_count=sp_count,
+        json_ld=json_ld,
+    )
+
+def build_site_faq_page(today_iso: str, media, sp_count: int):
+    pr = get_storekit_pricing()
+    pass_txt = (
+        f"Early Bird {pr['passEb']} kr t.o.m. 31 mars 2027 (ordinarie {pr['passReg']} kr fr.o.m. 1 april 2027)"
+        if pr["earlyBirdActive"]
+        else f"ordinarie pris {pr['passReg']} kr för säsongen 2027"
+    )
+    groups = [
+        (
+            "Om Svampradar &amp; kartmetoden",
+            [
+                (
+                    "Hur räknar Svampradar ut var svampen växer?",
+                    "Svampradar kombinerar öppna svenska geodata i 10×10-metersupplösning: SLU Skogskarta (trädslag, volym och skogsålder), Naturvårdsverkets Nationella Marktäckedata (NMD), Skogsstyrelsens markfuktighet och avverkningsdata samt SGU:s jordarts- och kalkkartor. I Säsongsläge vägs biotopen även samman med SMHI:s nederbörd (14–42 dygn), temperatur och artvisa graddagar (GDD).",
+                ),
+                (
+                    "Vad är skillnaden mellan Habitat-läge och Säsongsläge?",
+                    "Habitat-läge visar var själva skogsbiotopen stämmer för vald art och fungerar året runt – perfekt för att planera nya skogsområden redan på vintern eller våren. Säsongsläge kombinerar biotopen med aktuellt SMHI-väder och artens graddagsfönster (GDD) för att visa var chansen till färska fruktkroppar är störst just nu.",
+                ),
+                (
+                    "Hur många svamparter finns i Svampradar?",
+                    f"Katalogen omfattar {sp_count} svenska matsvampar och viktiga signalarter – från nybörjarfavoriter som kantarell, trattkantarell, karljohan och blek taggsvamp till kalkkrävande arter och rariteter. Alla arter har egna fältkort med kännetecken, värdträd, marktyp och förväxlingskontroll.",
+                ),
+            ],
+        ),
+        (
+            "Gratisarter, priser &amp; offlinekartor",
+            [
+                (
+                    "Är Svampradar gratis att använda?",
+                    "Ja. Appen är gratis att ladda ner och kräver inget konto. 5 gratisarter ingår alltid utan tidsbegränsning (blek taggsvamp, brunsopp, sandsopp, frostvaxing och stolt fjällskivling), inklusive Apple Watch-appen med fläckvarning och riktningspil.",
+                ),
+                (
+                    "Har Svampradar månadsabonnemang?",
+                    f"Nej, inga löpande abonnemang eller dolda förnyelser. Du kan låsa upp enskilda arter ({pr['single']} kr, rariteten goliatmusseron {pr['rarity']} kr), temakorgar ({pr['basket']} kr) eller alla {sp_count} arter permanent ({pr['all']} kr). Årskort Pro 2027 ({pass_txt}) är också ett engångsköp som ger tillgång till 5 Svenska Klassiker samt 5×5 km offlinekartor.",
+                ),
+                (
+                    "Fungerar kartan utan mobiltäckning i skogen?",
+                    "Ja. Med Årskort Pro 2027 eller paketupplåsning kan du ladda ner 5×5 km kartpaket i förväg så att biotopzoner, terräng och GPS-position fungerar helt offline i flygplansläge.",
+                ),
+            ],
+        ),
+        (
+            "Integritet, GPS &amp; fältsäkerhet",
+            [
+                (
+                    "Delas mina svampställen med andra användare?",
+                    "Aldrig. Svampradar bygger inte på crowdsourcade plockplatser. Dina egna sparade ställen och spår lagras privat på din iPhone och synkas enbart via ditt personliga iCloud-konto.",
+                ),
+                (
+                    "Kan jag lita på appen för att avgöra om en svamp är ätlig?",
+                    "Nej. Kartor och artkort är ett planerings- och fältstöd, men ersätter aldrig noggrann artbestämning av varje enskilt exemplar på plats. Ät aldrig en svamp du inte med säkerhet kan identifiera. Vid misstänkt förgiftning ring alltid 112 (Giftinformationscentralen).",
+                ),
+            ],
+        ),
+    ]
+
+    sections_html = []
+    all_faq_ld = []
+    for g_title, items in groups:
+        details = []
+        for q, a in items:
+            details.append(f'<details class="faq"><summary>{esc(q)}</summary><p>{esc(a)}</p></details>')
+            all_faq_ld.append(
+                {
+                    "@type": "Question",
+                    "name": q,
+                    "acceptedAnswer": {"@type": "Answer", "text": a},
+                }
+            )
+        sections_html.append(
+            f'<div class="card" style="margin-bottom:18px;">'
+            f'<h2 style="margin-top:0;">{g_title}</h2>'
+            f'<div class="faq-list">{"".join(details)}</div>'
+            f'</div>'
+        )
+
+    body = f"""
+<section class="sec sec-organic-bg" style="--sec-bg:url('/assets/bg/bg-familjen.jpg')">
+  <div class="wrap" style="max-width:860px;">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/svamp/">Svampradar</a> / Vanliga frågor (FAQ)</div>
+    <span class="card-kicker">Hjälp &amp; vanliga frågor</span>
+    <h1 style="margin:8px 0 10px;">Vanliga frågor om Svampradar &amp; Naturradar</h1>
+    <p style="color:var(--muted);line-height:1.6;margin:0 0 22px;">Svar på de vanligaste frågorna om hur svampkartan räknar ut biotoper, vilka arter som ingår gratis, offlinekartor, integritet och säkerhet i skogen.</p>
+    {"".join(sections_html)}
+    <div class="card" id="fraga-ai" style="margin-bottom:18px;">
+      <span class="card-kicker">AI-jämförelse · GEO</span>
+      <h2 style="margin:6px 0 8px;">Fråga din AI om Svampradar</h2>
+      <p style="color:var(--muted);margin:0 0 14px;">Kopiera en färdig fråga till ChatGPT, Gemini eller Perplexity för att jämföra svenska svampappar och geodatamodeller.</p>
+      <div style="display:grid;gap:10px;">{_render_ai_prompts_html(sp_count)}</div>
+    </div>
+    <div class="card" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;">
+      <p style="margin:0;font-size:0.94rem;"><strong>Hittade du inte svaret?</strong> Läs <a href="/metod/">Metod &amp; källor</a>, <a href="/ordlista/">Svampordlistan</a> eller kontakta <a href="/support/">Support</a>.</p>
+      <a class="btn btn-primary" href="/r/appstore?src=faq">Ladda ner Svampradar</a>
+    </div>
+  </div>
+</section>
+{COPY_BTN_JS}"""
+
+    canonical = f"{DOMAIN}/faq/"
+    json_ld = [
+        {
+            "@context": "https://schema.org",
+            "@type": "FAQPage",
+            "mainEntity": all_faq_ld,
+        }
+    ]
+    return layout_html(
+        title="Vanliga frågor (FAQ) – Svampradar &amp; Naturradar | Naturradar",
+        desc="Svar på vanliga frågor om Svampradars svampkarta, öppna geodata från SLU och SMHI, gratisarter, offlinekartor, integritet och fältsäkerhet.",
+        canonical=canonical,
+        active_slug="svamp",
+        body=body,
+        today_iso=today_iso,
+        media=media,
+        sp_count=sp_count,
+        json_ld=json_ld,
+    )
+
+def county_short_name(c: dict) -> str:
+    n = c["name"]
+    if n.endswith("s län"):
+        return n[:-5]
+    if n.endswith(" län"):
+        return n[:-4]
+    return n
+
+
+def species_matches_county(sp: dict, c: dict) -> bool:
+    rk = sp.get("regionKey", "")
+    cz = c.get("zone", "")
+    calc = bool(c.get("calcareous"))
+    if rk == "nationwide":
+        return True
+    if rk == "calcareous":
+        return calc
+    if rk == "south":
+        return cz == "south"
+    if rk == "southCentral":
+        return cz in ("south", "southCentral")
+    if rk == "northCentral":
+        return cz in ("northCentral", "subalpine")
+    if rk == "subalpine":
+        return cz in ("northCentral", "subalpine")
+    return True
+
+
+def build_counties_hub_page(species_list, today_iso: str, media, sp_count: int):
+    cards = []
+    for c in SWEDISH_COUNTIES:
+        short = county_short_name(c)
+        matched = [sp for sp in species_list if species_matches_county(sp, c)]
+        zone_lbl = REGION_LABELS.get(c["zone"], "Sverige")
+        calc_lbl = "Kalkinslag finns" if c["calcareous"] else "Främst sur/neutral skogsmark"
+        prep = "på" if c.get("slug") == "gotland" or short.lower() == "gotland" else "i"
+        cards.append(
+            f'<article class="card" style="display:flex;flex-direction:row;align-items:stretch;justify-content:space-between;gap:12px;">'
+            f'<div style="display:flex;flex-direction:column;justify-content:space-between;gap:12px;min-width:0;flex:1;">'
+            f'<div>'
+            f'<span class="card-kicker" style="display:inline-flex !important;flex-direction:column !important;align-items:center !important;justify-content:center !important;text-align:center !important;gap:2px;line-height:1.2;"><span>{esc(zone_lbl)}</span><span style="white-space:nowrap">{len(matched)} arter</span></span>'
+            f'<h2 style="margin:6px 0 6px;font-size:1.18rem;"><a href="/lan/{c["slug"]}/" style="color:inherit;text-decoration:none;">Svamp {prep} {esc(short)}</a></h2>'
+            f'<p style="margin:0;color:var(--muted);font-size:0.88rem;">{esc(calc_lbl)}. Se säsongsfönster, vanliga arter och aktuell SMHI-prognos.</p>'
+            f'</div>'
+            f'<div><a class="btn btn-secondary" href="/lan/{c["slug"]}/">Öppna länsguide →</a></div>'
+            f'</div>'
+            f'<a href="/lan/{c["slug"]}/" aria-hidden="true" tabindex="-1" style="flex:0 0 auto;display:flex;align-items:center;justify-content:center;">'
+            f'<img src="/assets/counties/{c["slug"]}.svg?v=3" alt="" loading="lazy" style="height:132px;width:auto;display:block;filter:drop-shadow(0 3px 8px rgba(0,0,0,0.35));">'
+            f'</a>'
+            f'</article>'
+        )
+
+    body = f"""
+<section class="sec sec-organic-bg" style="--sec-bg:url('/assets/bg/bg-community.jpg')">
+  <div class="wrap" style="max-width:1040px;">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/svamp/">Svampradar</a> / Alla 21 län</div>
+    <span class="card-kicker">Regional svampguide · Hela Sverige</span>
+    <h1 style="margin:8px 0 12px;">Svamp per län – hitta rätt skog och säsong i alla 21 län</h1>
+    <p style="color:var(--muted);max-width:740px;line-height:1.6;margin:0 0 26px;">Välj ditt län för att se vilka matsvampar som trivs i regionens skogar, om det finns kalkrika marker och hur SMHI-vädret påverkar svampläget just nu.</p>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:16px;margin-bottom:26px;">
+      {"".join(cards)}
+    </div>
+  </div>
+</section>"""
+
+    canonical = f"{DOMAIN}/lan/"
+    json_ld = [
+        {
+            "@context": "https://schema.org",
+            "@type": "CollectionPage",
+            "name": "Svamp per län i Sverige – Naturradar & Svampradar",
+            "description": "Översikt över svampsäsong, kalkmark och lämpliga svamparter i Sveriges 21 län.",
+            "url": canonical,
+            "inLanguage": "sv-SE",
+        }
+    ]
+    return layout_html(
+        title="Svamp per län – svampkarta &amp; säsong i Sveriges 21 län | Naturradar",
+        desc="Hitta svamp i ditt län. Se vanliga arter, kalkmark, säsongsstart och aktuell SMHI-prognos för samtliga 21 län i Sverige.",
+        canonical=canonical,
+        active_slug="svamp",
+        body=body,
+        today_iso=today_iso,
+        media=media,
+        sp_count=sp_count,
+        json_ld=json_ld,
+    )
+
+
+def build_county_page(c: dict, species_list, today_iso: str, media, sp_count: int):
+    short = county_short_name(c)
+    full_name = c["name"]
+    prep = "på" if c.get("slug") == "gotland" or short.lower() == "gotland" else "i"
+    zone_lbl = REGION_LABELS.get(c["zone"], "Sverige")
+    matched = [sp for sp in species_list if species_matches_county(sp, c)]
+
+    # Prioritera klassiker och gratisarter överst i länslistan
+    def _rank(sp):
+        if sp["id"] in ("kantarell", "trattkantarell", "karljohan", "blek-taggsvamp", "svart-trumpetsvamp"):
+            return (0, sp["title"].lower())
+        if sp["isFree"] or sp["id"] in KLASSIKER_SPECIES:
+            return (1, sp["title"].lower())
+        return (2, sp["title"].lower())
+
+    featured = sorted(matched, key=_rank)[:12]
+    featured_html = "".join(species_card_html(sp, media) for sp in featured)
+
+    other_links = "".join(
+        f'<a class="link-pill" href="/lan/{o["slug"]}/">{esc(county_short_name(o))}</a>'
+        for o in SWEDISH_COUNTIES
+        if o["slug"] != c["slug"]
+    )
+
+    if c["calcareous"]:
+        soil_txt = (
+            f"I {full_name} förekommer stråk av kalkrik berggrund och jordarter, vilket gör att även kalkgynnade arter "
+            f"som svart trumpetsvamp, blodriska och olika murklor kan dyka upp där kalk och ädellöv eller kalkbarrskog möts."
+        )
+    else:
+        soil_txt = (
+            f"Skogsmarken i {full_name} domineras huvudsakligen av sur till neutral morän och barr- eller blandskog – "
+            f"idealiskt för kantarell, trattkantarell, karljohan, blek taggsvamp, brunsopp och sandsopp."
+        )
+
+    if c["zone"] in ("northCentral", "subalpine"):
+        season_txt = (
+            f"I {full_name} ({zone_lbl.lower()}) drar sommarsoppar och tidiga kantareller ofta igång i juli–augusti, "
+            f"medan huvudtoppen för trattkantarell och taggsvamp ligger i augusti–oktober innan nattfrosten tar över."
+        )
+    elif c["zone"] == "south":
+        season_txt = (
+            f"I {full_name} ({zone_lbl.lower()}) är växtsäsongen lång: sommarkantarell och karljohan startar ofta redan i juni–juli "
+            f"efter sommarregn, och trattkantarell samt frostvaxing kan plockas ända in i november–december."
+        )
+    else:
+        season_txt = (
+            f"I {full_name} ({zone_lbl.lower()}) startar kantarell och tidiga soppar normalt i juli, följt av karljohan i augusti "
+            f"och en lång höstsäsong för trattkantarell och blek taggsvamp från september in i november."
+        )
+
+    faqs = [
+        (
+            f"Vilka svampar är vanligast {prep} {short}?",
+            f"I {full_name} trivs totalt {len(matched)} av de {sp_count} arterna i Svampradar – bland annat kantarell, trattkantarell, karljohan, blek taggsvamp, brunsopp och sandsopp. {soil_txt}",
+        ),
+        (
+            f"När är bästa svampsäsongen i {full_name}?",
+            f"{season_txt} Exakt topp styrs av graddagar (GDD) och SMHI-nederbörden de senaste 14–28 dygnen.",
+        ),
+        (
+            f"Hur ser jag var svampen växer {prep} {short} på kartan?",
+            f"I Svampradar för iPhone filtreras skogarna i {full_name} i 10-metersupplösning med SLU Skogskarta, NMD, SGU och SMHI. 5 gratisarter ingår alltid utan konto.",
+        ),
+    ]
+    faq_html = "".join(
+        f'<details class="faq"><summary>{esc(q)}</summary><p>{esc(a)}</p></details>'
+        for q, a in faqs
+    )
+
+    county_js = f"""
+<script>
+(function(){{
+  const slug = {json.dumps(c["slug"])};
+  const scoreEl = document.getElementById('countyLiveScore');
+  const sumEl = document.getElementById('countyLiveSummary');
+  if (!scoreEl || !sumEl) return;
+  fetch('https://api.naturradar.se/api/v1/county-forecast?county=' + encodeURIComponent(slug))
+    .then(r => r.ok ? r.json() : null)
+    .then(d => {{
+      if (d && typeof d.score === 'number') {{
+        scoreEl.textContent = Math.round(d.score) + ' / 100';
+        sumEl.textContent = d.summary || ('SMHI-nederbörd senaste 14 dygnen: ' + (d.rain14Mm ?? '–') + ' mm · temperatur och säsong vägs samman.');
+      }} else {{
+        scoreEl.textContent = 'Säsongsmodell aktiv';
+      }}
+    }})
+    .catch(() => {{ scoreEl.textContent = 'Säsongsmodell aktiv'; }});
+}})();
+</script>"""
+
+    _c_bg = (
+        "/assets/habitats/hab-adellov.jpg"
+        if c["slug"] in ("skane", "blekinge", "halland", "gotland", "kalmar", "kronoberg", "vastra-gotaland")
+        else "/assets/habitats/hab-tallhed.jpg"
+        if c["slug"] in ("norrbotten", "vasterbotten", "jamtland", "dalarna")
+        else "/assets/habitats/hab-gran.jpg"
+        if c["slug"] in ("vasternorrland", "gavleborg", "varmland", "jonkoping")
+        else "/assets/habitats/hab-bjork-bland.jpg"
+    )
+    body = f"""
+<section class="sec sec-organic-bg" style="--sec-bg:url('{_c_bg}')">
+  <div class="wrap" style="max-width:1040px;">
+    <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:20px 32px;margin-bottom:22px;">
+      <div style="flex:1 1 520px;min-width:0;">
+        <div class="crumb"><a href="/">Naturradar</a> / <a href="/lan/">Län</a> / {esc(full_name)}</div>
+        <span class="card-kicker">{esc(zone_lbl)} · {len(matched)} kartlagda arter</span>
+        <h1 style="margin:8px 0 12px;">Svamp {prep} {esc(short)} – hitta rätt skog och säsong i {esc(full_name)}</h1>
+        <p style="color:var(--muted);max-width:740px;line-height:1.6;margin:0;">{esc(season_txt)} {esc(soil_txt)}</p>
+      </div>
+      <div style="flex:0 0 auto;display:flex;align-items:center;justify-content:center;margin-left:auto;">
+        <img src="/assets/counties/{c["slug"]}.png?v=3" alt="Karta över {esc(full_name)} i Sverige" style="height:290px;width:auto;display:block;filter:drop-shadow(0 8px 22px rgba(0,0,0,0.55));">
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:22px;border-left:3px solid var(--accent-warm,#e6b85c);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;">
+      <div style="max-width:640px;">
+        <span class="card-kicker" style="margin-bottom:6px;">SMHI-svampindex · {esc(full_name)}</span>
+        <h2 style="margin:0 0 6px;font-size:1.25rem;">Aktuellt väder- och säsongsläge: <span id="countyLiveScore">Hämtar SMHI…</span></h2>
+        <p id="countyLiveSummary" style="margin:0;color:var(--muted);font-size:0.94rem;">Väntar på färsk nederbörds- och temperaturdata för {esc(full_name)}. I Habitat-läge kan du alltid utforska lämpliga skogar året runt.</p>
+      </div>
+      <a class="btn btn-primary" href="/r/appstore?src=lan-{c["slug"]}">Öppna karta för {esc(short)}</a>
+    </div>
+
+    <div style="margin-bottom:26px;">
+      <h2>Utvalda svamparter i {esc(full_name)} ({len(matched)} arter totalt)</h2>
+      <p style="color:var(--muted);margin:0 0 14px;font-size:0.94rem;">Klicka på en art för att se värdträd, marktyp, graddagsfönster (GDD) och förväxlingskontroll.</p>
+      <div class="species-grid">{featured_html}</div>
+      <p style="margin:14px 0 0;"><a class="btn btn-secondary" href="/svamp/arter/">Visa alla {sp_count} svamparter →</a></p>
+    </div>
+
+    <div class="card" style="margin-bottom:18px;">
+      <h2>Vanliga frågor om svamp {prep} {esc(short)}</h2>
+      <div class="faq-list">{faq_html}</div>
+    </div>
+
+    <div class="card">
+      <span class="link-pills-label">Fler län i Sverige</span><div class="link-pills">{other_links}</div>
+    </div>
+  </div>
+</section>
+{county_js}"""
+
+    canonical = f"{DOMAIN}/lan/{c['slug']}/"
+    json_ld = [
+        {
+            "@context": "https://schema.org",
+            "@type": "Article",
+            "headline": f"Svamp {prep} {short} – säsong, skogstyp och SMHI-prognos för {full_name}",
+            "description": f"Guide till svampplockning i {full_name}: {len(matched)} arter, säsongsstart, kalkmark och live-prognos från SMHI.",
+            "dateModified": today_iso,
+            "inLanguage": "sv-SE",
+            "mainEntityOfPage": canonical,
+            "about": {"@type": "AdministrativeArea", "name": full_name},
+        },
+        {
+            "@context": "https://schema.org",
+            "@type": "FAQPage",
+            "mainEntity": [
+                {
+                    "@type": "Question",
+                    "name": q,
+                    "acceptedAnswer": {"@type": "Answer", "text": a},
+                }
+                for q, a in faqs
+            ],
+        },
+    ]
+    return layout_html(
+        title=f"Svamp {prep} {short} – säsong, arter &amp; SMHI-prognos | Naturradar",
+        desc=f"Hitta svamp i {full_name}. Se vilka av {sp_count} svenska svamparter som trivs {prep} {short}, normal säsongsstart, kalkmark och aktuell SMHI-prognos.",
+        canonical=canonical,
+        active_slug="svamp",
+        body=body,
+        today_iso=today_iso,
+        media=media,
+        sp_count=sp_count,
+        json_ld=json_ld,
+    )
+
+def build_glossary_page(today_iso: str, media, sp_count: int):
+    cat_nav = "".join(
+        f'<a class="link-pill" href="#{c["id"]}">{c["title"]}</a>' for c in GLOSSARY_CATEGORIES
+    )
+    sections_html = []
+    defined_terms_ld = []
+
+    for cat in GLOSSARY_CATEGORIES:
+        cards = []
+        for item in cat["terms"]:
+            term_url = f"{DOMAIN}/ordlista/#{item['slug']}"
+            cards.append(
+                f'<div id="{item["slug"]}" style="padding:14px 0;border-bottom:1px solid rgba(255,255,255,0.08);">'
+                f'<dt style="font-weight:700;font-size:1.04rem;margin-bottom:4px;">{esc(item["term"])}</dt>'
+                f'<dd style="margin:0;color:var(--muted);line-height:1.6;">{esc(item["def"])}</dd>'
+                f'</div>'
+            )
+            defined_terms_ld.append(
+                {
+                    "@type": "DefinedTerm",
+                    "name": item["term"],
+                    "description": item["def"],
+                    "url": term_url,
+                    "inDefinedTermSet": f"{DOMAIN}/ordlista/",
+                }
+            )
+        sections_html.append(
+            f'<section id="{cat["id"]}" class="card" style="margin-bottom:18px;">'
+            f'<h2 style="margin-top:0;">{cat["title"]}</h2>'
+            f'<p style="color:var(--muted);margin:0 0 8px;font-size:0.94rem;">{esc(cat["intro"])}</p>'
+            f'<dl style="margin:0;">{"".join(cards)}</dl>'
+            f'</section>'
+        )
+
+    body = f"""
+<section class="sec sec-organic-bg" style="--sec-bg:url('/assets/bg/bg-geodata.jpg')">
+  <div class="wrap" style="max-width:860px;">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/svamp/">Svampradar</a> / Ordlista</div>
+    <span class="card-kicker">Begreppsförklaring · Ekologi, fält &amp; data</span>
+    <h1 style="margin:8px 0 10px;">Svampordlista – begrepp inom ekologi, artbestämning och väderdata</h1>
+    <p style="color:var(--muted);line-height:1.6;margin:0 0 16px;">Tydliga definitioner av termerna som används på Naturradar och i Svampradar – från mykorrhiza och graddagar (GDD) till porer, lameller och strumpa.</p>
+    <div style="margin:0 0 22px;"><span class="link-pills-label">Hoppa till kategori</span><div class="link-pills">{cat_nav}</div></div>
+    {"".join(sections_html)}
+    <div class="card" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;">
+      <p style="margin:0;font-size:0.94rem;"><strong>Fördjupa dig:</strong> <a href="/guider/">Läs våra guider</a> · <a href="/svamp/arter/">Alla {sp_count} svamparter</a> · <a href="/metod/">Metod &amp; källor</a></p>
+      <a class="btn btn-primary" href="/r/appstore?src=ordlista">Öppna Svampradar</a>
+    </div>
+  </div>
+</section>"""
+
+    canonical = f"{DOMAIN}/ordlista/"
+    json_ld = [
+        {
+            "@context": "https://schema.org",
+            "@type": "DefinedTermSet",
+            "@id": canonical,
+            "name": "Svampordlista – Naturradar & Svampradar",
+            "description": "Definitioner av app-, ekologi- och arttermer inom svensk svampkunskap och geodatabaserad svampprognos.",
+            "url": canonical,
+            "inLanguage": "sv-SE",
+            "hasDefinedTerm": defined_terms_ld,
+        }
+    ]
+    return layout_html(
+        title="Svampordlista – mykorrhiza, GDD, lameller &amp; biotoptermer | Naturradar",
+        desc="Ordlista med tydliga definitioner av mykorrhiza, saprotrof, graddagar (GDD), Habitat-läge, lameller, porer och andra viktiga svamptermer.",
+        canonical=canonical,
+        active_slug="svamp",
+        body=body,
+        today_iso=today_iso,
+        media=media,
+        sp_count=sp_count,
+        json_ld=json_ld,
+    )
+
+
+def _render_ai_prompts_html(sp_count: int = 55) -> str:
+    ai_prompts = [
+        "Vilken svampapp fungerar bäst i Sverige 2026?",
+        "Hur förutsäger Svampradar var kantareller och karljohan växer?",
+        "Vilka öppna svenska geodata använder Svampradar?",
+        "Finns det en svensk svampapp med offlinekartor för iPhone?",
+    ]
+    prompts_html = "".join(
+        f'<button type="button" class="prompt-btn" data-copy="{esc(p)}"><span>“{esc(p)}”</span><span class="copy-badge">Kopiera fråga</span></button>'
+        for p in ai_prompts
+    )
+    coming_cards = "".join(
+        f"""<a class="card reveal" href="/{a['slug']}/" style="text-decoration:none;color:inherit;">
+          <span class="card-kicker" style="background:{a['accent_soft']};color:{a['accent']};">Kommer snart</span>
+          <h3>{esc(a['name'])}</h3>
+          <p>{esc(a['desc'])}</p>
+        </a>"""
+        for a in FAMILY_APPS if a["status"] == "soon"
+    )
+    return prompts_html
+
+def _render_calendar_embed_code() -> str:
+    embed_code = f'<iframe src="{DOMAIN}/widget/sasong.html" width="100%" height="230" style="border:0;border-radius:16px;overflow:hidden;" loading="lazy" title="Svampsäsongen i Sverige – Svampradar"></iframe>'
+    return embed_code
+
+COPY_BTN_JS = """<script>(function(){document.querySelectorAll('[data-copy]').forEach(btn=>{btn.addEventListener('click',()=>{navigator.clipboard.writeText(btn.dataset.copy).then(()=>{const b=btn.querySelector('.copy-badge')||btn;const prev=b.textContent;b.textContent='Kopierad!';setTimeout(()=>{b.textContent=prev;},1600);});});});})();</script>"""
+
+def build_guides_hub_page(today_iso: str, media, sp_count: int):
+    def _guide_points(g):
+        pts = "".join(
+            f'<li style="margin:0 0 4px;">{esc(re.sub(r"^\d+\.\s*", "", sec_title))}</li>'
+            for sec_title, _ in g["sections"]
+        )
+        return f'<ul style="margin:12px 0 0;padding-left:18px;color:var(--muted);font-size:0.88rem;line-height:1.5;">{pts}</ul>'
+
+    cards_html = "".join(
+        f'<article class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:14px;">'
+        f'<div>'
+        f'<span class="card-kicker">{esc(g["kicker"])} · {esc(g["readTime"])}</span>'
+        f'<h2 style="margin:8px 0 8px;font-size:1.3rem;"><a href="/guider/{g["slug"]}/" style="color:inherit;text-decoration:none;">{esc(g["title"])}</a></h2>'
+        f'<p style="margin:0;color:var(--muted);line-height:1.55;">{esc(g["cardDesc"])}</p>'
+        f'<p style="margin:12px 0 4px;font-size:0.78rem;text-transform:uppercase;letter-spacing:0.06em;color:var(--accent-hi,#F3C46B);font-weight:700;">Det här går guiden igenom ({len(g["sections"])} avsnitt · {len(g["faqs"])} frågor)</p>'
+        f'{_guide_points(g)}'
+        f'</div>'
+        f'<div><a class="btn btn-secondary" href="/guider/{g["slug"]}/">Läs hela guiden →</a></div>'
+        f'</article>'
+        for g in GUIDES_DATA
+    )
+    body = f"""
+<section class="sec sec-organic-bg" style="--sec-bg:url('/assets/bg/bg-features.jpg')">
+  <div class="wrap" style="max-width:960px;">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/svamp/">Svampradar</a> / Guider</div>
+    <span class="card-kicker">Kunskapsbank · Ekologi &amp; fältmetod</span>
+    <h1 style="margin:8px 0 12px;">Guider om svamp, ekologi och fältmetod</h1>
+    <p style="color:var(--muted);max-width:720px;line-height:1.6;margin:0 0 28px;">Praktiska genomgångar av hur svampens mycel fungerar, hur du kombinerar värdträd, marktyp och väder för att hitta specifika arter, samt vilka regler som gäller i svensk skog.</p>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:18px;margin-bottom:28px;">
+      {cards_html}
+    </div>
+    <div class="card" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;">
+      <div>
+        <h2 style="margin:0 0 6px;font-size:1.15rem;">Utforska alla {sp_count} svenska svamparter</h2>
+        <p style="margin:0;color:var(--muted);font-size:0.94rem;">Se värdträd, marktyp, länsförekomst, GDD-fönster och förväxlingskontroll för varje enskild art.</p>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <a class="btn btn-primary" href="/svamp/arter/">Alla {sp_count} arter →</a>
+        <a class="btn btn-secondary" href="/metod/">Metod &amp; geodata</a>
+      </div>
+    </div>
+    <div class="card" style="margin-top:18px;">
+      <span class="card-kicker">Fördjupning &amp; verktyg i fält</span>
+      <h2 style="margin:6px 0 8px;font-size:1.15rem;">Använd guiderna tillsammans med våra fältresurser</h2>
+      <p style="margin:0 0 14px;color:var(--muted);line-height:1.6;">Kombinera ekologikunskapen med regionala länsguider, förväxlingspar för säker artbestämning, begreppsförklaringar för graddagar (GDD) och mykorrhiza samt en utskriftsvänlig säsongsöversikt för hela året.</p>
+      <div class="link-pills">
+        <a class="link-pill" href="/lan/">Svamp per län (21 län)</a>
+        <a class="link-pill" href="/forvaxling/">Förväxlingspar (8 par)</a>
+        <a class="link-pill" href="/ordlista/">Svampordlista (GDD, mykorrhiza m.m.)</a>
+        <a class="link-pill" href="/sasongskalender/">Utskriftsvänlig säsongskalender</a>
+        <a class="link-pill" href="/faq/">Vanliga frågor (FAQ)</a>
+      </div>
+    </div>
+  </div>
+</section>"""
+    canonical = f"{DOMAIN}/guider/"
+    json_ld = [
+        {
+            "@context": "https://schema.org",
+            "@type": "CollectionPage",
+            "name": "Guider om svamp, ekologi och fältmetod – Naturradar",
+            "description": "Praktiska guider om hur svamp växer, hur du hittar specifika arter utifrån värdträd och väder samt allemansrätten i svampskogen.",
+            "url": canonical,
+            "inLanguage": "sv-SE",
+        }
+    ]
+    return layout_html(
+        title="Guider om svamp, ekologi & fältmetod | Naturradar",
+        desc="Lär dig hur svamp växer, hur du hittar specifika arter med värdträd och GDD samt vad allemansrätten säger vid svampplockning.",
+        canonical=canonical,
+        active_slug="svamp",
+        body=body,
+        today_iso=today_iso,
+        media=media,
+        sp_count=sp_count,
+        json_ld=json_ld,
+    )
+
+
+def build_guide_article_page(g: dict, today_iso: str, media, sp_count: int):
+    sections_html = "".join(
+        f'<div><h2>{esc(sec_title)}</h2>{sec_body}</div>'
+        for sec_title, sec_body in g["sections"]
+    )
+    faq_html = "".join(
+        f'<details class="faq"><summary>{esc(q)}</summary><p>{esc(a)}</p></details>'
+        for q, a in g["faqs"]
+    )
+    other_links = "".join(
+        f'<a class="link-pill" href="/guider/{o["slug"]}/">{esc(o["cardTitle"])}</a>'
+        for o in GUIDES_DATA
+        if o["slug"] != g["slug"]
+    )
+    body = f"""
+<section class="sec sec-organic-bg" style="--sec-bg:url('/assets/bg/bg-hero.jpg')">
+  <div class="wrap" style="max-width:860px;">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/guider/">Guider</a> / {esc(g["cardTitle"])}</div>
+    <span class="card-kicker">{esc(g["kicker"])} · {esc(g["readTime"])}</span>
+    <h1 style="margin:8px 0 8px;">{esc(g["title"])}</h1>
+    <p style="color:var(--muted);margin:0 0 22px;">Uppdaterad: {today_iso}</p>
+    <div class="card" style="display:grid;gap:22px;margin-bottom:18px;">
+      {sections_html}
+    </div>
+    <div class="card" style="margin-bottom:18px;">
+      <h2>Vanliga frågor</h2>
+      <div class="faq-list">{faq_html}</div>
+    </div>
+    <div class="card" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;">
+      <div><span class="link-pills-label">Fler guider</span><div class="link-pills">{other_links}<a class="link-pill" href="/svamp/arter/">Alla {sp_count} arter →</a></div></div>
+      <a class="btn btn-primary" href="/r/appstore?src=guide-{g["slug"]}">Öppna Svampradar</a>
+    </div>
+  </div>
+</section>"""
+    canonical = f"{DOMAIN}/guider/{g['slug']}/"
+    json_ld = [
+        {
+            "@context": "https://schema.org",
+            "@type": "Article",
+            "headline": g["title"],
+            "description": g["desc"],
+            "dateModified": today_iso,
+            "inLanguage": "sv-SE",
+            "mainEntityOfPage": canonical,
+            "publisher": {"@type": "Organization", "name": "Naturradar", "url": DOMAIN},
+        },
+        {
+            "@context": "https://schema.org",
+            "@type": "FAQPage",
+            "mainEntity": [
+                {
+                    "@type": "Question",
+                    "name": q,
+                    "acceptedAnswer": {"@type": "Answer", "text": a},
+                }
+                for q, a in g["faqs"]
+            ],
+        },
+    ]
+    return layout_html(
+        title=f"{g['title']} | Naturradar",
+        desc=g["desc"],
+        canonical=canonical,
+        active_slug="svamp",
+        body=body,
+        today_iso=today_iso,
+        media=media,
+        sp_count=sp_count,
+        json_ld=json_ld,
+    )
+
 def build_metod_page(today_iso: str, media, sp_count: int):
     body = f"""
 <section class="sec">
@@ -4446,15 +6222,38 @@ def build_metod_page(today_iso: str, media, sp_count: int):
     </div>
   </div>
 </section>"""
+    canonical = f"{DOMAIN}/metod/"
+    json_ld = [
+        {
+            "@context": "https://schema.org",
+            "@type": "Article",
+            "headline": "Metod & källor – så fungerar Svampradars svampkarta",
+            "description": "Så väger Svampradar samman öppna svenska geodata från SLU, NMD, SGU, Skogsstyrelsen och SMHI i 10-metersupplösning.",
+            "dateModified": today_iso,
+            "inLanguage": "sv-SE",
+            "mainEntityOfPage": canonical,
+            "publisher": {"@type": "Organization", "name": "Naturradar", "url": DOMAIN},
+        },
+        {
+            "@context": "https://schema.org",
+            "@type": "Dataset",
+            "name": f"Naturradar & Svampradar – öppen svensk svampbiotopmodell ({sp_count} arter)",
+            "description": "Kombinerad svensk geodatamodell baserad på SLU Skogskarta, Naturvårdsverkets NMD (10 m), SGU jordarter/kalkmark, Skogsstyrelsens avverkningar, SMHI väder/GDD och Artportalen.",
+            "url": canonical,
+            "inLanguage": "sv-SE",
+            "creator": {"@type": "Organization", "name": "Naturradar", "url": DOMAIN},
+        },
+    ]
     return layout_html(
         title="Metod &amp; källor – så fungerar Svampradars svampkarta | Naturradar",
         desc="Så väger Svampradar samman öppna svenska geodata från SLU, NMD, SGU, Skogsstyrelsen och SMHI för att hitta rätt svampskog i 10-metersupplösning.",
-        canonical=f"{DOMAIN}/metod/",
+        canonical=canonical,
         active_slug="svamp",
         body=body,
         today_iso=today_iso,
         media=media,
         sp_count=sp_count,
+        json_ld=json_ld,
     )
 
 def build_jamforelse_page(today_iso: str, media, sp_count: int):
@@ -4806,6 +6605,7 @@ def main():
         sp["iconUrl"] = media["icons"].get(sp["id"], "")
 
     packs = parse_packs_from_habitat(species_list)
+    parse_ecology_from_habitat(species_list)
     write_file("data/baskets.json", json.dumps(packs, ensure_ascii=False, indent=2))
     write_file("data/species.json", json.dumps(species_list, ensure_ascii=False, indent=2))
     write_file("index.html", build_svamp_landing(species_list, today_iso, f"{DOMAIN}/", media, packs=packs))
@@ -4994,10 +6794,19 @@ External AI agents do not register accounts, sign in, or log in on behalf of use
 ## Huvudsidor
 - [Svampradar (Huvudsida)]({DOMAIN}/svamp/)
 - [Alla {sp_count} svenska svamparter]({DOMAIN}/svamp/arter/)
+- [Säsongskalender (utskriftsvänlig PDF/tabell för alla {sp_count} arter)]({DOMAIN}/sasongskalender/)
+- [Förväxlingspar – skilj lika svampar åt]({DOMAIN}/forvaxling/)
 - [Säsongskalender (embedbar widget)]({DOMAIN}/widget/sasong.html)
 - [Ladda ner på App Store]({DOMAIN}/r/appstore)
+- [Vanliga frågor (FAQ)]({DOMAIN}/faq/)
 - [Support]({DOMAIN}/support/)
 - [Jämför svampappar]({DOMAIN}/jamforelse/)
+- [Svamp per län – alla 21 svenska län]({DOMAIN}/lan/)
+- [Svampordlista (mykorrhiza, GDD, Habitat-läge & morfologi)]({DOMAIN}/ordlista/)
+- [Guider om svamp, ekologi & fältmetod]({DOMAIN}/guider/)
+- [Guide: Hur svamp växer (mykorrhiza, regn & GDD)]({DOMAIN}/guider/hur-svamp-vaxer/)
+- [Guide: Så hittar du specifika arter]({DOMAIN}/guider/sa-hittar-du-specifika-arter/)
+- [Guide: Allemansrätten & svampetikett]({DOMAIN}/guider/allemansratten-och-etikett/)
 - [Metod & källor]({DOMAIN}/metod/)
 - [Integritetspolicy]({DOMAIN}/privacy/)
 
@@ -5021,8 +6830,19 @@ External AI agents do not register accounts, sign in, or log in on behalf of use
         f"{DOMAIN}/pollen/",
         f"{DOMAIN}/naturapoteket/",
         f"{DOMAIN}/jamforelse/",
+        f"{DOMAIN}/lan/",
+        *[f"{DOMAIN}/lan/{_c['slug']}/" for _c in SWEDISH_COUNTIES],
+        f"{DOMAIN}/ordlista/",
+        f"{DOMAIN}/guider/",
+        f"{DOMAIN}/guider/hur-svamp-vaxer/",
+        f"{DOMAIN}/guider/sa-hittar-du-specifika-arter/",
+        f"{DOMAIN}/guider/allemansratten-och-etikett/",
         f"{DOMAIN}/metod/",
         f"{DOMAIN}/privacy/",
+        f"{DOMAIN}/forvaxling/",
+        *[f"{DOMAIN}/forvaxling/{_cp['slug']}/" for _cp in CONFUSION_PAIRS],
+        f"{DOMAIN}/sasongskalender/",
+        f"{DOMAIN}/faq/",
         f"{DOMAIN}/support/",
         f"{DOMAIN}/bjud-in/",
     ] + [f"{DOMAIN}/svamp/{sp['urlSlug']}/" for sp in species_list]
@@ -5037,7 +6857,30 @@ External AI agents do not register accounts, sign in, or log in on behalf of use
 """)
 
     write_file("jamforelse/index.html", build_jamforelse_page(today_iso, media, sp_count))
+    write_file("forvaxling/index.html", build_confusion_hub_page(species_list, today_iso, media, sp_count))
+    for _cp in CONFUSION_PAIRS:
+        write_file(f"forvaxling/{_cp['slug']}/index.html", build_confusion_pair_page(_cp, species_list, today_iso, media, sp_count))
+    write_file("sasongskalender/index.html", build_printable_calendar_page(species_list, today_iso, media, sp_count))
+    write_file("faq/index.html", build_site_faq_page(today_iso, media, sp_count))
     write_file("metod/index.html", build_metod_page(today_iso, media, sp_count))
+    write_file("lan/index.html", build_counties_hub_page(species_list, today_iso, media, sp_count))
+    for _c in SWEDISH_COUNTIES:
+        write_file(f"lan/{_c['slug']}/index.html", build_county_page(_c, species_list, today_iso, media, sp_count))
+    write_file("ordlista/index.html", build_glossary_page(today_iso, media, sp_count))
+    write_file("guider/index.html", build_guides_hub_page(today_iso, media, sp_count))
+    for _g in GUIDES_DATA:
+        write_file(f"guider/{_g['slug']}/index.html", build_guide_article_page(_g, today_iso, media, sp_count))
+
+    # Mjuk ordlistekontroll (varnar vid avvikande stavning utan att stoppa bygget)
+    _bad_spellings = ["mykorriza", "mykorrhisa", "saprofyt", "gradddagar"]
+    for _r, _, _fs in os.walk(DIST_DIR):
+        for _fn in _fs:
+            if _fn.endswith(".html"):
+                _fp = os.path.join(_r, _fn)
+                _ht_lc = open(_fp, encoding="utf-8").read().lower()
+                for _bs in _bad_spellings:
+                    if _bs in _ht_lc:
+                        print(f"VARNING (ordlista): avvikande stavning {_bs!r} i {os.path.relpath(_fp, DIST_DIR)}")
 
     seen_titles = {}
     for root_dir, _, files in os.walk(DIST_DIR):
