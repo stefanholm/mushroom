@@ -1,3 +1,4 @@
+import { handleCountyCors, handleCountyForecast, handleSeasonSubscribe } from "./county_api";
 // Svampradar edge-Worker — origin-fri variant (R2 + D1 + SMHI-cron).
 //
 // Statiskt från R2 (immutable): tiles, ikoner, manifest.json, overview-JSON,
@@ -10,18 +11,67 @@
 // Allt annat proxas till ORIGIN_URL om satt (dev), annars 404.
 //
 // R2-layout (bucket svampradar-tiles):  domains/fungi/<TILE_REV>/...  +  promo/family.json
-import { getR2, getR2Json, r2Response, r2Prefix, putR2Json, IMMUTABLE, SECURITY_HEADERS, contentTypeFor, listR2 } from "./r2.js";
+import { getR2, getR2Json, r2Response, r2Prefix, putR2Json, IMMUTABLE, SECURITY_HEADERS, contentTypeFor, listR2, edgeCache } from "./r2.js";
 import { toSWEREF } from "./sweref.js";
 import { encodePng } from "./png.js";
-import { bakeWeatherCron, getLiveFactor, loadLiveContext, computeLiveFactor } from "./smhi.js";
-import { reportSignal, leaderboard, leaderboardData, myScore, deleteDevice, resolveEnts, setEnts, getEnts, registerReferralCode, claimReferral, referralStatus, redeemReferralReward } from "./d1.js";
+import { bakeWeatherBatchStep, getLiveFactor, loadLiveContext, computeLiveFactor } from "./smhi.js";
+import { reportSignal, leaderboard, leaderboardData, myScore, deleteDevice, resolveEnts, setEnts, getEnts, registerReferralCode, claimReferral, referralStatus, redeemReferralReward, getTakenNicknames, reserveNickname, clearDeviceSignals } from "./d1.js";
 import type { Env, ExecutionContextLike } from "./cf-types.js";
 import { handleBasemapMask, handleBasemapStyle, handleBasemapTile } from "./basemap.js";
+import { guardApiRequest, handlePublicPages } from "./security-and-pages.js";
+import { buildNearbyActivity, buildPublicActivityFeed, syncArtportalenRecent } from "./activity.js";
+
+const APPSTORE_ID = "6843344740";
+function canonicalSpeciesId(raw: string): string {
+  const id = raw.trim().toLowerCase();
+  return id === "goliatmusseron" ? "jattemusseron" : id;
+}
+let cachedAppStoreRating: { at: number; payload: Record<string, unknown> } | null = null;
+async function handleAppStoreRating(): Promise<Response> {
+  const now = Date.now();
+  const baseUrl = `https://apps.apple.com/se/app/svampradar/id${APPSTORE_ID}`;
+  const reviewUrl = `${baseUrl}?action=write-review`;
+  if (cachedAppStoreRating && now - cachedAppStoreRating.at < 6 * 3600_000) {
+    return Response.json(cachedAppStoreRating.payload, {
+      headers: { ...SECURITY_HEADERS, "Cache-Control": "public, max-age=3600", "Access-Control-Allow-Origin": "*" },
+    });
+  }
+  let rating = 0;
+  let count = 0;
+  try {
+    const res = await fetch(`https://itunes.apple.com/lookup?id=${APPSTORE_ID}&country=se`, {
+      headers: { "User-Agent": "Svampradar/1.0 (https://naturradar.se)" },
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { results?: { averageUserRating?: number; userRatingCount?: number }[] };
+      const first = json.results?.[0];
+      rating = Number(first?.averageUserRating ?? 0) || 0;
+      count = Number(first?.userRatingCount ?? 0) || 0;
+    }
+  } catch {
+    // Tyst fallback om App Store inte svarar än
+  }
+  const show = count >= 3 && rating >= 4.2;
+  const payload = {
+    ok: true,
+    show,
+    rating: Math.round(rating * 10) / 10,
+    count,
+    minRatingToShow: 4.2,
+    minCountToShow: 3,
+    appStoreUrl: baseUrl,
+    reviewUrl,
+  };
+  cachedAppStoreRating = { at: now, payload };
+  return Response.json(payload, {
+    headers: { ...SECURITY_HEADERS, "Cache-Control": "public, max-age=3600", "Access-Control-Allow-Origin": "*" },
+  });
+}
 
 const SWEDEN = { minLon: 10.5, minLat: 55.0, maxLon: 24.5, maxLat: 69.5 };
 const BLOCK_M = 10000;
 const MACRO_SPAN = 1.5;
-const MAXP_MACRO = 180;
+const MAXP_MACRO = 280;
 const MAXP_CLOSE = 520;
 
 interface CatalogSpecies { id: string; label: string; season: [number, number]; pack: string | null; protected: boolean; rainWindowDays: number; eatScore: number; }
@@ -80,7 +130,7 @@ function unlockedIds(cat: Catalog, ents: Set<string>): Set<string> {
     if (ents.has("all")) { out.add(sp.id); continue; }
     if (sp.pack && ents.has(sp.pack)) { out.add(sp.id); continue; }
     if ([...ents].some((e) => e.startsWith("reward:") || e.startsWith("species:"))) {
-      const claimed = [...ents].filter((e) => e.startsWith("species:") || e.startsWith("reward:")).map((e) => (e.startsWith("species:") ? e.slice(8) : e.slice(7)));
+      const claimed = [...ents].filter((e) => e.startsWith("species:") || e.startsWith("reward:")).map((e) => canonicalSpeciesId(e.startsWith("species:") ? e.slice(8) : e.slice(7)));
       if (claimed.includes(sp.id)) out.add(sp.id);
     }
   }
@@ -91,13 +141,16 @@ const canSeeTopSpots = (ents: Set<string>) =>
 const isTrial = (url: URL, ents: Set<string>) => url.searchParams.get("trial") === "1" || ents.has("trial");
 const freeHideFraction = (env: Env) => Math.max(0, Math.min(0.95, Number(env.FREE_HIDE_FRACTION ?? 0.3) || 0.3));
 
+const WEB_PREVIEW_ORIGINS = /^https:\/\/(www\.)?naturradar\.se$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
+
 function applyGoldCap<T extends { score: number; species: string }>(
   pins: T[], ents: Set<string>, url: URL, env: Env,
+  opts?: { forceCapped?: boolean; hideFrac?: number },
 ): { pins: (T & { gold?: boolean })[]; capped: boolean; goldPeaks: number } {
-  const paid = canSeeTopSpots(ents);
-  const trial = isTrial(url, ents);
-  const capped = !paid && !trial;
-  const frac = freeHideFraction(env);
+  const paid = opts?.forceCapped ? false : canSeeTopSpots(ents);
+  const trial = opts?.forceCapped ? false : isTrial(url, ents);
+  const capped = opts?.forceCapped ? true : (!paid && !trial);
+  const frac = opts?.hideFrac ?? freeHideFraction(env);
   const bySpecies = new Map<string, T[]>();
   for (const p of pins) {
     const arr = bySpecies.get(p.species) ?? [];
@@ -108,9 +161,9 @@ function applyGoldCap<T extends { score: number; species: string }>(
   for (const arr of bySpecies.values()) {
     arr.sort((a, b) => b.score - a.score);
     const hide = capped ? Math.floor(arr.length * frac) : 0;
-    const kept = capped ? arr.slice(Math.max(1, hide)) : arr; // minst 1 pin per art vid cap
+    const kept = capped && arr.length > 1 ? arr.slice(Math.min(arr.length - 1, Math.max(1, hide))) : arr; // behåll alltid minst 1 pin per art vid cap
     for (let i = 0; i < kept.length; i++) {
-      const g = paid && i < Math.ceil(kept.length * frac);
+      const g = (paid || trial) && i < Math.ceil(kept.length * frac);
       if (g) goldPeaks++;
       out.push({ ...kept[i], gold: g || undefined });
     }
@@ -119,18 +172,31 @@ function applyGoldCap<T extends { score: number; species: string }>(
 }
 
 // ---------- /api/hotspots från R2-block ----------
-async function hotspotsFromR2(req: Request, env: Env): Promise<Response | null> {
+async function hotspotsFromR2(req: Request, env: Env, opts?: { webPreview?: boolean }): Promise<Response | null> {
+  const webPreview = opts?.webPreview === true;
+  let corsOrigin = "*";
+  if (webPreview) {
+    const origin = (req.headers.get("Origin") ?? "").trim();
+    const referer = (req.headers.get("Referer") ?? "").trim();
+    let refOrigin = "";
+    try { if (referer) refOrigin = new URL(referer).origin; } catch { /* ignore */ }
+    const candidate = origin || refOrigin;
+    if (!candidate || !WEB_PREVIEW_ORIGINS.test(candidate)) {
+      return Response.json({ error: "Endast tillgänglig via naturradar.se" }, { status: 403, headers: SECURITY_HEADERS });
+    }
+    corsOrigin = candidate;
+  }
   const url = new URL(req.url);
-  const ents = new Set(await resolveEnts(req, env));
+  const ents = webPreview ? new Set<string>() : new Set(await resolveEnts(req, env));
   const cat = await catalog(env);
-  const keys = (url.searchParams.get("species") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const keys = [...new Set((url.searchParams.get("species") ?? "").split(",").map(canonicalSpeciesId).filter(Boolean))];
   if (keys.length === 0 || !cat) return null; // låt origin hantera om ingen katalog
   const openAll = keys.filter((k) => cat.species.some((s) => s.id === k));
-  const unlocked = unlockedIds(cat, ents);
+  const unlocked = webPreview ? new Set(cat.freeSpecies) : unlockedIds(cat, ents);
   const locked = openAll.filter((k) => !unlocked.has(k));
   const open = openAll.filter((k) => unlocked.has(k));
   if (open.length === 0 && locked.length > 0) {
-    return Response.json({ error: "Låst innehåll — köp svamppack eller Pro i appen.", locked }, { status: 403 });
+    return Response.json({ error: "Låst innehåll — öppna i Svampradar-appen.", locked }, { status: 403, headers: { ...SECURITY_HEADERS, "Access-Control-Allow-Origin": corsOrigin, ...(webPreview ? { Vary: "Origin" } : {}) } });
   }
   const bboxParam = url.searchParams.get("bbox");
   const box = bboxParam ? bboxParam.split(",").map(Number) : null;
@@ -140,43 +206,80 @@ async function hotspotsFromR2(req: Request, env: Env): Promise<Response | null> 
   let [minLon, minLat, maxLon, maxLat] = box;
   if (minLon > maxLon) [minLon, maxLon] = [maxLon, minLon];
   if (minLat > maxLat) [minLat, maxLat] = [maxLat, minLat];
+  if (webPreview) {
+    const cLon = (minLon + maxLon) / 2, cLat = (minLat + maxLat) / 2;
+    if (maxLon - minLon < 0.08) { minLon = cLon - 0.04; maxLon = cLon + 0.04; }
+    if (maxLat - minLat < 0.05) { minLat = cLat - 0.025; maxLat = cLat + 0.025; }
+  }
   minLon = Math.max(minLon, SWEDEN.minLon); maxLon = Math.min(maxLon, SWEDEN.maxLon);
   minLat = Math.max(minLat, SWEDEN.minLat); maxLat = Math.min(maxLat, SWEDEN.maxLat);
   const staticOnly = url.searchParams.get("static") === "1";
   const minScore = Math.max(0, Math.min(100, Number(url.searchParams.get("minScore") ?? 50) || 50));
   const spanDeg = Math.max(maxLon - minLon, maxLat - minLat);
-  const maxAllowed = spanDeg <= 0.12 ? MAXP_CLOSE : MAXP_MACRO;
+  const maxAllowed = webPreview ? 18 : (spanDeg <= 0.18 ? MAXP_CLOSE : MAXP_MACRO);
   const maxP = Math.max(1, Math.min(maxAllowed, Number(url.searchParams.get("maxP") ?? maxAllowed) || maxAllowed));
+  const tierMode = webPreview ? "web50" : canSeeTopSpots(ents) ? "annual" : isTrial(url, ents) ? "trial" : "free";
+  const respCors: Record<string, string> = webPreview ? { "Access-Control-Allow-Origin": corsOrigin, Vary: "Origin" } : { "Access-Control-Allow-Origin": "*" };
+  const dateParam = url.searchParams.get("date") ?? "";
+  const liveBucket = staticOnly ? "static" : String(Math.floor(Date.now() / 900_000));
+  const ec = edgeCache();
+  const includeZones = !webPreview && (tierMode === "annual" || tierMode === "trial") && spanDeg <= 0.18 && url.searchParams.get("zones") === "1";
+  const hsCacheReq = ec ? new Request(`https://api.naturradar.se/__edge/hotspots/v5?rev=${tileRev(env)}&sp=${open.slice().sort().join(",")}&b=${minLon.toFixed(4)},${minLat.toFixed(4)},${maxLon.toFixed(4)},${maxLat.toFixed(4)}&st=${staticOnly ? 1 : 0}&ms=${minScore}&mp=${maxP}&tm=${tierMode}&z=${includeZones ? 1 : 0}&d=${dateParam}&lb=${liveBucket}`) : null;
+  if (ec && hsCacheReq) {
+    try {
+      const hit = await ec.match(hsCacheReq);
+      if (hit) {
+        const ch = (await hit.json()) as { hotspots: unknown[]; capped: boolean; goldPeaks: number; asOf: string };
+        const qLat = url.searchParams.get("lat"), qLon = url.searchParams.get("lon");
+        const actLat = qLat !== null && Number.isFinite(Number(qLat)) ? Number(qLat) : (minLat + maxLat) / 2;
+        const actLon = qLon !== null && Number.isFinite(Number(qLon)) ? Number(qLon) : (minLon + maxLon) / 2;
+        const nearbyActivity = webPreview ? null : await buildNearbyActivity(env, url, cat, unlocked, tierMode === "web50" ? "free" : tierMode, actLat, actLon, { allowLiveFetch: false }).catch(() => null);
+        const nowDate = new Date(), curYear = nowDate.getFullYear(), pYear = Math.max(curYear, 2027);
+        const earlyBird = nowDate.getTime() < Date.parse("2027-04-01T00:00:00+02:00");
+        return Response.json({
+          hotspots: ch.hotspots, skipped: locked,
+          meta: {
+            count: ch.hotspots.length, minScore, source: "edge-cache", capped: ch.capped, goldPeaks: ch.goldPeaks,
+            topHiddenFraction: webPreview ? 0.5 : freeHideFraction(env), trial: webPreview ? false : isTrial(url, ents),
+            webPreview: webPreview || undefined,
+            passId: `topspots:${pYear}`, passLabel: curYear <= 2026 ? "Årskort 2027 (inkl. dec 2026)" : `Årskort ${pYear}`,
+            passPriceSek: earlyBird ? 199 : 249, nearbyActivity, asOf: ch.asOf,
+          },
+        }, { headers: { ...SECURITY_HEADERS, "Cache-Control": webPreview ? "public, max-age=120" : (staticOnly ? "private, max-age=3600" : "private, max-age=30"), "X-Edge-Cache": "HIT", ...respCors } });
+      }
+    } catch { /* miss */ }
+  }
 
   const [minE, maxN] = toSWEREF(minLon, maxLat);
   const [maxE, minN] = toSWEREF(maxLon, minLat);
-  // block-nycklar är i meter (hela 10 km-tusental), samma som bake-skriptet skriver
   const bx0 = Math.floor(minE / BLOCK_M) * BLOCK_M, bx1 = Math.floor(maxE / BLOCK_M) * BLOCK_M;
   const by0 = Math.floor(minN / BLOCK_M) * BLOCK_M, by1 = Math.floor(maxN / BLOCK_M) * BLOCK_M;
   const prefix = r2Prefix(env);
 
-  // Begränsa antal 10 km-block vid väldigt utzoomat läge (översiktskartan använder /api/v1/fungi/overview)
   const bxList: number[] = [];
   for (let bx = bx0; bx <= bx1; bx += BLOCK_M) bxList.push(bx);
   const byList: number[] = [];
   for (let by = by0; by <= by1; by += BLOCK_M) byList.push(by);
   const totalGrid = bxList.length * byList.length;
-  const maxBlocksPerSpecies = Math.max(4, Math.floor(36 / Math.max(1, open.length)));
+  const maxBlocksPerSpecies = Math.max(6, Math.floor(42 / Math.max(1, open.length)));
   const blockCoords: [number, number][] = [];
   if (totalGrid <= maxBlocksPerSpecies) {
     for (const bx of bxList) for (const by of byList) blockCoords.push([bx, by]);
   } else {
-    // Sampla jämnt centrerat runt viewport-mitten så Worker aldrig slår i R2-subrequest-taket
-    const midE = (minE + maxE) / 2, midN = (minN + maxN) / 2;
-    const allCoords: [number, number, number][] = [];
-    for (const bx of bxList) {
-      for (const by of byList) {
-        const d2 = (bx + BLOCK_M / 2 - midE) ** 2 + (by + BLOCK_M / 2 - midN) ** 2;
-        allCoords.push([bx, by, d2]);
+    const aspect = bxList.length / Math.max(1, byList.length);
+    const nCols = Math.max(1, Math.min(bxList.length, Math.round(Math.sqrt(maxBlocksPerSpecies * aspect))));
+    const nRows = Math.max(1, Math.min(byList.length, Math.floor(maxBlocksPerSpecies / nCols)));
+    const pickEven = (arr: number[], k: number): number[] => {
+      if (k >= arr.length) return arr;
+      if (k <= 1) return [arr[Math.floor(arr.length / 2)]];
+      const out: number[] = [];
+      for (let i = 0; i < k; i++) {
+        const idx = Math.round((i * (arr.length - 1)) / (k - 1));
+        if (out[out.length - 1] !== arr[idx]) out.push(arr[idx]);
       }
-    }
-    allCoords.sort((a, b) => a[2] - b[2]);
-    for (const [bx, by] of allCoords.slice(0, maxBlocksPerSpecies)) blockCoords.push([bx, by]);
+      return out;
+    };
+    for (const bx of pickEven(bxList, nCols)) for (const by of pickEven(byList, nRows)) blockCoords.push([bx, by]);
   }
 
   const jobs: { sp: string; key: string }[] = [];
@@ -191,16 +294,30 @@ async function hotspotsFromR2(req: Request, env: Env): Promise<Response | null> 
 
   const liveCtx = staticOnly ? null : await loadLiveContext(env, url.searchParams.get("date"));
   const spMetaMap = new Map(cat.species.map((s) => [s.id, s]));
+  const SOFT_ZONE_SPECIES = new Set([
+    "trattkantarell", "rodgul-trumpetsvamp", "blek-taggsvamp", "rodgul-taggsvamp",
+    "kantarell", "blek-kantarell", "kruskantarell", "sandsopp", "smorsopp", "brunsopp",
+    "grynsopp", "gulsopp", "bjorksopp", "tegelsopp", "aspsopp", "tallskrubb", "larksopp",
+    "frostvaxing", "rimskivling", "rokslojskivling", "sillkremla", "gronkremla", "mandelkremla",
+    "tallblodriska", "granblodriska", "zonerad-granblodriska", "stolt-fjallskivling",
+    "fjallig-blacksvamp", "snobolischampinjon", "farticka", "brodticka"
+  ]);
   const all: { lon: number; lat: number; score: number; species: string }[] = [];
+  const softZones: { lon: number; lat: number; score: number; species: string }[] = [];
   for (const { sp, bf } of fetched) {
     if (!bf?.pins) continue;
     const spMeta = spMetaMap.get(sp);
+    const allowSoft = includeZones && SOFT_ZONE_SPECIES.has(sp);
     for (const p of bf.pins) {
       if (p.lon < minLon || p.lon > maxLon || p.lat < minLat || p.lat > maxLat) continue;
       let score = p.s;
       if (liveCtx) score = Math.min(100, Math.round(score * computeLiveFactor(liveCtx, p.lat, p.lon, spMeta)));
       const effectiveFloor = p.lat >= 62.5 ? Math.max(35, minScore - 14) : minScore;
-      if (score >= effectiveFloor) all.push({ lon: p.lon, lat: p.lat, score, species: sp });
+      if (score >= effectiveFloor) {
+        all.push({ lon: p.lon, lat: p.lat, score, species: sp });
+      } else if (allowSoft && score >= 55 && score < minScore) {
+        softZones.push({ lon: p.lon, lat: p.lat, score, species: sp });
+      }
     }
   }
   all.sort((a, b) => b.score - a.score);
@@ -242,39 +359,94 @@ async function hotspotsFromR2(req: Request, env: Env): Promise<Response | null> 
     return out;
   };
 
+  let sourcePool = all;
+  if (webPreview && all.length > 2) {
+    const byScoreAsc = all.slice().sort((a, b) => a.score - b.score);
+    const teaserCut = Math.max(1, Math.ceil(byScoreAsc.length * 0.35));
+    const maxTeaserScore = byScoreAsc[teaserCut - 1].score;
+    const nonTop = all.filter((item) => item.score <= maxTeaserScore);
+    sourcePool = (nonTop.length > 0 ? nonTop : byScoreAsc.slice(0, teaserCut)).filter((_, idx) => idx % 2 === 0);
+  }
+  const webQuota = webPreview ? Math.max(1, Math.ceil(maxP / Math.max(1, open.length))) : quota;
+  const activePerSpecies = webPreview ? (() => {
+    const m = new Map<string, typeof all>();
+    for (const item of sourcePool) {
+      const arr = m.get(item.species) ?? [];
+      arr.push(item);
+      m.set(item.species, arr);
+    }
+    return m;
+  })() : perSpecies;
+
   const picked: typeof all = [];
   const pickedSet = new Set<(typeof all)[number]>();
-  for (const [, arr] of perSpecies) {
-    for (const p of spatialPick(arr, quota)) { picked.push(p); pickedSet.add(p); }
+  for (const [, arr] of activePerSpecies) {
+    for (const p of spatialPick(arr, webQuota)) { picked.push(p); pickedSet.add(p); }
   }
   if (picked.length < maxP) {
-    const rest = all.filter((p) => !pickedSet.has(p));
+    const rest = sourcePool.filter((p) => !pickedSet.has(p));
     for (const p of spatialPick(rest, maxP - picked.length)) { picked.push(p); pickedSet.add(p); }
   }
-  const { pins, capped, goldPeaks } = applyGoldCap(picked, ents, url, env);
+  const { pins, capped, goldPeaks } = applyGoldCap(picked, ents, url, env, webPreview ? { forceCapped: true, hideFrac: 0.5 } : undefined);
   const catById = new Map(cat.species.map((s) => [s.id, s]));
+  const qLat = url.searchParams.get("lat");
+  const qLon = url.searchParams.get("lon");
+  const actLat = qLat !== null && Number.isFinite(Number(qLat)) ? Number(qLat) : (minLat + maxLat) / 2;
+  const actLon = qLon !== null && Number.isFinite(Number(qLon)) ? Number(qLon) : (minLon + maxLon) / 2;
+  const nearbyActivity = webPreview ? null : await buildNearbyActivity(env, url, cat, unlocked, tierMode === "web50" ? "free" : tierMode, actLat, actLon, { allowLiveFetch: false }).catch(() => null);
+  const nowDate = new Date(), curYear = nowDate.getFullYear(), pYear = Math.max(curYear, 2027);
+  const earlyBird = nowDate.getTime() < Date.parse("2027-04-01T00:00:00+02:00");
+  const asOf = nowDate.toISOString().slice(0, 10);
+  const hotspotsOut = pins.map((p) => ({
+    lat: p.lat, lon: p.lon, species: p.species,
+    label: catById.get(p.species)?.label ?? p.species,
+    eatScore: catById.get(p.species)?.eatScore ?? null,
+    score: p.score, gold: p.gold === true ? true : undefined,
+  }));
+  if (includeZones && softZones.length > 0) {
+    softZones.sort((a, b) => b.score - a.score);
+    const softBySp = new Map<string, typeof softZones>();
+    for (const z of softZones) {
+      const arr = softBySp.get(z.species) ?? [];
+      arr.push(z);
+      softBySp.set(z.species, arr);
+    }
+    const maxSoft = 220;
+    const softQuota = Math.max(12, Math.floor(maxSoft / Math.max(1, softBySp.size)));
+    const pickedSoft: typeof softZones = [];
+    for (const [, arr] of softBySp) {
+      for (const z of spatialPick(arr, softQuota)) {
+        pickedSoft.push(z);
+        if (pickedSoft.length >= maxSoft) break;
+      }
+      if (pickedSoft.length >= maxSoft) break;
+    }
+    for (const z of pickedSoft) {
+      hotspotsOut.push({
+        lat: z.lat, lon: z.lon, species: z.species,
+        label: catById.get(z.species)?.label ?? z.species,
+        eatScore: catById.get(z.species)?.eatScore ?? null,
+        score: z.score, gold: undefined,
+      });
+    }
+  }
+  if (ec && hsCacheReq) {
+    try {
+      await ec.put(hsCacheReq, new Response(JSON.stringify({ hotspots: hotspotsOut, capped, goldPeaks, asOf }), {
+        headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${staticOnly ? 3600 : 900}` },
+      }));
+    } catch { /* ignore cache put error */ }
+  }
   return Response.json({
-    // samma fältshape som Node (HotspotItem: lat, lon, species, label, eatScore, score, gold)
-    hotspots: pins.map((p) => ({
-      lat: p.lat,
-      lon: p.lon,
-      species: p.species,
-      label: catById.get(p.species)?.label ?? p.species,
-      eatScore: catById.get(p.species)?.eatScore ?? null,
-      score: p.score,
-      gold: p.gold === true ? true : undefined,
-    })),
-    skipped: locked,
+    hotspots: hotspotsOut, skipped: locked,
     meta: {
-      count: pins.length,
-      minScore,
-      source: "r2-blocks",
-      capped, goldPeaks,
-      topHiddenFraction: freeHideFraction(env),
-      trial: isTrial(url, ents),
-      asOf: new Date().toISOString().slice(0, 10),
+      count: hotspotsOut.length, minScore, source: "r2-blocks", capped, goldPeaks,
+      topHiddenFraction: webPreview ? 0.5 : freeHideFraction(env), trial: webPreview ? false : isTrial(url, ents),
+      webPreview: webPreview || undefined,
+      passId: `topspots:${pYear}`, passLabel: curYear <= 2026 ? "Årskort 2027 (inkl. dec 2026)" : `Årskort ${pYear}`,
+      passPriceSek: earlyBird ? 199 : 249, nearbyActivity, asOf,
     },
-  }, { headers: { ...SECURITY_HEADERS, "Cache-Control": "public, max-age=60", "Access-Control-Allow-Origin": "*" } });
+  }, { headers: { ...SECURITY_HEADERS, "Cache-Control": webPreview ? "public, max-age=120" : (staticOnly ? "private, max-age=3600" : "private, max-age=30"), "X-Edge-Cache": "MISS", ...respCors } });
 }
 
 // ---------- /api/debug/cell från R2-block + overview (origin-fri kartinspektion) ----------
@@ -282,7 +454,7 @@ async function debugCellFromR2(req: Request, env: Env): Promise<Response | null>
   const url = new URL(req.url);
   const lat = Number(url.searchParams.get("lat"));
   const lon = Number(url.searchParams.get("lon"));
-  const sp = (url.searchParams.get("species") ?? "").split(",")[0]?.trim() ?? "";
+  const sp = canonicalSpeciesId((url.searchParams.get("species") ?? "").split(",")[0] ?? "");
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || !sp) {
     return Response.json({ error: "Expected lat, lon, species" }, { status: 400 });
   }
@@ -365,7 +537,7 @@ async function overviewFromR2(req: Request, env: Env): Promise<Response | null> 
   const url = new URL(req.url);
   const ents = new Set(await resolveEnts(req, env));
   const cat = await catalog(env);
-  const keys = (url.searchParams.get("species") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const keys = [...new Set((url.searchParams.get("species") ?? "").split(",").map(canonicalSpeciesId).filter(Boolean))];
   if (keys.length === 0 || !cat) return null;
   const unlocked = unlockedIds(cat, ents);
   const locked = keys.filter((k) => cat.species.some((s) => s.id === k) && !unlocked.has(k));
@@ -377,6 +549,22 @@ async function overviewFromR2(req: Request, env: Env): Promise<Response | null> 
   const defaultMin = staticOnly ? 55 : 68;
   const minScore = Math.max(0, Math.min(100, Number(url.searchParams.get("minScore") ?? defaultMin) || defaultMin));
   const prefix = r2Prefix(env);
+  const ovTierMode = canSeeTopSpots(ents) ? "annual" : isTrial(url, ents) ? "trial" : "free";
+  const ovAsOf = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("date") ?? "") ? url.searchParams.get("date")! : new Date().toISOString().slice(0, 10);
+  const ovBucket = staticOnly ? "static" : String(Math.floor(Date.now() / 900_000));
+  const ovEc = edgeCache();
+  const ovCacheReq = ovEc ? new Request(`https://api.naturradar.se/__edge/overview/v4?rev=${tileRev(env)}&sp=${open.slice().sort().join(",")}&st=${staticOnly ? 1 : 0}&ms=${minScore}&tm=${ovTierMode}&d=${ovAsOf}&lb=${ovBucket}`) : null;
+  if (ovEc && ovCacheReq) {
+    try {
+      const hit = await ovEc.match(ovCacheReq);
+      if (hit) {
+        const body = (await hit.json()) as Record<string, unknown>;
+        return Response.json({ ...body, skipped: locked }, {
+          headers: { ...SECURITY_HEADERS, "Cache-Control": "public, max-age=60", "X-Edge-Cache": "HIT", "Access-Control-Allow-Origin": "*" },
+        });
+      }
+    } catch { /* miss */ }
+  }
   const profile = (await getR2Json(env, `${prefix}/overview/species-pyramid-profile.json`, 10 * 60_000)) as {
     profiles?: Record<string, unknown>;
   } | null;
@@ -424,19 +612,17 @@ async function overviewFromR2(req: Request, env: Env): Promise<Response | null> 
   for (const arr of Object.values(tiers)) goldPeaks += arr.filter((c) => (c as { gold?: boolean }).gold).length;
   // asOf + minScore MÅSTE med — Node-originen skickar dem och AppModels.swift kan ha dem icke-optional;
   // utan dem blir dekodningen keyNotFound ("data missing") även när allt annat är OK.
-  const asOf = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("date") ?? "") ? url.searchParams.get("date")! : new Date().toISOString().slice(0, 10);
-  return Response.json({
-    overviewRevision: `${tileRev(env)}-r2`,
-    mode: staticOnly ? "habitat" : "live",
-    capped: !canSeeTopSpots(ents) && !isTrial(url, ents),
-    trial: isTrial(url, ents),
-    goldPeaks,
-    skipped: locked,
-    profiles,
-    tiers, // nycklar "55km"/"18km"/"6km" — samma kontrakt som Node-originen (AppModels: [String: [OverviewTierSpot]])
-    asOf,
-    minScore,
-  }, { headers: { ...SECURITY_HEADERS, "Cache-Control": "public, max-age=60", "Access-Control-Allow-Origin": "*" } });
+  const ovPayload = {
+    overviewRevision: `${tileRev(env)}-r2`, mode: staticOnly ? "habitat" : "live",
+    capped: !canSeeTopSpots(ents) && !isTrial(url, ents), trial: isTrial(url, ents),
+    goldPeaks, skipped: locked, profiles, tiers, asOf: ovAsOf, minScore,
+  };
+  if (ovEc && ovCacheReq) {
+    await ovEc.put(ovCacheReq, new Response(JSON.stringify(ovPayload), {
+      headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${staticOnly ? 3600 : 900}` },
+    })).catch(() => {});
+  }
+  return Response.json(ovPayload, { headers: { ...SECURITY_HEADERS, "Cache-Control": "public, max-age=60", "X-Edge-Cache": "MISS", "Access-Control-Allow-Origin": "*" } });
 }
 
 // ---------- proxy-fallback ----------
@@ -484,17 +670,26 @@ async function handle(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const p = url.pathname;
     try {
+      const pub = handlePublicPages(request, p, env);
+      if (pub) return pub;
+      const blocked = guardApiRequest(request, p);
+      if (blocked) return blocked;
       // --- statiskt från R2 ---
       if (request.method === "GET" || request.method === "HEAD") {
+        const withBasemapCors = (res: Response): Response => {
+          const h = new Headers(res.headers);
+          h.set("Access-Control-Allow-Origin", "*");
+          return new Response(res.status === 204 ? null : res.body, { status: res.status, headers: h });
+        };
         if (p === "/api/v1/basemap/style.json") {
-          return handleBasemapStyle(url.origin, url.searchParams.get("trails") === "1");
+          return withBasemapCors(handleBasemapStyle(url.origin, url.searchParams.get("trails") === "1"));
         }
         if (p === "/api/v1/basemap/mask.geojson") {
-          return await handleBasemapMask(env);
+          return withBasemapCors(await handleBasemapMask(env));
         }
         const bmTile = /^\/api\/v1\/basemap\/tiles\/(\d+)\/(\d+)\/(\d+)\.mvt$/.exec(p);
         if (bmTile) {
-          return await handleBasemapTile(env, Number(bmTile[1]), Number(bmTile[2]), Number(bmTile[3]));
+          return withBasemapCors(await handleBasemapTile(env, Number(bmTile[1]), Number(bmTile[2]), Number(bmTile[3])));
         }
         const tile = /^\/api\/tiles\/(.+)\/(\d+)\/(\d+)\.png$/.exec(p);
         if (tile) {
@@ -507,8 +702,10 @@ async function handle(request: Request, env: Env): Promise<Response> {
           const z = seg?.[2] ?? "";
           let variant = "";
           if (layerPath === "multi") {
-            const sp = (url.searchParams.get("species") ?? "kantarell").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 6).join("+");
+            const sp = [...new Set((url.searchParams.get("species") ?? "kantarell").split(",").map(canonicalSpeciesId).filter(Boolean))].slice(0, 6).join("+");
             layerPath = `habitat-multi/${sp}`;
+          } else if (layerPath === "habitat/goliatmusseron") {
+            layerPath = "habitat/jattemusseron";
           }
           if (layerPath.startsWith("habitat/") || layerPath.startsWith("habitat-multi/")) {
             const sens = Math.max(-10, Math.min(10, Math.round(Number(url.searchParams.get("sens") ?? 0) || 0)));
@@ -552,15 +749,6 @@ async function handle(request: Request, env: Env): Promise<Response> {
           if (o) return r2Response(o);
         }
         // väder-manifest + frames från R2
-        if (p === "/api/v1/weather/clouds/manifest") {
-          const o = await getR2(env, `${r2Prefix(env)}/frames/clouds/manifest.json`);
-          if (o) return r2Response({ ...o, cacheControl: "public, max-age=300" });
-        }
-        const cloudFrame = /^\/api\/v1\/weather\/clouds\/frame\/(.+)\.png$/.exec(p);
-        if (cloudFrame) {
-          const o = await getR2(env, `${r2Prefix(env)}/frames/clouds/${cloudFrame[1]}.png`);
-          if (o) return r2Response(o);
-        }
         if (p === "/api/v1/weather/rain-history/manifest") {
           const days = (url.searchParams.get("days") ?? "28");
           const o = await getR2(env, `${r2Prefix(env)}/frames/rain/manifest-${days}d.json`);
@@ -605,13 +793,34 @@ async function handle(request: Request, env: Env): Promise<Response> {
           const r = await hotspotsFromR2(request, env);
           if (r) return r;
         }
+        if (p === "/api/v1/web-preview/hotspots") {
+          const r = await hotspotsFromR2(request, env, { webPreview: true });
+          if (r) return r;
+        }
+        if (p === "/api/v1/web-preview/geo") {
+          const cf = (request as any).cf ?? {};
+          const lat = Number(cf.latitude);
+          const lon = Number(cf.longitude);
+          return Response.json({
+            country: typeof cf.country === "string" ? cf.country : null,
+            city: typeof cf.city === "string" ? cf.city : null,
+            lat: Number.isFinite(lat) ? lat : null,
+            lon: Number.isFinite(lon) ? lon : null,
+          }, {
+            headers: {
+              ...SECURITY_HEADERS,
+              "Cache-Control": "no-store",
+              "Access-Control-Allow-Origin": "*",
+            },
+          });
+        }
         if (p === "/api/v1/fungi/overview" || p === "/api/overview") {
           const r = await overviewFromR2(request, env);
           if (r) return r;
         }
         if (p === "/api/v1/fungi/optimal-zone") {
           // förbakade zoner: zones/<art>-<date>-<static>.json (fallback -1/-2 dygn och -latest-<static>.json)
-          const spList = (url.searchParams.get("species") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+          const spList = [...new Set((url.searchParams.get("species") ?? "").split(",").map(canonicalSpeciesId).filter(Boolean))];
           const sp = spList[0];
           const reqDate = (url.searchParams.get("date") ?? new Date().toISOString().slice(0, 10));
           const st = url.searchParams.get("static") === "1" ? "1" : "0";
@@ -715,6 +924,12 @@ async function handle(request: Request, env: Env): Promise<Response> {
             if (shop) {
               const owned = (id: string) => ents.has("all") || (cat.species.find((s) => s.id === id)?.pack != null && ents.has(cat.species.find((s) => s.id === id)!.pack!));
               const out = { ...shop };
+              if (Array.isArray(out.packs)) {
+                out.packs = out.packs.map((pk) => {
+                  const item = pk as Record<string, unknown>;
+                  return typeof item?.id === "string" ? { ...item, id: item.id.replace(/-/g, "_") } : item;
+                });
+              }
               if (Array.isArray(out.singles)) out.singles = out.singles.filter((s) => !(s as { id: string }).id || !owned((s as { id: string }).id));
               return Response.json(out, { headers: { ...SECURITY_HEADERS, "Cache-Control": "public, max-age=300" } });
             }
@@ -726,7 +941,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
       if (request.method === "GET" && p === "/bjud-in") {
         const ref = (url.searchParams.get("ref") || "").trim().toUpperCase().replace(/[^A-Z0-9-]/g, "");
         const deepLink = ref ? `svampradar://bjud-in?ref=${encodeURIComponent(ref)}` : "svampradar://bjud-in";
-        const appStoreUrl = "https://apps.apple.com/se/app/svampradar";
+        const appStoreUrl = "https://apps.apple.com/se/app/svampradar/id6843344740";
         const html = `<!doctype html><html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Svampradar – Inbjudan</title><style>body{margin:0;font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#101b14;color:#f5efe0;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:20px;box-sizing:border-box}.card{max-width:420px;width:100%;background:#18281e;border:1px solid rgba(217,164,65,.45);border-radius:18px;padding:24px;text-align:center}h1{margin:0 0 8px;font-size:24px}p{color:#c7d1c4;font-size:15px;line-height:1.45}.code{display:inline-block;margin:12px 0 18px;padding:8px 14px;border-radius:10px;background:rgba(217,164,65,.18);color:#f3c46b;font-weight:700;letter-spacing:1px}a.btn{display:block;text-decoration:none;padding:13px 16px;border-radius:12px;font-weight:700;margin-top:10px}.primary{background:#d9a441;color:#111}.secondary{background:rgba(255,255,255,.12);color:#f5efe0}</style></head><body><div class="card"><h1>Inbjudan till Svampradar</h1><p>Du har blivit inbjuden till Sveriges svampkarta med riktiga skogs- och regndata.</p>${ref ? `<div class="code">${ref}</div>` : ""}<a class="btn primary" href="${appStoreUrl}">1. Ladda ner Svampradar</a><a class="btn secondary" href="${deepLink}">2. Aktivera inbjudan i appen</a></div></body></html>`;
         return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
       }
@@ -741,14 +956,59 @@ async function handle(request: Request, env: Env): Promise<Response> {
       }
       if (request.method === "POST" && (p === "/api/v1/referral/redeem" || p === "/api/reward/claim")) {
         const cat = await catalog(env);
-        const allowed = cat
-          ? new Set(cat.species.filter((s) => !cat.freeSpecies.includes(s.id) && !s.protected).map((s) => s.id))
-          : undefined;
+        const catRewards = (cat as unknown as { reviewRewardSpecies?: string[] } | null)?.reviewRewardSpecies;
+        const pool: string[] | undefined = catRewards?.length
+          ? catRewards
+          : cat?.species.filter((s) => !cat.freeSpecies.includes(s.id) && !s.protected).map((s) => s.id);
+        const allowed = pool ? new Set<string>(pool) : undefined;
         return await redeemReferralReward(request, env, allowed);
       }
+      if (request.method === "GET" && p === "/api/v1/profile/nicknames") return await getTakenNicknames(request, env);
+      if (request.method === "POST" && p === "/api/v1/profile/nickname") return await reserveNickname(request, env);
+      if (request.method === "GET" && p === "/api/v1/appstore-rating") return await handleAppStoreRating();
+      if (request.method === "OPTIONS" && (p === "/api/v1/county-forecast" || p === "/api/v1/season-subscribe")) {
+        return handleCountyCors(SECURITY_HEADERS);
+      }
+      if (request.method === "GET" && p === "/api/v1/county-forecast") {
+        return await handleCountyForecast(url, env, SECURITY_HEADERS);
+      }
+      if (request.method === "POST" && p === "/api/v1/season-subscribe") {
+        return await handleSeasonSubscribe(request, env, SECURITY_HEADERS);
+      }
+      if ((request.method === "POST" || request.method === "DELETE") && p === "/api/v1/signals/clear") return await clearDeviceSignals(request, env);
       if (request.method === "POST" && p === "/api/report-signal") return await reportSignal(request, env);
+      if (request.method === "GET" && p === "/health") {
+        return Response.json(
+          { ok: true, service: "naturradar-api", tileRev: env.DEFAULT_TILE_REV || "r16" },
+          { headers: { ...SECURITY_HEADERS, "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } },
+        );
+      }
+      if (request.method === "GET" && (p === "/api/v1/public-activity" || p === "/api/public-activity")) {
+        const cat = await catalog(env);
+        if (!cat) return Response.json({ error: "catalog saknas" }, { status: 503 });
+        const data = await buildPublicActivityFeed(env, cat, url.searchParams.get("refresh") === "1");
+        return Response.json(data, {
+          headers: { ...SECURITY_HEADERS, "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" },
+        });
+      }
+      if (request.method === "GET" && (p === "/api/v1/activity" || p === "/api/activity")) {
+        const cat = await catalog(env);
+        if (!cat) return Response.json({ error: "catalog saknas" }, { status: 503 });
+        const ents = new Set(await resolveEnts(request, env));
+        const unlocked = unlockedIds(cat, ents);
+        const tierMode = canSeeTopSpots(ents) ? "annual" : isTrial(url, ents) ? "trial" : "free";
+        const lat = Number(url.searchParams.get("lat") ?? 59.33) || 59.33;
+        const lon = Number(url.searchParams.get("lon") ?? 18.07) || 18.07;
+        const forceRefresh = url.searchParams.get("refresh") === "1";
+        const data = await buildNearbyActivity(env, url, cat, unlocked, tierMode, lat, lon, {
+          allowLiveFetch: true,
+          forceRefresh,
+        });
+        return Response.json(data, { headers: { ...SECURITY_HEADERS, "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
+      }
       if (request.method === "DELETE" && p === "/api/privacy/delete") return await deleteDevice(request, env);
       if (request.method === "POST" && p === "/api/verify-receipt") {
+        if (env.ALLOW_QUERY_ENTS !== "1") return Response.json({ ok: false, error: "receipt_validation_required" }, { status: 501, headers: SECURITY_HEADERS });
         // DEV: lagra ents per device. PROD: ersätt med App Store Server API (JWS ES256,
         // .p8 som Worker-secret) — se worker/README.md och docs/PROD-READINESS.md.
         const body = await request.json().catch(() => null) as { device?: string; ents?: string[] } | null;
@@ -767,12 +1027,29 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     return withEdgeCache(request, () => handle(request, env));
   },
-  async scheduled(_event: unknown, env: Env, ctx: ExecutionContextLike): Promise<void> {
-    // SMHI-cron: baka moln/regn-frames + live.json till R2 (kan behöva Workers Paid >10 ms CPU)
+  async scheduled(event: { cron?: string; scheduledTime?: number }, env: Env, ctx: ExecutionContextLike): Promise<void> {
+    const cron = event?.cron ?? "";
+    const scheduledTime = typeof event?.scheduledTime === "number" ? event.scheduledTime : Date.now();
+    if (cron === "*/10 6-7 * * *") {
+      // Uppdelad SMHI-morgonpipeline (1 liten batch/tick -> aldrig subrequest-tak)
+      ctx.waitUntil(
+        bakeWeatherBatchStep(env, scheduledTime)
+          .then((r) => console.log(`cron smhi-batch klar: ${JSON.stringify(r)}`))
+          .catch((e) => console.error("cron smhi-batch misslyckades:", (e as Error).message)),
+      );
+      return;
+    }
+    // 0 */6 * * *: endast Artportalen-synk + prewarm (krockar aldrig med SMHI-budgeten)
+
     ctx.waitUntil(
-      bakeWeatherCron(env)
-        .then((r) => console.log(`cron bake klar: ${JSON.stringify(r)}`))
-        .catch((e) => console.error("cron bake misslyckades:", (e as Error).message)),
+      Promise.allSettled([
+        syncArtportalenRecent(env)
+          .then((r) => console.log(`cron artportalen klar: ${JSON.stringify(r)}`))
+          .catch((e) => console.error("cron artportalen misslyckades:", (e as Error).message)),
+        prewarmHotCaches(env)
+          .then((r) => console.log(`cron prewarm klar: ${JSON.stringify(r)}`))
+          .catch((e) => console.error("cron prewarm misslyckades:", (e as Error).message)),
+      ]),
     );
   },
 };
@@ -785,10 +1062,13 @@ async function edgeMetaPayload(env: Env, req: Request): Promise<Record<string, u
   const cat = await catalog(env);
   if (!cat) return null;
   const ents = new Set(await resolveEnts(req, env));
-  const key = (url.searchParams.get("species") ?? "kantarell").split(",")[0].trim() || "kantarell";
+  const key = canonicalSpeciesId((url.searchParams.get("species") ?? "kantarell").split(",")[0] ?? "") || "kantarell";
   const sp = cat.species.find((s) => s.id === key) ?? cat.species[0];
   const unlocked = unlockedIds(cat, ents);
-  const year = new Date().getFullYear();
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const passYear = Math.max(currentYear, 2027);
+  const isEarlyBird = now.getTime() < Date.parse("2027-04-01T00:00:00+02:00");
   return {
     species: sp.id,
     label: sp.label,
@@ -800,12 +1080,13 @@ async function edgeMetaPayload(env: Env, req: Request): Promise<Record<string, u
       capped: !canSeeTopSpots(ents) && !isTrial(url, ents),
       trial: isTrial(url, ents),
       topHiddenFraction: freeHideFraction(env),
-      passId: `topspots:${year}`,
-      passLabel: `Årskort ${year}`,
-      passPriceSek: 249,
+      passId: `topspots:${passYear}`,
+      passLabel: currentYear <= 2026 ? "Årskort 2027 (inkl. dec 2026)" : `Årskort ${passYear}`,
+      passPriceSek: isEarlyBird ? 199 : 249,
     },
     packs: cat.packs.map((pk) => ({ id: pk.id, label: pk.label, priceSek: pk.priceSek, speciesCount: pk.species.length })),
     freeSpecies: cat.freeSpecies,
+    reviewRewardSpecies: (cat as unknown as { reviewRewardSpecies?: string[] }).reviewRewardSpecies ?? [],
     speciesList: cat.species.map((s) => ({
       id: s.id, label: s.label, eatScore: s.eatScore, season: s.season,
       protected: s.protected, pack: s.pack, rainWindowDays: s.rainWindowDays,
@@ -813,6 +1094,16 @@ async function edgeMetaPayload(env: Env, req: Request): Promise<Record<string, u
     })),
     rain14: null, rainFactor: 0.5, seasonFactor: null, gdd5: null, minTemp48h: null, frost: 1, flush: 1,
     lat: Number(url.searchParams.get("lat") ?? 62.5), lon: Number(url.searchParams.get("lon") ?? 15.5),
+    nearbyActivity: await buildNearbyActivity(
+      env,
+      url,
+      cat,
+      unlocked,
+      canSeeTopSpots(ents) ? "annual" : isTrial(url, ents) ? "trial" : "free",
+      Number(url.searchParams.get("lat") ?? 59.33) || 59.33,
+      Number(url.searchParams.get("lon") ?? 18.07) || 18.07,
+      { allowLiveFetch: true },
+    ).catch(() => null),
     asOf: new Date().toISOString().slice(0, 10),
     tileRev: tileRev(env),
     forestKnown: true, maskUsed: true,
@@ -827,7 +1118,6 @@ async function bootstrapWorker(req: Request, env: Env): Promise<Response> {
   const prefix = r2Prefix(env);
   const manifest = (await getR2Json(env, `${prefix}/manifest.json`, 5 * 60_000)) as Record<string, unknown> | null;
   const shop = (await getR2Json(env, `${prefix}/shop.json`, 10 * 60_000)) as Record<string, unknown> | null;
-  const clouds = await getR2Json(env, `${prefix}/frames/clouds/manifest.json`, 5 * 60_000);
   const rainHistory: Record<string, unknown> = {};
   for (const d of ["14", "21", "28", "42"]) rainHistory[d] = await getR2Json(env, `${prefix}/frames/rain/manifest-${d}d.json`, 5 * 60_000);
   let leaderboardRes: unknown = null;
@@ -836,7 +1126,7 @@ async function bootstrapWorker(req: Request, env: Env): Promise<Response> {
   const meta = await edgeMetaPayload(env, req).catch(() => null);
   const unlocked = cat ? [...unlockedIds(cat, ents)] : [];
   // per-art-bundle för ?species=
-  const want = (url.searchParams.get("species") ?? "").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 6);
+  const want = [...new Set((url.searchParams.get("species") ?? "").split(",").map(canonicalSpeciesId).filter(Boolean))].slice(0, 6);
   const fungi: Record<string, unknown> = {};
   if (cat) {
     const profile = (await getR2Json(env, `${prefix}/overview/species-pyramid-profile.json`, 10 * 60_000)) as { profiles?: Record<string, unknown> } | null;
@@ -869,7 +1159,6 @@ async function bootstrapWorker(req: Request, env: Env): Promise<Response> {
       shop,
       unlocked: { entitlements: [...ents], unlocked, svenskaKlassiker: cat.klassiker, svenskaKlassikerActive: canSeeTopSpots(ents), topSpots: canSeeTopSpots(ents) },
       leaderboard: leaderboardRes,
-      clouds,
       rainHistory,
       fungi: want.length > 0 ? fungi : undefined,
       skippedSpecies: lockedF.length > 0 ? lockedF : undefined,
@@ -879,8 +1168,29 @@ async function bootstrapWorker(req: Request, env: Env): Promise<Response> {
   return Response.json({
     api: "v1", tileRev: (manifest?.tileRev as string) ?? tileRev(env), rainSpans: [14, 21, 28, 42],
     serverTime: new Date().toISOString(), asOf: new Date().toISOString().slice(0, 10),
-    clouds, rainHistory,
+    rainHistory,
   }, { headers: { ...SECURITY_HEADERS, "Cache-Control": "public, max-age=60" } });
+}
+
+async function prewarmHotCaches(env: Env): Promise<{ warmed: number }> {
+  const prefix = r2Prefix(env);
+  const cat = await catalog(env);
+  if (!cat) return { warmed: 0 };
+  const core = Array.from(new Set([...(cat.freeSpecies ?? []), ...(cat.klassiker ?? [])])).slice(0, 10);
+  const keys = [
+    `${prefix}/manifest.json`, `${prefix}/shop.json`,
+    `${prefix}/overview/species-pyramid-profile.json`,
+    ...core.map((sp) => `${prefix}/overview/${sp}.json`),
+  ];
+  const hubs: [number, number][] = [[17.90, 59.21], [11.97, 57.71], [13.19, 55.70], [17.64, 59.86], [13.27, 61.16], [15.21, 59.27]];
+  for (const sp of core.slice(0, 3)) {
+    for (const [lon, lat] of hubs) {
+      const [e, n] = toSWEREF(lon, lat);
+      keys.push(`${prefix}/hotspots/${sp}/${Math.floor(e / BLOCK_M) * BLOCK_M}_${Math.floor(n / BLOCK_M) * BLOCK_M}.json`);
+    }
+  }
+  await Promise.allSettled(keys.map((k) => getR2Json(env, k, 10 * 60_000, 120_000)));
+  return { warmed: keys.length };
 }
 
 // re-export för test-harness
