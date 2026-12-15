@@ -3123,6 +3123,15 @@ html body .card-kicker {
   filter: drop-shadow(0 3px 8px rgba(0,0,0,0.35));
 }
 
+html body .sec .card .lan-card-badge {
+  padding: 14px 34px !important;
+  min-width: 210px !important;
+  min-height: 54px !important;
+  gap: 6px !important;
+  line-height: 1.3 !important;
+  font-size: 0.78rem !important;
+}
+
 html body .family-tabs a.active {
   background: transparent url('/assets/badges/btn-primary.png?v=17') center/100% 100% no-repeat !important;
   border: none !important;
@@ -5849,22 +5858,20 @@ def build_counties_hub_page(species_list, today_iso: str, media, sp_count: int):
         hab_bg = _county_hab_bg(c)
         badge_style = (
             "display:inline-flex !important;flex-direction:column !important;align-items:center !important;"
-            "justify-content:center !important;text-align:center !important;gap:5px;line-height:1.3;"
-            "padding:12px 22px !important;min-width:184px;border-radius:16px !important;"
-            "background:rgba(15, 29, 21, 0.88) !important;"
+            "justify-content:center !important;text-align:center !important;"
         )
         bg_layer = (
             f'<div aria-hidden="true" style="position:absolute;inset:0;z-index:0;pointer-events:none;'
-            f'background:url('{hab_bg}') center/cover no-repeat;opacity:0.36;"></div>'
+            f'background:url('{hab_bg}') center/cover no-repeat;opacity:0.48;"></div>'
             f'<div aria-hidden="true" style="position:absolute;inset:0;z-index:0;pointer-events:none;'
-            f'background:linear-gradient(95deg,rgba(12,24,17,0.88) 0%,rgba(14,28,20,0.68) 60%,rgba(12,24,17,0.84) 100%);"></div>'
+            f'background:linear-gradient(95deg,rgba(12,24,17,0.74) 0%,rgba(14,28,20,0.52) 58%,rgba(12,24,17,0.78) 100%);"></div>'
         )
         cards.append(
             f'<article class="card" style="position:relative;overflow:hidden;display:flex;flex-direction:row;align-items:stretch;justify-content:space-between;gap:14px;">'
             f'{bg_layer}'
             f'<div style="position:relative;z-index:1;display:flex;flex-direction:column;justify-content:space-between;gap:14px;min-width:0;flex:1;">'
             f'<div>'
-            f'<span class="card-kicker" style="{badge_style}"><span>{esc(zone_lbl)}</span><span style="white-space:nowrap;font-weight:700;">{len(matched)} arter</span></span>'
+            f'<span class="card-kicker lan-card-badge" style="{badge_style}"><span>{esc(zone_lbl)}</span><span style="white-space:nowrap;font-weight:700;">{len(matched)} arter</span></span>'
             f'<h2 style="margin:10px 0 6px;font-size:1.18rem;"><a href="/lan/{c["slug"]}/" style="color:inherit;text-decoration:none;">Svamp {prep} {esc(short)}</a></h2>'
             f'<p style="margin:0;color:var(--muted);font-size:0.88rem;">{esc(calc_lbl)}. Se säsongsfönster, vanliga arter och aktuell SMHI-prognos.</p>'
             f'</div>'
