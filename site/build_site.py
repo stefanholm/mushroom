@@ -5829,6 +5829,16 @@ def species_matches_county(sp: dict, c: dict) -> bool:
 
 
 def build_counties_hub_page(species_list, today_iso: str, media, sp_count: int):
+    def _county_hab_bg(county_obj: dict) -> str:
+        sl = county_obj.get("slug", "")
+        if sl in ("gotland", "kalmar", "skane", "ostergotland", "blekinge"):
+            return "/assets/habitats/hab-adellov.jpg"
+        if sl in ("jamtland", "norrbotten", "vasterbotten", "dalarna"):
+            return "/assets/habitats/hab-tallhed.jpg"
+        if sl in ("vastra-gotaland", "halland", "kronoberg", "jonkoping", "gavleborg", "vasternorrland"):
+            return "/assets/habitats/hab-gran.jpg"
+        return "/assets/habitats/hab-bjork-bland.jpg"
+
     cards = []
     for c in SWEDISH_COUNTIES:
         short = county_short_name(c)
@@ -5836,18 +5846,28 @@ def build_counties_hub_page(species_list, today_iso: str, media, sp_count: int):
         zone_lbl = REGION_LABELS.get(c["zone"], "Sverige")
         calc_lbl = "Kalkinslag finns" if c["calcareous"] else "Främst sur/neutral skogsmark"
         prep = "på" if c.get("slug") == "gotland" or short.lower() == "gotland" else "i"
+        hab_bg = _county_hab_bg(c)
+        card_bg_style = (
+            f"background:linear-gradient(135deg,rgba(13,25,18,0.90) 0%,rgba(18,34,25,0.82) 55%,rgba(13,25,18,0.88) 100%),"
+            f"url('{hab_bg}') center/cover no-repeat;"
+        )
+        badge_style = (
+            "display:inline-flex !important;flex-direction:column !important;align-items:center !important;"
+            "justify-content:center !important;text-align:center !important;gap:4px;line-height:1.25;"
+            "padding:8px 16px !important;min-width:156px;border-radius:14px !important;"
+        )
         cards.append(
-            f'<article class="card" style="display:flex;flex-direction:row;align-items:stretch;justify-content:space-between;gap:12px;">'
-            f'<div style="display:flex;flex-direction:column;justify-content:space-between;gap:12px;min-width:0;flex:1;">'
+            f'<article class="card" style="position:relative;overflow:hidden;display:flex;flex-direction:row;align-items:stretch;justify-content:space-between;gap:14px;{card_bg_style}">'
+            f'<div style="position:relative;z-index:1;display:flex;flex-direction:column;justify-content:space-between;gap:12px;min-width:0;flex:1;">'
             f'<div>'
-            f'<span class="card-kicker" style="display:inline-flex !important;flex-direction:column !important;align-items:center !important;justify-content:center !important;text-align:center !important;gap:2px;line-height:1.2;"><span>{esc(zone_lbl)}</span><span style="white-space:nowrap">{len(matched)} arter</span></span>'
-            f'<h2 style="margin:6px 0 6px;font-size:1.18rem;"><a href="/lan/{c["slug"]}/" style="color:inherit;text-decoration:none;">Svamp {prep} {esc(short)}</a></h2>'
+            f'<span class="card-kicker" style="{badge_style}"><span>{esc(zone_lbl)}</span><span style="white-space:nowrap;font-weight:700;">{len(matched)} arter</span></span>'
+            f'<h2 style="margin:8px 0 6px;font-size:1.18rem;"><a href="/lan/{c["slug"]}/" style="color:inherit;text-decoration:none;">Svamp {prep} {esc(short)}</a></h2>'
             f'<p style="margin:0;color:var(--muted);font-size:0.88rem;">{esc(calc_lbl)}. Se säsongsfönster, vanliga arter och aktuell SMHI-prognos.</p>'
             f'</div>'
             f'<div><a class="btn btn-secondary" href="/lan/{c["slug"]}/">Öppna länsguide →</a></div>'
             f'</div>'
-            f'<a href="/lan/{c["slug"]}/" aria-hidden="true" tabindex="-1" style="flex:0 0 auto;display:flex;align-items:center;justify-content:center;">'
-            f'<img src="/assets/counties/{c["slug"]}.svg?v=3" alt="" loading="lazy" style="height:132px;width:auto;display:block;filter:drop-shadow(0 3px 8px rgba(0,0,0,0.35));">'
+            f'<a href="/lan/{c["slug"]}/" aria-hidden="true" tabindex="-1" style="position:relative;z-index:1;flex:0 0 auto;display:flex;align-items:center;justify-content:center;">'
+            f'<img src="/assets/counties/{c["slug"]}.svg?v=3" alt="" loading="lazy" style="height:132px;width:auto;display:block;filter:drop-shadow(0 3px 8px rgba(0,0,0,0.45));">'
             f'</a>'
             f'</article>'
         )
