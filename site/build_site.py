@@ -1111,15 +1111,37 @@ def build_baskets_page(species_list, packs, today_iso: str, media):
   </div>
 </section>
 """
+    canonical = f"{DOMAIN}/svamp/korgar/"
+    json_ld = [
+        {
+            "@context": "https://schema.org",
+            "@type": "CollectionPage",
+            "name": "Svampkorgar per län och månad – Svampradar",
+            "description": f"Temakorgar med 4–5 svenska svamparter per korg ({pr['basket']} kr engångsköp) anpassade efter län och säsong.",
+            "url": canonical,
+            "inLanguage": "sv-SE",
+            "publisher": {"@type": "Organization", "name": "Naturradar", "url": DOMAIN},
+        },
+        {
+            "@context": "https://schema.org",
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+                {"@type": "ListItem", "position": 1, "name": "Naturradar", "item": f"{DOMAIN}/"},
+                {"@type": "ListItem", "position": 2, "name": "Svampradar", "item": f"{DOMAIN}/svamp/"},
+                {"@type": "ListItem", "position": 3, "name": "Svampkorgar per län", "item": canonical},
+            ],
+        },
+    ]
     return layout_html(
         title="Svampkorgar per län och månad – Svampradar | Naturradar",
         desc=f"Se de fem svamparter med bäst chans i ditt län just nu och välj rätt klippkortskorg ({pr['basket']} kr mot {5 * pr['single']} kr löst) i Svampradar.",
-        canonical=f"{DOMAIN}/svamp/korgar/",
+        canonical=canonical,
         active_slug="svamp",
         body=body,
         today_iso=today_iso,
         media=media,
         sp_count=sp_count,
+        json_ld=json_ld,
         extra_script=baskets_js,
     )
 
@@ -2838,10 +2860,10 @@ def build_phone_mockup(media) -> str:
         </div>
         <div id="nrLockGate" class="nr-lock-gate" role="dialog" aria-modal="true">
           <div class="nr-lock-card">
-            <h4>Demosessionen är slut</h4>
-            <p>Uppdatera sidan om du vill fortsätta utforska den begränsade webbkartan — eller ladda ner <strong>7 dagars gratisversion</strong> i iPhone-appen för full karta och skogs-GPS.</p>
-            <a class="nr-sheet-cta" href="/r/appstore?src=demo-lock">Ladda ner (7 dagar gratis)</a>
-            <button type="button" id="nrLockRefresh" class="nr-lock-refresh">Uppdatera sidan</button>
+            <h4>Redo för hela skogen i fickan?</h4>
+            <p>Webbkartan visar ett smakprov. I <strong>Svampradar för iPhone &amp; Apple Watch</strong> får du alla dolda 10-meterszoner, offlinekarta och skogs-GPS – <strong>testa 7 dagar gratis</strong>.</p>
+            <a class="nr-sheet-cta" href="/r/appstore?src=demo-lock">Öppna 7 dagar gratis i appen</a>
+            <button type="button" id="nrLockRefresh" class="nr-lock-refresh">Fortsätt i webbkartan</button>
           </div>
         </div>
       </div>
@@ -2857,6 +2879,18 @@ def build_phone_mockup(media) -> str:
 LIVE_ACTIVITY_CSS = """
 /* === Skogsnotiser live (naturradar.se) === */
 .rating-bar:not(:has(a:not([hidden]))){display:none;}
+@keyframes nrLivePulse {
+  0% { box-shadow: 0 0 0 0 rgba(74, 173, 112, 0.55); }
+  70% { box-shadow: 0 0 0 9px rgba(74, 173, 112, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(74, 173, 112, 0); }
+}
+.live-dot {
+  animation: nrLivePulse 2.4s ease-out infinite;
+}
+.nr-lock-gate, .nr-sheet {
+  backdrop-filter: blur(7px);
+  -webkit-backdrop-filter: blur(7px);
+}
 
 /* === Steg 2: Korgar (klippkort), uppgraderingsstig & korglandning === */
 .bk-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:18px;}
@@ -3498,6 +3532,8 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media, pac
       </div>
       <div class="hero-micro">
         <span><span class="chk">✓</span>5 gratisarter ingår alltid</span>
+        <span><span class="chk">✓</span>Fungerar offline</span>
+        <span><span class="chk">✓</span>På handleden (Apple Watch)</span>
         <span><span class="chk">✓</span>Inget konto krävs</span>
         <span>Android? <a href="mailto:{SUPPORT_EMAIL}?subject=Bevaka%20Svampradar%20Android">Bevaka lansering</a></span>
       </div>
@@ -3619,68 +3655,6 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media, pac
   </div>
 </section>
 
-{LIVE_ACTIVITY_SECTION_HTML}
-
-<section class="sec sec-photo" id="hur-det-fungerar" aria-labelledby="hur-det-fungerar-heading">
-  {biotop_bg_img}
-  <div class="sec-bg-scrim" aria-hidden="true"></div>
-  <div class="wrap">
-    <div class="sec-head reveal">
-      <h2 id="hur-det-fungerar-heading">Så fungerar Svampradar – 3 steg från satellit till skog</h2>
-      <p>Allt byggs på öppna svenska myndighetsdata. Så här räknar vi.</p>
-    </div>
-    <ol class="grid-3 how-steps">
-      <li id="steg-1" class="card how-step reveal">
-        <div class="how-step-top">
-          <span class="card-kicker">Steg 1</span>
-          <span class="how-step-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>
-          </span>
-        </div>
-        <h3>Nationella skogs- &amp; markdata</h3>
-        <p>Vi kombinerar <strong>SLU Skogskarta</strong> (trädslag, volym och ålder), <strong>Naturvårdsverkets NMD</strong> (10 m marktäcke), <strong>SGU</strong> (jordarter/kalkmark) och <strong>Skogsstyrelsen</strong> (utförda avverkningar) med <strong>Lantmäteriet</strong> och <strong>OpenStreetMap</strong>.</p>
-        <ul class="how-step-tags" aria-label="Datakällor i steg 1">
-          <li>SLU Skogskarta</li>
-          <li>NMD 10 m</li>
-          <li>SGU</li>
-          <li>Skogsstyrelsen</li>
-          <li>Lantmäteriet &amp; OSM</li>
-        </ul>
-      </li>
-      <li id="steg-2" class="card how-step reveal">
-        <div class="how-step-top">
-          <span class="card-kicker">Steg 2</span>
-          <span class="how-step-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/><path d="M12 13v2"/><path d="M8 15v2"/><path d="M16 15v2"/></svg>
-          </span>
-        </div>
-        <h3>Väder &amp; säsong med SMHI</h3>
-        <p><strong>SMHI</strong>-nederbörd, temperatur och graddagar (GDD) vägs mot varje arts egen säsongsprofil. Utanför högsäsong slår du på <em>Habitat-läge</em> för att hitta rätt skog året runt.</p>
-        <ul class="how-step-tags" aria-label="Signaler i steg 2">
-          <li>SMHI-nederbörd</li>
-          <li>Graddagar (GDD)</li>
-          <li>Habitat-läge året runt</li>
-        </ul>
-      </li>
-      <li id="steg-3" class="card how-step reveal">
-        <div class="how-step-top">
-          <span class="card-kicker">Steg 3</span>
-          <span class="how-step-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12Z"/><circle cx="12" cy="10" r="2.5"/></svg>
-          </span>
-        </div>
-        <h3>Tydlig svampkarta i fickan</h3>
-        <p>Öppna kartan i iPhone, se var rätt biotop finns nära dig, markera parkerad bil och spara dina egna fyndställen helt privat i din enhet.</p>
-        <ul class="how-step-tags" aria-label="Funktioner i steg 3">
-          <li>iPhone-karta</li>
-          <li>Parkera-bil-markering</li>
-          <li>100 % privata fyndställen</li>
-        </ul>
-      </li>
-    </ol>
-  </div>
-</section>
-
 <section class="sec" id="apple-watch" aria-labelledby="apple-watch-heading">
   <div class="wrap">
     <div class="grid-2" style="align-items:center;gap:32px;">
@@ -3700,6 +3674,51 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media, pac
         <img src="{media['screens'].get('watch-close', '/assets/screens/watch-close.webp')}" alt="Svampradar på Apple Watch i svensk mossig skog med riktning och 12 meter till kantarellbiotop" loading="lazy" decoding="async" style="width:100%;height:auto;display:block;border-radius:18px;border:1px solid rgba(255,255,255,.12);box-shadow:0 20px 44px rgba(0,0,0,.42);">
       </figure>
     </div>
+  </div>
+</section>
+
+{LIVE_ACTIVITY_SECTION_HTML}
+
+<section class="sec sec-photo" id="hur-det-fungerar" aria-labelledby="hur-det-fungerar-heading">
+  {biotop_bg_img}
+  <div class="sec-bg-scrim" aria-hidden="true"></div>
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <h2 id="hur-det-fungerar-heading">Så fungerar Svampradar – 3 steg från satellit till skog</h2>
+      <p>Öppna svenska myndighetsdata i 10-metersupplösning, rakt ner i fickan. <a href="/metod/">Läs hela metoden →</a></p>
+    </div>
+    <ol class="grid-3 how-steps">
+      <li id="steg-1" class="card how-step reveal">
+        <div class="how-step-top">
+          <span class="card-kicker">Steg 1</span>
+          <span class="how-step-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>
+          </span>
+        </div>
+        <h3>Skog, mark &amp; kalk (10 m)</h3>
+        <p style="margin-bottom:0;"><strong>SLU Skogskarta</strong>, <strong>NMD</strong>, <strong>SGU</strong> och <strong>Skogsstyrelsen</strong> filtrerar fram rätt trädslag, ålder, kalkmark och borttagna hyggen.</p>
+      </li>
+      <li id="steg-2" class="card how-step reveal">
+        <div class="how-step-top">
+          <span class="card-kicker">Steg 2</span>
+          <span class="how-step-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/><path d="M12 13v2"/><path d="M8 15v2"/><path d="M16 15v2"/></svg>
+          </span>
+        </div>
+        <h3>SMHI-regn &amp; graddagar</h3>
+        <p style="margin-bottom:0;">Aktuell <strong>SMHI</strong>-nederbörd och graddagar (GDD) viktas mot varje art – eller slå på <em>Habitat-läge</em> året runt.</p>
+      </li>
+      <li id="steg-3" class="card how-step reveal">
+        <div class="how-step-top">
+          <span class="card-kicker">Steg 3</span>
+          <span class="how-step-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+          </span>
+        </div>
+        <h3>Privat karta &amp; handled</h3>
+        <p style="margin-bottom:0;">Gå direkt på zonen i iPhone eller Apple Watch, markera bilen och spara dina egna fyndställen 100 % privat.</p>
+      </li>
+    </ol>
   </div>
 </section>
 
@@ -5438,59 +5457,142 @@ def build_confusion_pair_page(pair: dict, species_list, today_iso: str, media, s
 
 
 def build_printable_calendar_page(species_list, today_iso: str, media, sp_count: int):
+    cur_month = int(today_iso[5:7])
     rows = []
     for sp in sorted(species_list, key=lambda x: (x["seasonStart"], x["seasonEnd"], x["title"].lower())):
         disp = species_display_title(sp)
-        cells = "".join(
-            f'<td style="text-align:center;padding:5px 4px;border:1px solid rgba(255,255,255,0.12);'
-            f'{"background:rgba(230,184,92,0.34);font-weight:700;" if in_season(sp, m) else "color:var(--muted);opacity:0.45;"}">'
-            f'{"●" if in_season(sp, m) else "·"}</td>'
-            for m in range(1, 13)
+        icon_url = media["icons"].get(sp["id"], "")
+        icon_html = (
+            f'<img src="{icon_url}" width="24" height="24" alt="" loading="lazy" decoding="async" class="cal-sp-icon">'
+            if icon_url else ""
         )
+        sl = sp["safetyLabel"]
+        if "Nybörjar" in sl:
+            badge_cls = "cal-badge-safe"
+        elif "Expert" in sl:
+            badge_cls = "cal-badge-expert"
+        else:
+            badge_cls = "cal-badge-mid"
+
+        cells = []
+        for m in range(1, 13):
+            active = in_season(sp, m)
+            is_now = (m == cur_month)
+            td_cls = "cal-m" + (" is-on" if active else "") + (" is-now" if is_now else "")
+            inner = '<span class="cal-dot" aria-label="I säsong">●</span>' if active else '<span class="cal-off" aria-hidden="true">·</span>'
+            cells.append(f'<td class="{td_cls}">{inner}</td>')
+
         rows.append(
             f'<tr>'
-            f'<td style="padding:6px 8px;border:1px solid rgba(255,255,255,0.12);white-space:nowrap;">'
-            f'<a href="/svamp/{sp["urlSlug"]}/" style="font-weight:600;">{esc(disp)}</a> '
-            f'<span style="font-size:0.78rem;color:var(--muted);">({esc(sp["safetyLabel"])})</span>'
+            f'<td class="cal-sp-cell">'
+            f'<a href="/svamp/{sp["urlSlug"]}/" class="cal-sp-link">{icon_html}<span class="cal-sp-name">{esc(disp)}</span></a>'
+            f'<span class="cal-badge {badge_cls}">{esc(sl)}</span>'
             f'</td>'
-            f'{cells}'
+            f'{"".join(cells)}'
             f'</tr>'
         )
 
     month_headers = "".join(
-        f'<th style="padding:6px 4px;border:1px solid rgba(255,255,255,0.16);text-align:center;width:36px;">{MONTHS_SV[m]}</th>'
+        f'<th scope="col" class="cal-mh{" is-now" if m == cur_month else ""}">{MONTHS_SV[m]}</th>'
         for m in range(1, 13)
     )
 
-    print_css = """
+    cal_css = """
 <style>
+.cal-table-card { overflow-x: auto; padding: 0; border: 1px solid rgba(216,180,98,0.24); background: rgba(13,25,18,0.82); border-radius: 18px; }
+.cal-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.87rem; }
+.cal-table thead th {
+  position: sticky; top: 0; z-index: 2;
+  background: #122219; color: #ebd084; font-weight: 700; font-size: 0.8rem;
+  letter-spacing: 0.02em; text-transform: uppercase;
+  padding: 12px 6px; border-bottom: 1px solid rgba(216,180,98,0.28);
+}
+.cal-table thead th:first-child { text-align: left; padding-left: 16px; }
+.cal-table thead th.is-now { background: rgba(216,180,98,0.22); color: #fff6dc; }
+.cal-table tbody tr { transition: background 0.14s ease; }
+.cal-table tbody tr:nth-child(even) { background: rgba(255,255,255,0.022); }
+.cal-table tbody tr:hover { background: rgba(216,180,98,0.09); }
+.cal-table tbody td { border-bottom: 1px solid rgba(255,255,255,0.06); }
+.cal-sp-cell { padding: 8px 12px 8px 14px; white-space: nowrap; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.cal-sp-link {
+  display: inline-flex; align-items: center; gap: 9px;
+  text-decoration: none; color: #f6f4ec; font-weight: 600;
+  padding: 3px 10px 3px 4px; border-radius: 999px;
+  background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08);
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease, transform 0.15s ease;
+}
+.cal-sp-link:hover {
+  color: #ebd084; background: rgba(216,180,98,0.14);
+  border-color: rgba(216,180,98,0.48); transform: translateY(-1px);
+}
+.cal-sp-icon { width: 24px; height: 24px; object-fit: contain; flex: 0 0 24px; filter: drop-shadow(0 2px 3px rgba(0,0,0,0.45)); }
+.cal-badge {
+  font-size: 0.72rem; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+  letter-spacing: 0.01em; white-space: nowrap;
+}
+.cal-badge-safe { background: rgba(74,173,112,0.16); color: #8fe3ad; border: 1px solid rgba(74,173,112,0.34); }
+.cal-badge-mid { background: rgba(216,180,98,0.15); color: #ebd084; border: 1px solid rgba(216,180,98,0.34); }
+.cal-badge-expert { background: rgba(214,122,76,0.16); color: #f2b18d; border: 1px solid rgba(214,122,76,0.34); }
+.cal-mh { text-align: center; width: 42px; }
+.cal-m { text-align: center; padding: 6px 3px; width: 42px; }
+.cal-m.is-now { background: rgba(216,180,98,0.08); }
+.cal-m.is-on { background: rgba(216,180,98,0.16); }
+.cal-m.is-on.is-now { background: rgba(216,180,98,0.28); }
+.cal-dot {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; border-radius: 999px;
+  background: linear-gradient(135deg, #e5c675, #b88e3d);
+  color: #0d1912; font-size: 0.72rem; line-height: 1;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+}
+.cal-off { color: rgba(255,255,255,0.22); font-size: 0.9rem; }
+.widget-preview-wrap {
+  margin-top: 18px; padding: 12px 14px 14px;
+  border-radius: 18px; background: rgba(13,25,18,0.68);
+  border: 1px solid rgba(216,180,98,0.24);
+}
+.widget-preview-head {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 0.82rem; color: #ebd084; font-weight: 600; margin-bottom: 10px;
+}
+.widget-preview-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: #4aad70;
+  box-shadow: 0 0 0 3px rgba(74,173,112,0.22);
+}
+.widget-preview-frame {
+  display: block; width: 100%; height: 230px;
+  border: 0 !important; outline: none; border-radius: 16px;
+  overflow: hidden; background: transparent;
+}
 @media print {
-  header, nav, footer, .no-print, .crumb { display: none !important; }
-  body, main, .sec, .card { background: #ffffff !important; color: #111111 !important; box-shadow: none !important; border: none !important; padding: 0 !important; margin: 0 !important; }
-  a { color: #111111 !important; text-decoration: none !important; }
-  table { font-size: 8.5pt !important; border-collapse: collapse !important; width: 100% !important; }
-  th, td { border: 1px solid #888888 !important; padding: 3px 4px !important; color: #111111 !important; }
+  header, nav, footer, .no-print, .crumb, .cal-sp-icon { display: none !important; }
+  body, main, .sec, .card, .cal-table-card { background: #ffffff !important; color: #111111 !important; box-shadow: none !important; border: none !important; padding: 0 !important; margin: 0 !important; }
+  a, .cal-sp-link { color: #111111 !important; text-decoration: none !important; background: none !important; border: none !important; padding: 0 !important; }
+  .cal-badge { background: none !important; border: none !important; color: #444 !important; padding: 0 !important; }
+  .cal-table { font-size: 8.5pt !important; border-collapse: collapse !important; width: 100% !important; }
+  .cal-table th, .cal-table td { border: 1px solid #888888 !important; padding: 3px 4px !important; color: #111111 !important; background: #ffffff !important; }
+  .cal-dot { background: #222222 !important; color: #222222 !important; width: 8px; height: 8px; box-shadow: none !important; }
 }
 </style>"""
 
-    body = f"""{print_css}
+    body = f"""{cal_css}
 <section class="sec sec-organic-bg" style="--sec-bg:url('/assets/bg/bg-download.jpg')">
-  <div class="wrap" style="max-width:1100px;">
+  <div class="wrap" style="max-width:1120px;">
     <div class="crumb"><a href="/">Naturradar</a> / <a href="/svamp/">Svampradar</a> / Säsongskalender (utskrift &amp; PDF)</div>
     <div style="display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:18px;">
       <div>
         <span class="card-kicker">Utskriftsvänlig översikt · Alla {sp_count} arter</span>
-        <h1 style="margin:6px 0 8px;">Svensk svampsäsongskalender ({today_iso[:4]})</h1>
-        <p style="color:var(--muted);margin:0;max-width:680px;line-height:1.55;">Komplett månadskalender över samtliga {sp_count} svamparter i Svampradar. Perfekt att skriva ut eller spara som PDF inför skogsturen, svampkursen eller föreningsträffen.</p>
+        <h1 style="margin:6px 0 8px;">Svensk svampsäsongskalender</h1>
+        <p style="color:var(--muted);margin:0;max-width:680px;line-height:1.55;">Komplett månadskalender över samtliga {sp_count} svamparter i Svampradar. Klicka på valfri art för kännetecken och växtmiljö, eller skriv ut som PDF inför skogsturen.</p>
       </div>
       <button type="button" class="btn btn-primary no-print" onclick="window.print()">Skriv ut / Spara som PDF</button>
     </div>
 
-    <div class="card" style="overflow-x:auto;padding:12px;">
-      <table style="width:100%;border-collapse:collapse;font-size:0.86rem;">
+    <div class="card cal-table-card">
+      <table class="cal-table">
         <thead>
           <tr>
-            <th style="padding:6px 8px;border:1px solid rgba(255,255,255,0.16);text-align:left;">Svampart &amp; säkerhetsklass</th>
+            <th scope="col">Svampart &amp; säkerhetsklass</th>
             {month_headers}
           </tr>
         </thead>
@@ -5506,12 +5608,12 @@ def build_printable_calendar_page(species_list, today_iso: str, media, sp_count:
       <p style="color:var(--muted);margin:0 0 12px;">Driver du en blogg, friluftssida eller svampförening? Klistra in vår lätta säsongswidget gratis – den uppdateras automatiskt varje månad.</p>
       <pre class="code-box">{esc(_render_calendar_embed_code())}</pre>
       <button type="button" class="btn btn-primary" data-copy="{esc(_render_calendar_embed_code())}" style="padding:10px 18px;font-size:0.9rem;">Kopiera inbäddningskod</button>
-      <div class="widget-preview-wrap" style="margin-top:16px;">
+      <div class="widget-preview-wrap">
         <div class="widget-preview-head">
-          <span class="widget-preview-dot"></span>
+          <span class="widget-preview-dot" aria-hidden="true"></span>
           <span>Förhandsvisning – så ser kalendern ut på din sida</span>
         </div>
-        <iframe src="/widget/sasong.html" width="100%" height="236" title="Live-exempel på Naturradars svampkalender" class="widget-preview-frame" loading="lazy"></iframe>
+        <iframe src="/widget/sasong.html" width="100%" height="230" frameborder="0" scrolling="no" title="Live-exempel på Naturradars svampkalender" class="widget-preview-frame" style="border:0;border-radius:16px;display:block;overflow:hidden;" loading="lazy"></iframe>
       </div>
     </div>
   </div>
@@ -5531,7 +5633,7 @@ def build_printable_calendar_page(species_list, today_iso: str, media, sp_count:
         }
     ]
     return layout_html(
-        title=f"Svampsäsongskalender {today_iso[:4]} – utskriftsvänlig tabell för {sp_count} arter | Naturradar",
+        title=f"Svensk svampsäsongskalender – utskriftsvänlig tabell för {sp_count} arter | Naturradar",
         desc=f"Utskriftsvänlig säsongskalender och PDF-översikt över alla {sp_count} svenska svamparter i Svampradar månad för månad.",
         canonical=canonical,
         active_slug="svamp",
