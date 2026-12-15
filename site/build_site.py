@@ -693,7 +693,7 @@ def _basket_card_html(pk, sp_by_id, media, month: int, src_prefix: str = "korg-h
     return f"""<article class="card bk-card reveal">
   <div class="bk-top">
     <span class="card-kicker">{esc(season_kicker)}</span>
-    <span class="bk-save-pill">Spara {pk['savingsSek']} kr</span>
+    <span class="bk-save-pill"><span class="bk-save-lbl">Spara</span><span class="bk-save-amt">{pk['savingsSek']} kr</span></span>
   </div>
   <h3 class="bk-title">{esc(pk['shortTitle'])}</h3>
   <p class="bk-sub">{esc(pk['shortNum'])} · Klippkort med {len(sps)} permanenta arter</p>
@@ -864,7 +864,7 @@ def build_baskets_page(species_list, packs, today_iso: str, media):
         recBox.innerHTML = `
           <div class="bk-top">
             <span class="card-kicker">Bäst korg för ${{esc(county.name)}} i ${{esc(mName)}}</span>
-            <span class="bk-save-pill">Spara ${{bestPack.savingsSek}} kr</span>
+            <span class="bk-save-pill"><span class="bk-save-lbl">Spara</span><span class="bk-save-amt">${{bestPack.savingsSek}} kr</span></span>
           </div>
           <h3 style="margin:6px 0 4px;">${{esc(bestPack.shortTitle)}}</h3>
           <p style="margin:0 0 12px;color:var(--muted);">${{esc(bestPack.shortNum)}} · ${{inNowCnt}} av ${{sps.length}} arter i säsong nu · <strong>${{bestPack.priceSek}} kr</strong> engångsköp (i stället för ${{bestPack.loosePriceSek}} kr löst).</p>
@@ -885,7 +885,7 @@ def build_baskets_page(species_list, packs, today_iso: str, media):
           return `<article class="card bk-card">
             <div class="bk-top">
               <span class="card-kicker">${{cnt > 0 ? (cnt + ' av ' + sps.length + ' arter i säsong i ' + mName) : ('Redo för säsong · ' + sps.length + ' arter')}}</span>
-              <span class="bk-save-pill">Spara ${{pk.savingsSek}} kr</span>
+              <span class="bk-save-pill"><span class="bk-save-lbl">Spara</span><span class="bk-save-amt">${{pk.savingsSek}} kr</span></span>
             </div>
             <h3 class="bk-title">${{esc(pk.shortTitle)}}</h3>
             <p class="bk-sub">${{esc(pk.shortNum)}} · Klippkort med ${{sps.length}} permanenta arter</p>
@@ -911,7 +911,7 @@ def build_baskets_page(species_list, packs, today_iso: str, media):
 """
 
     body = f"""
-<section class="sec">
+<section class="sec sec-organic-bg" style="--sec-bg:url('/assets/bg/bg-community.jpg')">
   <div class="wrap">
     <div class="crumb"><a href="/">Naturradar</a> / <a href="/svamp/">Svampradar</a> / Svampkorgar per län &amp; månad</div>
     <div class="sec-head">
@@ -939,7 +939,7 @@ def build_baskets_page(species_list, packs, today_iso: str, media):
     <div class="card bk-rec-card" id="korgRecommendedBox" style="margin-bottom:40px;border:1px solid rgba(243,196,107,0.45);">
       <div class="bk-top">
         <span class="card-kicker">Rekommenderad korg just nu</span>
-        <span class="bk-save-pill">Spara {best_pack['savingsSek']} kr</span>
+        <span class="bk-save-pill"><span class="bk-save-lbl">Spara</span><span class="bk-save-amt">{best_pack['savingsSek']} kr</span></span>
       </div>
       <h3 style="margin:6px 0 4px;">{esc(best_pack['shortTitle'])}</h3>
       <p style="margin:0 0 12px;color:var(--muted);">{esc(best_pack['shortNum'])} · {best_pack['priceSek']} kr engångsköp (i stället för {best_pack['loosePriceSek']} kr löst).</p>
@@ -1820,7 +1820,7 @@ LANDING_JS = """
       return `<article class="card bk-card">
         <div class="bk-top">
           <span class="card-kicker">${escBk(kicker)}</span>
-          <span class="bk-save-pill">Spara ${pk.savingsSek} kr</span>
+          <span class="bk-save-pill"><span class="bk-save-lbl">Spara</span><span class="bk-save-amt">${pk.savingsSek} kr</span></span>
         </div>
         <h3 class="bk-title">${escBk(pk.shortTitle)}</h3>
         <p class="bk-sub">${escBk(pk.shortNum)} · Klippkort med ${sps.length} permanenta arter</p>
@@ -1899,10 +1899,10 @@ LANDING_JS = """
   }
 
   function baselineWeekendScore(county, month){
-    const byMonth = {1:3, 2:3, 3:4, 4:5, 5:6, 6:6, 7:7, 8:8, 9:9, 10:8, 11:5, 12:4};
-    let sc = byMonth[month] || 6;
-    if (county.zone === 'south' && (month === 11 || month === 4)) sc = Math.min(9, sc + 1);
-    if (county.zone === 'subalpine' && (month === 11 || month === 12 || month === 1)) sc = Math.max(2, sc - 1);
+    const byMonth = {1:1, 2:1, 3:1, 4:3, 5:4, 6:5, 7:7, 8:8, 9:9, 10:7, 11:3, 12:1};
+    let sc = byMonth[month] ?? 1;
+    if (county.zone === 'south' && (month === 12 || month === 3 || month === 4 || month === 11)) sc = Math.min(9, sc + 1);
+    if (county.zone === 'subalpine' && (month === 11 || month === 12 || month === 1 || month === 2)) sc = 1;
     return sc;
   }
 
@@ -1924,12 +1924,21 @@ LANDING_JS = """
     if (wxKorgLink) wxKorgLink.href = '/svamp/korgar/?lan=' + encodeURIComponent(county.slug);
 
     const applyWx = (score, desc, sourceLbl) => {
-      const txt = 'Svampprognos denna helg: ' + score + '/10 i ' + county.name;
+      const isWinter = score <= 2;
+      const txt = isWinter
+        ? 'Vinterläge i ' + county.name
+        : 'Svampprognos denna helg: ' + score + '/10 i ' + county.name;
       if (wxTitle) wxTitle.textContent = txt;
-      if (wxScoreNum) wxScoreNum.textContent = score + '/10';
+      if (wxScoreNum) {
+        wxScoreNum.textContent = isWinter ? 'Vinterläge' : (score + '/10');
+        wxScoreNum.style.color = isWinter ? '#F3C46B' : (score <= 5 ? '#F3C46B' : '#7CE3A5');
+        wxScoreNum.style.fontSize = isWinter ? '1.75rem' : '';
+      }
       if (wxScoreDesc) wxScoreDesc.textContent = desc;
-      if (wxSourceTag) wxSourceTag.textContent = sourceLbl;
-      if (wxTip) wxTip.textContent = 'Dela prognosen med svampkompisarna eller se vilka fem arter som har bäst chans i ' + county.name + '.';
+      if (wxSourceTag) wxSourceTag.textContent = isWinter ? 'Vintersäsong' : sourceLbl;
+      if (wxTip) wxTip.textContent = isWinter
+        ? 'Reka nya skogar med Habitat-läge i appen inför våren, eller se vilka arter som går vid milt väder i ' + county.name + '.'
+        : 'Dela prognosen med svampkompisarna eller se vilka fem arter som har bäst chans i ' + county.name + '.';
       if (wxShareBtn) {
         wxShareBtn.dataset.shareText = txt + ' – se arterna i säsong på https://naturradar.se/svamp/korgar/?lan=' + county.slug;
       }
@@ -1939,7 +1948,9 @@ LANDING_JS = """
       baseScore,
       baseScore >= 7
         ? 'Bra förutsättningar i fuktiga skogspartier – kolla 14-dagarsregnet i appen innan du går ut.'
-        : 'Säsongsmodell för ' + monthsFull[m] + ' – slå på Habitat-läge i appen för att hitta rätt skog året runt.',
+        : (baseScore <= 2
+            ? 'Ostronmussling, vinterskivling och frostvaxskivling är det som går vid milt väder och barmark.'
+            : 'Säsongsmodell för ' + monthsFull[m] + ' – slå på Habitat-läge i appen för att hitta rätt skog året runt.'),
       'Säsongsmodell'
     );
 
@@ -2699,6 +2710,31 @@ LIVE_ACTIVITY_CSS = """
 .sp-pulse-box h3{margin:0 0 4px;font-size:.92rem;}
 .sp-pulse-box p{margin:0;font-size:.86rem;color:var(--muted);line-height:1.45;}
 
+/* === Organiska PNG-badges & skogs-backdrops === */
+.sec-organic-bg{position:relative;overflow:hidden;background-size:cover;background-position:center;background-image:linear-gradient(180deg,rgba(10,18,13,0.84) 0%,rgba(10,18,13,0.74) 50%,rgba(10,18,13,0.90) 100%),var(--sec-bg);}
+.sec-organic-bg > .wrap{position:relative;z-index:1;}
+.bk-card{padding-top:22px;background:linear-gradient(180deg,rgba(14,25,18,0.88),rgba(10,18,13,0.94));border:1px solid rgba(243,196,107,0.22);overflow:visible;}
+.bk-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:46px;}
+.bk-top{display:flex;flex-direction:column;align-items:center;gap:6px;}
+html body .bk-card .card-kicker,html body .bk-rec-card .card-kicker{width:100% !important;min-height:62px !important;background:transparent url('/assets/badges/badge-season.png?v=4') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;box-shadow:none !important;padding:14px 44px !important;color:#F7DA96 !important;font-size:.68rem !important;font-weight:700 !important;letter-spacing:.05em;text-shadow:0 1px 3px rgba(0,0,0,0.95);display:flex !important;align-items:center !important;justify-content:center !important;text-align:center;line-height:1.2;}
+html body .bk-save-pill{background:transparent url('/assets/badges/badge-save.png?v=4') center/152% auto no-repeat !important;border:none !important;border-radius:0 !important;width:112px;height:112px;padding:0 14px;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;text-align:center;line-height:1.05;flex:0 0 auto;filter:drop-shadow(0 6px 14px rgba(0,0,0,0.5));}
+.bk-save-lbl{font-size:.62rem;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:rgba(255,253,248,0.88);text-shadow:0 1px 2px rgba(0,0,0,0.9);}
+.bk-save-amt{font-size:1.08rem;font-weight:800;color:#F3C46B;text-shadow:0 1px 3px rgba(0,0,0,0.95);letter-spacing:-.02em;}
+.bk-price-row{display:flex;align-items:center;gap:12px;margin:6px 0 8px;}
+.bk-price-now{background-color:transparent !important;background-image:url('/assets/badges/badge-price.png?v=3') !important;background-position:center !important;background-size:100% 100% !important;background-repeat:no-repeat !important;padding:12px 30px;font-size:1.28rem;font-weight:800;color:#141C16 !important;text-shadow:0 1px 0 rgba(255,244,205,0.5);display:inline-flex;align-items:center;justify-content:center;filter:drop-shadow(0 4px 10px rgba(0,0,0,0.4));}
+.sp-opt .bk-save-pill{width:64px;height:64px;font-size:.66rem;}
+
+/* === Globala organiska PNG-knappar, rubrikplaketter & status-pills === */
+html body .btn.btn-primary{background:transparent url('/assets/badges/btn-primary.png?v=5') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;box-shadow:none !important;color:#141C16 !important;font-weight:800 !important;text-shadow:0 1px 0 rgba(255,244,205,0.45);padding:14px 30px !important;min-height:52px;filter:drop-shadow(0 6px 14px rgba(0,0,0,0.42));transition:transform .16s ease,filter .16s ease !important;}
+html body .btn.btn-primary:hover{transform:translateY(-1.5px);filter:brightness(1.06) drop-shadow(0 9px 18px rgba(0,0,0,0.52));}
+html body .btn.btn-ghost{background:transparent url('/assets/badges/btn-ghost.png?v=5') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;box-shadow:none !important;color:#F7DA96 !important;font-weight:700 !important;text-shadow:0 1px 2px rgba(0,0,0,0.9);padding:14px 32px !important;min-height:52px;filter:drop-shadow(0 5px 12px rgba(0,0,0,0.38));transition:transform .16s ease,filter .16s ease !important;}
+html body .btn.btn-ghost:hover{transform:translateY(-1.5px);color:#FFFDF8 !important;filter:brightness(1.1) drop-shadow(0 8px 16px rgba(0,0,0,0.5));}
+html body .card-kicker{background:transparent url('/assets/badges/badge-kicker.png?v=5') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;box-shadow:none !important;padding:9px 26px !important;color:#F7DA96 !important;text-shadow:0 1px 2px rgba(0,0,0,0.9);display:inline-flex !important;align-items:center;justify-content:center;letter-spacing:.06em;}
+html body .wx-status-pill,html body .live-proof-pill{background:transparent url('/assets/badges/badge-pill.png?v=5') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;padding:8px 22px !important;color:#FFFDF8 !important;font-size:.78rem;font-weight:700;text-shadow:0 1px 2px rgba(0,0,0,0.9);display:inline-flex;align-items:center;justify-content:center;filter:drop-shadow(0 4px 8px rgba(0,0,0,0.38));}
+html body .sp-tags .tag.free{background:transparent url('/assets/badges/badge-pill.png?v=5') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;padding:6px 16px !important;color:#FFFDF8 !important;text-shadow:0 1px 2px rgba(0,0,0,0.9);}
+
+
+
 
 .act-stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin:0 0 18px; }
 .act-stat { background:rgba(255,253,248,0.05); border:1px solid rgba(217,164,65,0.28); border-radius:14px; padding:14px 16px; }
@@ -2765,6 +2801,130 @@ section#priser.sec-alt{background:linear-gradient(180deg,rgba(10,20,14,0.36),rgb
 from pathlib import Path as _P
 _tp = _P(__file__).parent / "assets" / "theme-pro.css"
 if _tp.exists(): LIVE_ACTIVITY_CSS += "\n" + _tp.read_text("utf-8")
+LIVE_ACTIVITY_CSS += """
+/* === Final UI Polish v6 (efter theme-pro.css) === */
+html body .sec .btn-ghost,
+html body .sec .btn-secondary,
+html body a.btn-ghost,
+html body button.btn-ghost,
+html body .btn-ghost {
+  background: transparent url('/assets/badges/btn-ghost.png?v=7') center/100% 100% no-repeat !important;
+  border: none !important;
+  outline: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  color: #F7DA96 !important;
+  font-weight: 700 !important;
+  text-decoration: none !important;
+  text-shadow: 0 1px 2px rgba(0,0,0,0.9);
+  padding: 14px 34px !important;
+  min-height: 52px;
+  filter: drop-shadow(0 5px 12px rgba(0,0,0,0.4));
+  transition: transform .2s ease, filter .2s ease, color .2s ease !important;
+}
+html body .sec .btn-ghost:hover,
+html body .sec .btn-secondary:hover,
+html body a.btn-ghost:hover,
+html body button.btn-ghost:hover,
+html body .btn-ghost:hover {
+  background: transparent url('/assets/badges/btn-ghost.png?v=7') center/100% 100% no-repeat !important;
+  border: none !important;
+  transform: translateY(-1.5px);
+  color: #FFFDF8 !important;
+  filter: brightness(1.12) drop-shadow(0 8px 16px rgba(0,0,0,0.52));
+}
+
+html body #familjen .card-kicker,
+html body .sec .card-kicker,
+html body .card .card-kicker,
+html body .card-kicker {
+  background: transparent url('/assets/badges/badge-kicker.png?v=7') center/100% 100% no-repeat !important;
+  border: none !important;
+  outline: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding: 10px 28px !important;
+  min-height: 36px;
+  color: #F7DA96 !important;
+  font-size: .72rem !important;
+  font-weight: 700 !important;
+  letter-spacing: .07em !important;
+  text-shadow: 0 1px 2px rgba(0,0,0,0.92);
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  filter: drop-shadow(0 3px 8px rgba(0,0,0,0.35));
+}
+
+html body .family-tabs a.active {
+  background: transparent url('/assets/badges/btn-primary.png?v=7') center/100% 100% no-repeat !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  color: #141C16 !important;
+  padding: 8px 22px !important;
+  filter: drop-shadow(0 4px 10px rgba(0,0,0,0.45));
+}
+html body .price-card.featured .card-kicker {
+  background: transparent url('/assets/badges/btn-primary.png?v=6') center/100% 100% no-repeat !important;
+  color: #141C16 !important;
+  text-shadow: 0 1px 0 rgba(255,244,205,0.45);
+}
+
+/* === Modern sidfot (bort med 90-talsunderstrykning & hårt färgbyte) === */
+html body .site-footer {
+  background: linear-gradient(180deg, rgba(10,18,13,0.96) 0%, #070E0A 100%) !important;
+  border-top: 1px solid rgba(243,196,107,0.22) !important;
+  padding-top: 48px !important;
+  color: rgba(236,240,234,0.72) !important;
+}
+html body .site-footer strong {
+  color: #F7DA96 !important;
+  font-size: .78rem !important;
+  text-transform: uppercase;
+  letter-spacing: .12em;
+  display: inline-block;
+  margin-bottom: 6px;
+}
+html body .site-footer ul {
+  gap: 8px !important;
+}
+html body .site-footer a {
+  color: rgba(238,242,236,0.78) !important;
+  text-decoration: none !important;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 0;
+  transition: color .22s ease, transform .22s ease !important;
+}
+html body .site-footer a::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 1px;
+  background: linear-gradient(90deg, #F3C46B, rgba(243,196,107,0.15));
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform .24s cubic-bezier(.22,.61,.36,1);
+}
+html body .site-footer a:hover {
+  color: #F7DA96 !important;
+  transform: translateX(3px);
+}
+html body .site-footer a:hover::after {
+  transform: scaleX(1);
+}
+html body .site-footer .footer-bottom {
+  margin-top: 32px !important;
+  padding-top: 18px !important;
+  border-top: 1px solid rgba(255,255,255,0.08) !important;
+  font-size: .82rem !important;
+  color: rgba(236,240,234,0.52) !important;
+}
+"""
 
 LIVE_ACTIVITY_SECTION_HTML = """
 <section class="sec" id="skogsnotiser" aria-labelledby="skogsnotiser-heading">
@@ -2863,8 +3023,7 @@ LIVE_ACTIVITY_SECTION_HTML = """
     grid._cardsHtml = cardsHtml;
     grid.innerHTML = grid.classList.contains("is-collapsed") ? "" : cardsHtml;
     if (tk) {
-      const cloneHtml = cardsHtml.replace(/<a class="act-card"/g, '<a class="act-card" aria-hidden="true" tabindex="-1"');
-      tk.innerHTML = cardsHtml + '<div class="act-ticker-dup" aria-hidden="true" style="display:contents">' + cloneHtml + '</div>';
+      tk.innerHTML = cardsHtml;
     }
     if (btn) {
       btn.dataset.cnt = String(filtered.length);
@@ -3208,7 +3367,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media, pac
   </div>
 </section>
 
-<section class="sec" id="korgar-i-sasong" aria-labelledby="korgar-sasong-heading">
+<section class="sec sec-organic-bg" id="korgar-i-sasong" aria-labelledby="korgar-sasong-heading" style="--sec-bg:url('/assets/bg/bg-features.jpg')">
   <div class="wrap">
     <div class="sec-head reveal">
       <h2 id="korgar-sasong-heading">Korgar i säsong nu (<span id="homeBasketsMonth">{MONTHS_FULL_SV[now_m]}</span>)</h2>
@@ -3222,7 +3381,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media, pac
 </section>
 
 
-<section class="sec sec-alt" id="svampvader" aria-labelledby="svampvader-heading">
+<section class="sec sec-organic-bg" id="svampvader" aria-labelledby="svampvader-heading" style="--sec-bg:url('/assets/bg/bg-geodata.jpg')">
   <div class="wrap">
     <div class="sec-head reveal">
       <h2 id="svampvader-heading">Svampväder &amp; säsongspåminnelse för ditt län</h2>
@@ -3232,7 +3391,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media, pac
       <article class="card wx-card reveal" id="wxShareCard">
         <div class="bk-top">
           <span class="card-kicker">Svampväder denna helg</span>
-          <span class="bk-save-pill" id="wxSourceTag">SMHI + säsong</span>
+          <span class="wx-status-pill" id="wxSourceTag">SMHI + säsong</span>
         </div>
         <h3 id="wxTitle" style="margin:2px 0 0;">Svampprognos denna helg: –/10 i Uppsala län</h3>
         <div class="wx-score-row">
@@ -3819,7 +3978,7 @@ def build_species_page(sp, all_species, today_iso: str, media):
             f'<p class="sp-opt-note">Engångsköp i appen – {esc(disp_lower)} blir din permanent.{klassiker_extra}</p>'
             f'</div>'
             f'<div class="sp-opt is-best">'
-            f'<div class="sp-opt-head"><span>Finns i {esc(sp["packShortTitle"])}</span><span class="bk-save-pill">Sparar {sp["packSavings"]} kr</span></div>'
+            f'<div class="sp-opt-head"><span>Finns i {esc(sp["packShortTitle"])}</span><span class="bk-save-pill"><span class="bk-save-lbl">Spara</span><span class="bk-save-amt">{sp["packSavings"]} kr</span></span></div>'
             f'<p class="sp-opt-note"><strong>{sp["packPrice"]} kr</strong> för {len(sp["packSpeciesIds"])} permanenta arter (i stället för {sp["packLoosePrice"]} kr löst). Du får även:</p>'
             f'<div class="bk-chips" style="margin:8px 0 0;">{sib_chips}</div>'
             f'</div>'
@@ -4624,6 +4783,9 @@ def main():
     os.makedirs(DIST_DIR, exist_ok=True)
 
     media = build_media_assets(species_list)
+    _badges_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "badges")
+    if os.path.isdir(_badges_src):
+        shutil.copytree(_badges_src, os.path.join(DIST_DIR, "assets", "badges"), dirs_exist_ok=True)
     media["photos"] = build_cc_photos(species_list)
     for sp in species_list:
         sp["iconUrl"] = media["icons"].get(sp["id"], "")
@@ -4662,6 +4824,26 @@ def main():
     }
     write_file(".well-known/apple-app-site-association", json.dumps(aasa, indent=2))
 
+    write_file("404.html", layout_html(
+        today_iso=today_iso, media=media, sp_count=sp_count,
+        title="Sidan hittades inte (404) – Naturradar",
+        desc="Sidan du letade efter finns inte på Naturradar. Utforska alla 55 svenska svamparter eller svampkorgar per län.",
+        canonical="https://naturradar.se/404.html",
+        active_slug="svamp",
+        body="""
+<section class="sec sec-organic-bg" style="--sec-bg:url('/assets/bg/bg-features.jpg')">
+  <div class="wrap" style="text-align:center;padding:64px 0 72px;">
+    <span class="card-kicker">404 · SIDAN HITTADES INTE</span>
+    <h1 style="margin:18px 0 12px;">Den här stigen tar slut här</h1>
+    <p style="max-width:520px;margin:0 auto 28px;color:var(--muted);">Sidan du sökte finns inte eller har flyttats. Hoppa direkt till svampkartan, alla 55 arter eller månadens korgar.</p>
+    <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
+      <a class="btn btn-primary" href="/">Till startsidan</a>
+      <a class="btn btn-ghost" href="/svamp/korgar/">Svampkorgar per län →</a>
+    </div>
+  </div>
+</section>
+""",
+    ))
     write_file("_redirects", f"""/r/appstore      {APP_STORE_URL} 302
 /r/appstore/*    {APP_STORE_URL} 302
 /r/support       /support/ 302
