@@ -1207,16 +1207,19 @@ a:hover { color: var(--forest); }
   gap: 14px; min-height: 66px; flex-wrap: wrap; padding: 8px 0;
 }
 .brand {
-  display: inline-flex; align-items: center; gap: 11px;
+  display: inline-flex; align-items: center; gap: 14px;
   color: #FFFDF8; text-decoration: none; font-weight: 700; font-size: 1.06rem; letter-spacing: 0.01em;
-  padding: 4px 10px 4px 4px; border-radius: 14px;
-  transition: color 0.18s ease, background 0.18s ease, transform 0.18s ease;
-}
-.brand:hover, .brand:focus-visible {
-  color: #ebd084; background: rgba(216, 180, 98, 0.10);
+  padding: 3px 2px; border-radius: 14px;
+  transition: color 0.18s ease, transform 0.18s ease;
 }
 .brand-text {
   display: flex; flex-direction: column; line-height: 1.15;
+  padding: 5px 12px; border-radius: 12px;
+  transition: color 0.18s ease, background 0.18s ease, transform 0.18s ease;
+}
+.brand:hover .brand-text, .brand:focus-visible .brand-text {
+  color: #ebd084; background: rgba(216, 180, 98, 0.11);
+  transform: translateX(3px);
 }
 .brand-name {
   color: inherit; font-weight: 700;
@@ -3074,6 +3077,17 @@ html body .btn-ghost {
   min-height: 52px;
   filter: drop-shadow(0 5px 12px rgba(0,0,0,0.4));
   transition: transform .2s ease, filter .2s ease, color .2s ease !important;
+}
+html body .sec .btn-secondary {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 6px !important;
+  white-space: nowrap !important;
+  padding: 12px 18px !important;
+  min-height: 46px !important;
+  font-size: 0.9rem !important;
+  text-align: center !important;
 }
 html body .sec .btn-ghost:hover,
 html body .sec .btn-secondary:hover,
