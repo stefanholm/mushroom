@@ -387,8 +387,9 @@ def build_media_assets(species_list):
         src = find_asset(SCREENS_SRC_DIR, stem)
         if src:
             dst = os.path.join(out_screens, f"{stem}.webp")
-            run_quiet(["cwebp", "-quiet", "-q", "85", "-resize", width, "0", src, "-o", dst])
-            screen_urls[stem] = f"/assets/screens/{stem}.webp"
+            run_quiet(["cwebp", "-quiet", "-q", "82", "-resize", width, "0", src, "-o", dst])
+            digest = hashlib.md5(open(dst, "rb").read()).hexdigest()[:8]
+            screen_urls[stem] = f"/assets/screens/{stem}.webp?v={digest}"
 
     # 5. Kopiera statiska bakgrunder, biotopbilder och badges till dist/assets/
     for _sub in ("bg", "habitats", "badges", "baskets", "counties"):
