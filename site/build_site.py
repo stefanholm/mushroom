@@ -1209,10 +1209,32 @@ a:hover { color: var(--forest); }
 .brand {
   display: inline-flex; align-items: center; gap: 11px;
   color: #FFFDF8; text-decoration: none; font-weight: 700; font-size: 1.06rem; letter-spacing: 0.01em;
+  padding: 4px 10px 4px 4px; border-radius: 14px;
+  transition: color 0.18s ease, background 0.18s ease, transform 0.18s ease;
+}
+.brand:hover, .brand:focus-visible {
+  color: #ebd084; background: rgba(216, 180, 98, 0.10);
+}
+.brand-text {
+  display: flex; flex-direction: column; line-height: 1.15;
+}
+.brand-name {
+  color: inherit; font-weight: 700;
+}
+.brand-sub {
+  color: #C6D4CA; font-size: 0.74rem; font-weight: 600; letter-spacing: 0.02em;
+  transition: color 0.18s ease;
+}
+.brand:hover .brand-sub, .brand:focus-visible .brand-sub {
+  color: #ebd084;
 }
 .brand-img {
   width: 34px; height: 34px; border-radius: 9px; object-fit: cover;
   border: 1.5px solid rgba(230, 184, 92, 0.55); box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+  transition: border-color 0.18s ease, transform 0.18s ease;
+}
+.brand:hover .brand-img, .brand:focus-visible .brand-img {
+  border-color: #ebd084; transform: scale(1.03);
 }
 .family-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
 .family-tab {
