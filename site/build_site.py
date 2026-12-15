@@ -5847,21 +5847,25 @@ def build_counties_hub_page(species_list, today_iso: str, media, sp_count: int):
         calc_lbl = "Kalkinslag finns" if c["calcareous"] else "Främst sur/neutral skogsmark"
         prep = "på" if c.get("slug") == "gotland" or short.lower() == "gotland" else "i"
         hab_bg = _county_hab_bg(c)
-        card_bg_style = (
-            f"background:linear-gradient(135deg,rgba(13,25,18,0.90) 0%,rgba(18,34,25,0.82) 55%,rgba(13,25,18,0.88) 100%),"
-            f"url('{hab_bg}') center/cover no-repeat;"
-        )
         badge_style = (
             "display:inline-flex !important;flex-direction:column !important;align-items:center !important;"
-            "justify-content:center !important;text-align:center !important;gap:4px;line-height:1.25;"
-            "padding:8px 16px !important;min-width:156px;border-radius:14px !important;"
+            "justify-content:center !important;text-align:center !important;gap:5px;line-height:1.3;"
+            "padding:12px 22px !important;min-width:184px;border-radius:16px !important;"
+            "background:rgba(15, 29, 21, 0.88) !important;"
+        )
+        bg_layer = (
+            f'<div aria-hidden="true" style="position:absolute;inset:0;z-index:0;pointer-events:none;'
+            f'background:url('{hab_bg}') center/cover no-repeat;opacity:0.36;"></div>'
+            f'<div aria-hidden="true" style="position:absolute;inset:0;z-index:0;pointer-events:none;'
+            f'background:linear-gradient(95deg,rgba(12,24,17,0.88) 0%,rgba(14,28,20,0.68) 60%,rgba(12,24,17,0.84) 100%);"></div>'
         )
         cards.append(
-            f'<article class="card" style="position:relative;overflow:hidden;display:flex;flex-direction:row;align-items:stretch;justify-content:space-between;gap:14px;{card_bg_style}">'
-            f'<div style="position:relative;z-index:1;display:flex;flex-direction:column;justify-content:space-between;gap:12px;min-width:0;flex:1;">'
+            f'<article class="card" style="position:relative;overflow:hidden;display:flex;flex-direction:row;align-items:stretch;justify-content:space-between;gap:14px;">'
+            f'{bg_layer}'
+            f'<div style="position:relative;z-index:1;display:flex;flex-direction:column;justify-content:space-between;gap:14px;min-width:0;flex:1;">'
             f'<div>'
             f'<span class="card-kicker" style="{badge_style}"><span>{esc(zone_lbl)}</span><span style="white-space:nowrap;font-weight:700;">{len(matched)} arter</span></span>'
-            f'<h2 style="margin:8px 0 6px;font-size:1.18rem;"><a href="/lan/{c["slug"]}/" style="color:inherit;text-decoration:none;">Svamp {prep} {esc(short)}</a></h2>'
+            f'<h2 style="margin:10px 0 6px;font-size:1.18rem;"><a href="/lan/{c["slug"]}/" style="color:inherit;text-decoration:none;">Svamp {prep} {esc(short)}</a></h2>'
             f'<p style="margin:0;color:var(--muted);font-size:0.88rem;">{esc(calc_lbl)}. Se säsongsfönster, vanliga arter och aktuell SMHI-prognos.</p>'
             f'</div>'
             f'<div><a class="btn btn-secondary" href="/lan/{c["slug"]}/">Öppna länsguide →</a></div>'
@@ -5907,7 +5911,6 @@ def build_counties_hub_page(species_list, today_iso: str, media, sp_count: int):
         sp_count=sp_count,
         json_ld=json_ld,
     )
-
 
 def build_county_page(c: dict, species_list, today_iso: str, media, sp_count: int):
     short = county_short_name(c)
