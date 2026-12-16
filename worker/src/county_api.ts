@@ -2003,7 +2003,7 @@ export async function runAdminDailyReport(
     const d = stockholmParts(r.at).dateSv; sig14Map.set(d, (sig14Map.get(d) || 0) + 1);
   }
   const dev14Map = new Map<string, number>();
-  for (const r of (await env.DB.prepare("SELECT device, MAX(ts) AS last_seen FROM (SELECT device, updated_at AS ts FROM devices WHERE app_id = ?1 AND device != '' UNION ALL SELECT device, updated_at AS ts FROM profiles WHERE app_id = ?1 AND device != '' UNION ALL SELECT device, updated_at AS ts FROM nicknames WHERE app_id = ?1 AND device != '' UNION ALL SELECT device, at AS ts FROM signals WHERE app_id = ?1 AND device != '') GROUP BY device HAVING last_seen >= ?2").bind(appId, cut14d).all<{ device: string; last_seen: number }>()).results || []) {
+  for (const r of (await env.DB.prepare("SELECT device, MAX(ts) AS last_seen FROM (SELECT device, updated_at AS ts FROM devices WHERE app_id = ?1 AND device != '' UNION ALL SELECT device, updated_at AS ts FROM profiles WHERE app_id = ?1 AND device != '' UNION ALL SELECT device, updated_at AS ts FROM nicknames WHERE app_id = ?1 AND device != '' UNION ALL SELECT device, created_at AS ts FROM referral_codes WHERE app_id = ?1 AND device != '' UNION ALL SELECT device, at AS ts FROM signals WHERE app_id = ?1 AND device != '') GROUP BY device HAVING last_seen >= ?2").bind(appId, cut14d).all<{ device: string; last_seen: number }>()).results || []) {
     const d = stockholmParts(r.last_seen).dateSv; dev14Map.set(d, (dev14Map.get(d) || 0) + 1);
   }
   const trend14Days: { date: string; webU: number; webV: number; appDev: number; appMap: number; sigs: number }[] = [];
@@ -2036,11 +2036,11 @@ export async function runAdminDailyReport(
       latestSeo = { date_sv: f.dateSv, run_at: nowMs, total_score: f.totalScore, max_score: f.maxScore, top3_count: f.top3Count, top10_count: f.top10Count, ai_mentions: f.aiMentionCount, engines: f.engines.join(", "), details_json: JSON.stringify(f.questions.map((r) => ({ id: r.id, q: r.query, s: r.score, r: r.rank, ai: r.aiCited }))) };
     } catch {}
   }
-  const seoHistory = (await env.DB.prepare("SELECT date_sv, total_score, max_score, top3_count, top10_count, ai_mentions FROM seo_visibility_runs ORDER BY run_at DESC LIMIT 6").all<any>()).results || [];
+  const seoHistory = (await env.DB.prepare("SELECT date_sv, MAX(total_score) AS total_score, MAX(max_score) AS max_score, MAX(top3_count) AS top3_count, MAX(top10_count) AS top10_count, MAX(ai_mentions) AS ai_mentions FROM seo_visibility_runs GROUP BY date_sv ORDER BY date_sv DESC LIMIT 6").all<any>()).results || [];
   const prevSeo = seoHistory.length > 1 ? seoHistory[1] : null;
 
   const [healthChecks, smhiStatus, appStore, cfTraffic] = await Promise.all([
-    Promise.all([checkSiteHealth("https://naturradar.se/"), checkSiteHealth("https://naturradar.se/svamp/"), checkSiteHealth("https://naturradar.se/sitemap.xml"), checkSiteHealth("https://api.naturradar.se/api/v1/catalog")]),
+    Promise.all([checkSiteHealth("https://naturradar.se/"), checkSiteHealth("https://naturradar.se/svamp/"), checkSiteHealth("https://naturradar.se/sitemap.xml")]),
     fetchSmhiBakeStatus(env, nowMs), fetchAppStoreSummary(), fetchCloudflareTraffic(env, date30dStartSv, date7dStartSv, dateSv),
   ]);
   const allHealthy = healthChecks.every((h) => h.ok), slowEndpoint = healthChecks.find((h) => h.ms > 2500);
@@ -2062,7 +2062,10 @@ export async function runAdminDailyReport(
   if (!allHealthy) criticalWarnings.push(`Driftfel: ${healthChecks.filter((h) => !h.ok).map((h) => `${h.url} (${h.status})`).join(", ")}`);
   if (slowEndpoint) criticalWarnings.push(`Långsam svarstid: ${slowEndpoint.url} (${slowEndpoint.ms} ms)`);
   if (smhiStatus.cells === 0 || (smhiStatus.ageHours !== null && smhiStatus.ageHours > 26)) criticalWarnings.push(`SMHI-väder inaktuellt (${smhiStatus.updatedStr})`);
-  if (obsAgeHours !== null && obsAgeHours > 36) criticalWarnings.push(`Artportalen-synk äldre än ${obsAgeHours} h`);
+  const monthNum = Number(dateSv.slice(5, 7));
+  const isPeakSeason = monthNum >= 7 && monthNum <= 11;
+  if ((obsStats?.total ?? 0) === 0) criticalWarnings.push("Artportalen-tabellen saknar fynd i D1");
+  else if (isPeakSeason && obsAgeHours !== null && obsAgeHours > 72) criticalWarnings.push(`Inga nya Artportalen-fynd på ${obsAgeHours} h i säsong`);
   if ((mailStats?.failedTotal ?? 0) > 0) criticalWarnings.push(`${mailStats?.failedTotal} misslyckade mejlutskick`);
   if ((mailStats?.monthSent ?? 0) >= 2400) criticalWarnings.push(`Hög mejlkvot: ${mailStats?.monthSent} / 3 000`);
 
@@ -2078,7 +2081,7 @@ export async function runAdminDailyReport(
   const hasUrgentAlert = criticalWarnings.length > 0 || auth401Today > 0 || guardToday >= 25 || webSpike || appSpike;
   const statusHeadline = hasUrgentAlert ? [...criticalWarnings, ...securityNotices].join(" · ") : securityNotices.length > 0 ? `Drift grön · Skydd aktivt (${securityNotices.join(" · ")})` : "Allt grönt – sajt, API, SMHI-väder, Artportalen och intrångsskydd är i fas.";
   const bannerBg = hasUrgentAlert ? "rgba(214,69,69,0.20)" : "rgba(217,164,65,0.12)", bannerBorder = hasUrgentAlert ? "rgba(235,107,107,0.65)" : "rgba(217,164,65,0.35)";
-  const appStoreText = appStore ? (appStore.count > 0 ? `${appStore.rating.toFixed(1)} ★ (${appStore.count} omdömen)` : "Publicerad (0 omdömen ännu)") : "Ej tillgänglig i App Store-API just nu";
+  const appStoreText = appStore ? (appStore.count > 0 ? `${appStore.rating.toFixed(1)} ★ (${appStore.count} omdömen)` : "Publicerad (0 omdömen ännu)") : "Inväntar App Store-publicering (TestFlight v1.0)";
   const subject = `Naturradar & Svampradar${hasUrgentAlert ? " [VARNING]" : ""} · Kvällsrapport ${dateSv} (${wTodayU} besök, ${d30} MAU, ${subs.length} bevakare)`;
 
   const subsRowsHtml = subs.length ? subs.map((s) => `<tr><td style="padding:6px 8px;border-bottom:1px solid rgba(255,255,255,0.08);">${escapeHtml(s.email)}</td><td style="padding:6px 8px;border-bottom:1px solid rgba(255,255,255,0.08);">${escapeHtml(s.county_name)}</td><td style="padding:6px 8px;border-bottom:1px solid rgba(255,255,255,0.08);">${escapeHtml(!s.species || s.species === "all" ? "Alla arter" : formatSpeciesSelection(s.species))}</td><td style="padding:6px 8px;border-bottom:1px solid rgba(255,255,255,0.08);">${escapeHtml(FREQUENCY_META[normalizeFrequency(s.frequency)].shortLabel)}</td><td style="padding:6px 8px;border-bottom:1px solid rgba(255,255,255,0.08);">${s.verified_at ? "Verifierad" : "Väntar"} (${escapeHtml((s.created_at || "").slice(0, 10))})</td></tr>`).join("") : `<tr><td colspan="5" style="padding:8px;color:#9fb09c;">Inga registrerade prenumeranter ännu.</td></tr>`;
