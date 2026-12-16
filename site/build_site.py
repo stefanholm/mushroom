@@ -4976,8 +4976,12 @@ def build_species_page(sp, all_species, today_iso: str, media):
                 "url": f"{DOMAIN}{ph['url']}",
                 "caption": ph["alt"] or f"{disp_title} ({sp['scientific']})",
                 "creator": {"@type": "Person", "name": ph["author"]},
-                "creditText": f"Foto: {ph['author']} ({ph['source']})",
-                "copyrightNotice": f"© {ph['author']} ({ph.get('license') or ph['source']})",
+                "creditText": f"Foto: {ph['author']} ({ph['source']}, {ph['licenseName']})",
+                "copyrightNotice": (
+                    f"{ph['licenseName']} (Public Domain) – Foto: {ph['author']}"
+                    if "CC0" in ph["licenseName"].upper()
+                    else f"© {ph['author']} ({ph['licenseName']})"
+                ),
                 "license": ph["licenseUrl"],
                 "acquireLicensePage": ph["sourceUrl"] or ph["licenseUrl"],
             }
