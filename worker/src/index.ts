@@ -1,4 +1,4 @@
-import { handleCountyCors, handleCountyForecast, handleSeasonSubscribe, handlePageview, handleSeasonUnsubscribe, handleSeasonVerify, runAdminDailyReport, runSeasonAlertDispatch } from "./county_api";
+import { handleCountyCors, handleCountyForecast, handleSeasonSubscribe, handlePageview, handleSeasonUnsubscribe, handleSeasonVerify, handleSeoVisibilityGet, runAdminDailyReport, runSeasonAlertDispatch, runSeoVisibilityCheck } from "./county_api";
 // Svampradar edge-Worker — origin-fri variant (R2 + D1 + SMHI-cron).
 //
 // Statiskt från R2 (immutable): tiles, ikoner, manifest.json, overview-JSON,
@@ -986,6 +986,23 @@ async function handle(request: Request, env: Env): Promise<Response> {
       }
       if (request.method === "POST" && p === "/api/v1/pageview") {
         return await handlePageview(request, env, SECURITY_HEADERS);
+      }
+      if (request.method === "GET" && p === "/api/v1/seo-visibility") {
+        const auth = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
+        const expected = (env.RESEND_API_KEY || "").trim();
+        if (!expected || auth !== expected) {
+          return Response.json({ ok: false, error: "unauthorized" }, { status: 401, headers: SECURITY_HEADERS });
+        }
+        return await handleSeoVisibilityGet(env, SECURITY_HEADERS);
+      }
+      if (request.method === "POST" && p === "/api/v1/seo-check-test") {
+        const auth = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
+        const expected = (env.RESEND_API_KEY || "").trim();
+        if (!expected || auth !== expected) {
+          return Response.json({ ok: false, error: "unauthorized" }, { status: 401, headers: SECURITY_HEADERS });
+        }
+        const seoRes = await runSeoVisibilityCheck(env);
+        return Response.json({ ok: true, ...seoRes }, { status: 200, headers: SECURITY_HEADERS });
       }
       if (request.method === "POST" && p === "/api/v1/admin-report-test") {
         const auth = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();

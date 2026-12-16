@@ -35,6 +35,8 @@ export interface Env {
   RESEND_FROM?: string;
   SUPPORT_EMAIL?: string;
   ADMIN_REPORT_EMAIL?: string;
+  SERPER_API_KEY?: string;
+  GEMINI_API_KEY?: string;
 }
 export interface ExecutionContextLike {
   waitUntil(p: Promise<unknown>): void;

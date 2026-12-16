@@ -283,6 +283,23 @@ async function ensureSeasonSubscriptionSchema(db: NonNullable<WorkerEnv["DB"]>):
       )`,
     )
     .run();
+
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS seo_visibility_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        date_sv TEXT NOT NULL,
+        run_at INTEGER NOT NULL,
+        total_score INTEGER NOT NULL,
+        max_score INTEGER NOT NULL,
+        top3_count INTEGER NOT NULL,
+        top10_count INTEGER NOT NULL,
+        ai_mentions INTEGER NOT NULL DEFAULT 0,
+        engines TEXT NOT NULL DEFAULT '',
+        details_json TEXT NOT NULL DEFAULT '[]'
+      )`,
+    )
+    .run();
 }
 
 function stockholmParts(ms = Date.now()): { dateSv: string; hourSv: string; timeSv: string } {
@@ -1479,6 +1496,318 @@ async function fetchSmhiBakeStatus(
   }
 }
 
+// ---------- Automatisk SEO- & AI-synlighetskontroll (15 baslinjefrågor -> R2 + D1) ----------
+
+type SeoBaselineItem = {
+  id: number;
+  category: string;
+  query: string;
+  targetPath: string;
+};
+
+const SEO_BASELINE_QUESTIONS: SeoBaselineItem[] = [
+  { id: 1, category: "Varumärke", query: "Svampradar app iPhone", targetPath: "/" },
+  { id: 2, category: "Varumärke", query: "Naturradar svampprognos", targetPath: "/svamp/" },
+  { id: 3, category: "App & verktyg", query: "bästa svampappen i Sverige", targetPath: "/" },
+  { id: 4, category: "App & verktyg", query: "svampkarta med skogsdata och regn Sverige", targetPath: "/" },
+  { id: 5, category: "App & verktyg", query: "svampapp med offlinekartor i skogen", targetPath: "/" },
+  { id: 6, category: "Art & förväxling", query: "hur skiljer man kantarell från falsk kantarell", targetPath: "/svamp/kantarell/" },
+  { id: 7, category: "Art & förväxling", query: "när är säsong för trattkantarell i Sverige", targetPath: "/svamp/trattkantarell/" },
+  { id: 8, category: "Art & förväxling", query: "stolt fjällskivling kännetecken och förväxling", targetPath: "/svamp/stolt-fjallskivling/" },
+  { id: 9, category: "Art & förväxling", query: "vilken skog växer karljohan i", targetPath: "/svamp/karljohan/" },
+  { id: 10, category: "Art & förväxling", query: "svart trumpetsvamp växtplats och säsong", targetPath: "/svamp/svart-trumpetsvamp/" },
+  { id: 11, category: "Regionalt & väder", query: "svampprognos Stockholms län", targetPath: "/lan/stockholm/" },
+  { id: 12, category: "Regionalt & väder", query: "svampprognos Västra Götalands län", targetPath: "/lan/vastra-gotaland/" },
+  { id: 13, category: "Regionalt & väder", query: "svampprognos Skåne län", targetPath: "/lan/skane/" },
+  { id: 14, category: "Regionalt & väder", query: "hur mycket regn behövs för att svamp ska växa", targetPath: "/svamp/" },
+  { id: 15, category: "Vinter & barmark", query: "vilka matsvampar kan man plocka på vintern i Sverige", targetPath: "/svamp/ostronmussling/" },
+];
+
+type SeoQuestionResult = {
+  id: number;
+  category: string;
+  query: string;
+  targetPath: string;
+  score: number; // 0 = ej topp 10, 1 = topp 10, 2 = topp 3
+  rank: number | null;
+  matchedUrl: string | null;
+  aiCited: boolean | null;
+  source: string;
+};
+
+type SeoRunSummary = {
+  generatedAt: string;
+  dateSv: string;
+  totalScore: number;
+  maxScore: number;
+  top3Count: number;
+  top10Count: number;
+  aiMentionCount: number;
+  engines: string[];
+  r2LatestKey: string;
+  r2HistoryKey: string;
+  questions: SeoQuestionResult[];
+};
+
+function extractSearchResultUrls(html: string): string[] {
+  const urls: string[] = [];
+  const seen = new Set<string>();
+
+  // 1. DuckDuckGo redirect-länkar (?uddg=https%3A%2F%2F...)
+  const uddgRe = /uddg=([^&"'<>]+)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = uddgRe.exec(html)) !== null) {
+    try {
+      const decoded = decodeURIComponent(m[1]);
+      if (decoded.startsWith("http") && !decoded.includes("duckduckgo.com") && !seen.has(decoded)) {
+        seen.add(decoded);
+        urls.push(decoded);
+      }
+    } catch {
+      // Ignorera trasig URL-kodning
+    }
+  }
+
+  // 2. Direkta externa länkar i resultatblock
+  if (urls.length < 3) {
+    const hrefRe = /href="(https?:\/\/[^"]+)"/gi;
+    while ((m = hrefRe.exec(html)) !== null) {
+      const u = m[1];
+      if (
+        !u.includes("duckduckgo.com") &&
+        !u.includes("bing.com") &&
+        !u.includes("microsoft.com") &&
+        !u.includes("w3.org") &&
+        !seen.has(u)
+      ) {
+        seen.add(u);
+        urls.push(u);
+      }
+    }
+  }
+  return urls.slice(0, 10);
+}
+
+async function querySearchRank(
+  env: WorkerEnv,
+  query: string,
+): Promise<{ rank: number | null; matchedUrl: string | null; engine: string }> {
+  const serperKey = (env.SERPER_API_KEY || "").trim();
+  if (serperKey) {
+    try {
+      const res = await fetch("https://google.serper.dev/search", {
+        method: "POST",
+        headers: {
+          "X-API-KEY": serperKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ q: query, gl: "se", hl: "sv", num: 10 }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { organic?: { link?: string; position?: number }[] };
+        const organic = data.organic || [];
+        for (let i = 0; i < organic.length; i++) {
+          const link = String(organic[i].link || "");
+          if (link.includes("naturradar.se")) {
+            return { rank: organic[i].position || i + 1, matchedUrl: link, engine: "Google (Serper)" };
+          }
+        }
+        return { rank: null, matchedUrl: null, engine: "Google (Serper)" };
+      }
+    } catch {
+      // Fallback till webbsökning nedan
+    }
+  }
+
+  const ddgEndpoints = [
+    `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}&kl=se-sv`,
+    `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}&kl=se-sv`,
+  ];
+  for (const ddgUrl of ddgEndpoints) {
+    try {
+      const res = await fetch(ddgUrl, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+          "Accept-Language": "sv-SE,sv;q=0.9",
+        },
+      });
+      if (res.ok) {
+        const html = await res.text();
+        const urls = extractSearchResultUrls(html);
+        for (let i = 0; i < urls.length; i++) {
+          if (urls[i].toLowerCase().includes("naturradar.se")) {
+            return { rank: i + 1, matchedUrl: urls[i], engine: "Webbsök (DDG)" };
+          }
+        }
+        if (urls.length > 0) {
+          return { rank: null, matchedUrl: null, engine: "Webbsök (DDG)" };
+        }
+      }
+    } catch {
+      // Prova nästa endpoint
+    }
+  }
+
+  return { rank: null, matchedUrl: null, engine: "Webbsök" };
+}
+
+async function queryGeminiAiCitation(env: WorkerEnv, query: string): Promise<boolean | null> {
+  const apiKey = (env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) return null;
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const payloads = [
+    { contents: [{ parts: [{ text: query }] }], tools: [{ google_search: {} }] },
+    { contents: [{ parts: [{ text: query }] }] },
+  ];
+  for (const bodyObj of payloads) {
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(bodyObj),
+      });
+      if (!res.ok) continue;
+      const raw = (await res.text()).toLowerCase();
+      return raw.includes("naturradar.se") || raw.includes("svampradar");
+    } catch {
+      // Prova nästa payload
+    }
+  }
+  return null;
+}
+
+export async function runSeoVisibilityCheck(env: WorkerEnv): Promise<SeoRunSummary> {
+  const nowMs = Date.now();
+  const { dateSv } = stockholmParts(nowMs);
+  const generatedAt = new Date(nowMs).toISOString();
+  const results: SeoQuestionResult[] = [];
+  const enginesUsed = new Set<string>();
+
+  // Kör sekventiellt med kort paus för att undvika hastighetsbegränsning
+  for (let i = 0; i < SEO_BASELINE_QUESTIONS.length; i++) {
+    const q = SEO_BASELINE_QUESTIONS[i];
+    const [searchRes, aiCited] = await Promise.all([
+      querySearchRank(env, q.query),
+      queryGeminiAiCitation(env, q.query),
+    ]);
+    enginesUsed.add(searchRes.engine);
+    if (aiCited !== null) enginesUsed.add("Gemini AI (gratisnivå)");
+
+    let score = 0;
+    if (searchRes.rank !== null) {
+      score = searchRes.rank <= 3 ? 2 : 1;
+    } else if (aiCited === true) {
+      score = 1;
+    }
+
+    results.push({
+      id: q.id,
+      category: q.category,
+      query: q.query,
+      targetPath: q.targetPath,
+      score,
+      rank: searchRes.rank,
+      matchedUrl: searchRes.matchedUrl,
+      aiCited,
+      source: searchRes.engine,
+    });
+    if (i + 1 < SEO_BASELINE_QUESTIONS.length) {
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  }
+
+  const totalScore = results.reduce((acc, r) => acc + r.score, 0);
+  const maxScore = SEO_BASELINE_QUESTIONS.length * 2;
+  const top3Count = results.filter((r) => r.rank !== null && r.rank <= 3).length;
+  const top10Count = results.filter((r) => r.rank !== null && r.rank <= 10).length;
+  const aiMentionCount = results.filter((r) => r.aiCited === true).length;
+  const engines = [...enginesUsed];
+  const r2LatestKey = "seo/visibility-latest.json";
+  const r2HistoryKey = "seo/visibility-history.json";
+
+  const summary: SeoRunSummary = {
+    generatedAt,
+    dateSv,
+    totalScore,
+    maxScore,
+    top3Count,
+    top10Count,
+    aiMentionCount,
+    engines,
+    r2LatestKey,
+    r2HistoryKey,
+    questions: results,
+  };
+
+  // 1. Spara som JSON-filer i R2-bucketen (natureradar-data)
+  const bucket = (env as Env).TILES;
+  if (bucket) {
+    try {
+      const enc = new TextEncoder();
+      const latestBuf = enc.encode(JSON.stringify(summary, null, 2)).buffer as ArrayBuffer;
+      await bucket.put(r2LatestKey, latestBuf, {
+        httpMetadata: { contentType: "application/json; charset=utf-8" },
+      });
+
+      const prevHistory = (await getR2Json(env as Env, r2HistoryKey, 0)) as { runs?: SeoRunSummary[] } | null;
+      const runs = Array.isArray(prevHistory?.runs) ? prevHistory!.runs! : [];
+      runs.push(summary);
+      const trimmed = runs.slice(-180);
+      const histBuf = enc.encode(JSON.stringify({ updatedAt: generatedAt, runs: trimmed }, null, 2))
+        .buffer as ArrayBuffer;
+      await bucket.put(r2HistoryKey, histBuf, {
+        httpMetadata: { contentType: "application/json; charset=utf-8" },
+      });
+    } catch (e) {
+      console.error("Kunde inte spara SEO-fil i R2:", e);
+    }
+  }
+
+  // 2. Spara sammanfattning i D1 för trendberäkning i 17:00-rapporten
+  if (env.DB) {
+    try {
+      await ensureSeasonSubscriptionSchema(env.DB);
+      await env.DB.prepare(
+        `INSERT INTO seo_visibility_runs (date_sv, run_at, total_score, max_score, top3_count, top10_count, ai_mentions, engines, details_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
+      )
+        .bind(
+          dateSv,
+          nowMs,
+          totalScore,
+          maxScore,
+          top3Count,
+          top10Count,
+          aiMentionCount,
+          engines.join(", "),
+          JSON.stringify(results.map((r) => ({ id: r.id, q: r.query, s: r.score, r: r.rank, ai: r.aiCited }))),
+        )
+        .run();
+    } catch (e) {
+      console.error("Kunde inte spara SEO-körning i D1:", e);
+    }
+  }
+
+  return summary;
+}
+
+export async function handleSeoVisibilityGet(
+  env: WorkerEnv,
+  securityHeaders: Record<string, string>,
+): Promise<Response> {
+  const latest = await getR2Json(env as Env, "seo/visibility-latest.json", 0);
+  if (!latest) {
+    return Response.json(
+      { ok: false, error: "Ingen SEO-fil sparad i R2 ännu. Kör POST /api/v1/seo-check-test först." },
+      { status: 404, headers: securityHeaders },
+    );
+  }
+  return Response.json(
+    { ok: true, file: "r2://natureradar-data/seo/visibility-latest.json", data: latest },
+    { status: 200, headers: { ...securityHeaders, "Cache-Control": "no-store" } },
+  );
+}
+
 export async function runAdminDailyReport(
   env: WorkerEnv,
   opts?: { scheduledTime?: number; force?: boolean },
@@ -1728,7 +2057,51 @@ export async function runAdminDailyReport(
     .slice(0, 3)
     .map(([name, cnt]) => `${name} (${cnt})`);
 
-  // 5. Live hälsokontroll, SMHI R2 & App Store
+  // 5. Automatisk SEO-kontroll (var 72:e timme) & läs senaste + föregående körning
+  let latestSeo = await env.DB.prepare(
+    "SELECT date_sv, run_at, total_score, max_score, top3_count, top10_count, ai_mentions, engines, details_json FROM seo_visibility_runs ORDER BY run_at DESC LIMIT 1",
+  ).first<{
+    date_sv: string;
+    run_at: number;
+    total_score: number;
+    max_score: number;
+    top3_count: number;
+    top10_count: number;
+    ai_mentions: number;
+    engines: string;
+    details_json: string;
+  }>();
+
+  if (!latestSeo || nowMs - latestSeo.run_at >= 3 * dayMs) {
+    try {
+      const freshSeo = await runSeoVisibilityCheck(env);
+      latestSeo = {
+        date_sv: freshSeo.dateSv,
+        run_at: nowMs,
+        total_score: freshSeo.totalScore,
+        max_score: freshSeo.maxScore,
+        top3_count: freshSeo.top3Count,
+        top10_count: freshSeo.top10Count,
+        ai_mentions: freshSeo.aiMentionCount,
+        engines: freshSeo.engines.join(", "),
+        details_json: JSON.stringify(
+          freshSeo.questions.map((r) => ({ id: r.id, q: r.query, s: r.score, r: r.rank, ai: r.aiCited })),
+        ),
+      };
+    } catch (e) {
+      console.error("Automatisk SEO-körning misslyckades:", e);
+    }
+  }
+
+  const prevSeo = latestSeo
+    ? await env.DB.prepare(
+        "SELECT total_score, top10_count, date_sv FROM seo_visibility_runs WHERE run_at < ?1 ORDER BY run_at DESC LIMIT 1",
+      )
+        .bind(latestSeo.run_at)
+        .first<{ total_score: number; top10_count: number; date_sv: string }>()
+    : null;
+
+  // 6. Live hälsokontroll, SMHI R2 & App Store
   const [healthChecks, smhiStatus, appStore] = await Promise.all([
     Promise.all([
       checkSiteHealth("https://naturradar.se/"),
@@ -1865,6 +2238,37 @@ export async function runAdminDailyReport(
       </thead>
       <tbody>${subsRowsHtml}</tbody>
     </table>
+
+    <h2 style="margin:22px 0 8px;font-size:16px;color:#f3c46b;">5. SEO &amp; AI-synlighet (15 baslinjefrågor)</h2>
+    ${(() => {
+      if (!latestSeo) {
+        return `<p style="margin:0;font-size:13px;color:#d6dfd3;">Ingen mätning loggad ännu.</p>`;
+      }
+      const delta = prevSeo ? latestSeo.total_score - prevSeo.total_score : 0;
+      const deltaStr = !prevSeo
+        ? "Första baslinjemätningen"
+        : delta > 0
+          ? `↑ +${delta} p mot ${prevSeo.date_sv}`
+          : delta < 0
+            ? `↓ ${delta} p mot ${prevSeo.date_sv}`
+            : `→ 0 p mot ${prevSeo.date_sv}`;
+      let topHits: { q: string; r: number | null; ai?: boolean | null }[] = [];
+      try {
+        const parsed = JSON.parse(latestSeo.details_json || "[]");
+        if (Array.isArray(parsed)) {
+          topHits = parsed.filter((x) => (typeof x.r === "number" && x.r > 0) || x.ai === true).slice(0, 5);
+        }
+      } catch {}
+      const hitsLine = topHits.length
+        ? topHits.map((h) => `${escapeHtml(h.q)} (${h.r ? `#${h.r}` : "AI"})`).join(" · ")
+        : "Inga topp-10-träffar ännu (indexering pågår)";
+      return `<table style="width:100%;border-collapse:collapse;font-size:14px;background:rgba(16,27,20,0.55);border-radius:10px;overflow:hidden;">
+        <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Synlighetspoäng</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);"><strong>${latestSeo.total_score} / ${latestSeo.max_score} p</strong> (${escapeHtml(deltaStr)})</td></tr>
+        <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Placeringar (15 frågor)</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Topp 3: <strong>${latestSeo.top3_count}</strong> · Topp 10: <strong>${latestSeo.top10_count}</strong> · AI-träffar: <strong>${latestSeo.ai_mentions}</strong></td></tr>
+        <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Träffar just nu</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">${hitsLine}</td></tr>
+        <tr><td style="padding:8px 10px;">Fil på servern (R2)</td><td style="padding:8px 10px;"><code>seo/visibility-latest.json</code> &amp; <code>seo/visibility-history.json</code> (mätt ${escapeHtml(latestSeo.date_sv)})</td></tr>
+      </table>`;
+    })()}
   </div>
 </body>
 </html>`;
