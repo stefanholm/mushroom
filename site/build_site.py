@@ -841,7 +841,7 @@ def _basket_card_html(pk, sp_by_id, media, month: int, src_prefix: str = "korg-h
     </div>
   </div>
   <h3 class="bk-title">{esc(pk['shortTitle'])}</h3>
-  <p class="bk-sub">{esc(pk['shortNum'])} · Klippkort med {len(sps)} permanenta arter</p>
+  <p class="bk-sub">{esc(pk['shortNum'])} · Engångsköp med {len(sps)} permanenta arter</p>
   <div class="bk-price-row">
     <span class="bk-price-now">{pk['priceSek']} kr</span>
     <span class="bk-price-was">{pk['loosePriceSek']} kr löst</span>
@@ -1041,7 +1041,7 @@ def build_baskets_page(species_list, packs, today_iso: str, media):
               </div>
             </div>
             <h3 class="bk-title">${{esc(pk.shortTitle)}}</h3>
-            <p class="bk-sub">${{esc(pk.shortNum)}} · Klippkort med ${{sps.length}} permanenta arter</p>
+            <p class="bk-sub">${{esc(pk.shortNum)}} · Engångsköp med ${{sps.length}} permanenta arter</p>
             <div class="bk-price-row">
               <span class="bk-price-now">${{pk.priceSek}} kr</span>
               <span class="bk-price-was">${{pk.loosePriceSek}} kr löst</span>
@@ -1069,7 +1069,7 @@ def build_baskets_page(species_list, packs, today_iso: str, media):
     <div class="crumb"><a href="/">Naturradar</a> / <a href="/svamp/">Svampradar</a> / Svampkorgar per län &amp; månad</div>
     <div class="sec-head">
       <h1>Svampkorgar i säsong – bästa arterna för ditt län just nu</h1>
-      <p>Välj ditt län och månad så ser du de fem svamparter med bäst chans just nu – plus vilken klippkortskorg som sparar mest jämfört med lösa arter ({pr['single']} kr/st).</p>
+      <p>Välj ditt län och månad så ser du de fem svamparter med bäst chans just nu – plus vilken svampkorg som sparar mest jämfört med lösa arter ({pr['single']} kr/st).</p>
     </div>
 
     <div class="card korg-filter-bar" style="margin-bottom:24px;">
@@ -1105,7 +1105,7 @@ def build_baskets_page(species_list, packs, today_iso: str, media):
     </div>
 
     <div class="sec-head">
-      <h2>Alla {len(packs)} svampkorgar – klippkort utan abonnemang</h2>
+      <h2>Alla {len(packs)} svampkorgar – engångsköp utan abonnemang</h2>
       <p>Varje korg ger 4–5 arter permanent i iPhone-appen för {pr['basket']} kr (mot {4 * pr['single']}–{5 * pr['single']} kr om du köper dem en och en). Vill du ha alla {sp_count} arter permanent kostar det {pr['all']} kr.</p>
     </div>
     <div class="grid-3 bk-grid" id="korgAllGrid">{all_baskets_html}</div>
@@ -1135,7 +1135,7 @@ def build_baskets_page(species_list, packs, today_iso: str, media):
     ]
     return layout_html(
         title="Svampkorgar per län och månad – Svampradar | Naturradar",
-        desc=f"Se de fem svamparter med bäst chans i ditt län just nu och välj rätt klippkortskorg ({pr['basket']} kr mot {5 * pr['single']} kr löst) i Svampradar.",
+        desc=f"Se de fem svamparter med bäst chans i ditt län just nu och välj rätt svampkorg ({pr['basket']} kr mot {5 * pr['single']} kr löst) i Svampradar.",
         canonical=canonical,
         active_slug="svamp",
         body=body,
@@ -2067,7 +2067,7 @@ LANDING_JS = """
           </div>
         </div>
         <h3 class="bk-title">${escBk(pk.shortTitle)}</h3>
-        <p class="bk-sub">${escBk(pk.shortNum)} · Klippkort med ${sps.length} permanenta arter</p>
+        <p class="bk-sub">${escBk(pk.shortNum)} · Engångsköp med ${sps.length} permanenta arter</p>
         <div class="bk-price-row">
           <span class="bk-price-now">${pk.priceSek} kr</span>
           <span class="bk-price-was">${pk.loosePriceSek} kr löst</span>
@@ -2918,7 +2918,7 @@ LIVE_ACTIVITY_CSS = """
   -webkit-backdrop-filter: blur(7px);
 }
 
-/* === Steg 2: Korgar (klippkort), uppgraderingsstig & korglandning === */
+/* === Steg 2: Korgar (engångsköp), uppgraderingsstig & korglandning === */
 .bk-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:18px;}
 .bk-card{display:flex;flex-direction:column;gap:8px;position:relative;}
 .bk-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
@@ -3148,6 +3148,136 @@ html body .price-card.featured .card-kicker {
   background: transparent url('/assets/badges/btn-primary.png?v=17') center/100% 100% no-repeat !important;
   color: #141C16 !important;
   text-shadow: 0 1px 0 rgba(255,244,205,0.45);
+}
+
+/* Badge & button breathing room polish v2 (generous air inside PNG frames & pills) */
+html body .btn-secondary,
+html body .sec .btn-secondary {
+  padding: 18px 40px !important;
+  min-height: 58px !important;
+  height: auto !important;
+  font-size: 0.85rem !important;
+  line-height: 1.25 !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}
+html body .card-kicker {
+  padding: 15px 38px !important;
+  min-height: 48px !important;
+  height: auto !important;
+  line-height: 1.32 !important;
+  box-sizing: border-box !important;
+}
+html body .bk-card .card-kicker,
+html body .bk-rec-card .card-kicker {
+  padding: 18px 50px !important;
+  min-height: 68px !important;
+  height: auto !important;
+  line-height: 1.32 !important;
+  box-sizing: border-box !important;
+}
+html body .sec .card .lan-card-badge {
+  padding: 16px 28px !important;
+  min-height: 60px !important;
+  height: auto !important;
+  gap: 6px !important;
+  line-height: 1.4 !important;
+  box-sizing: border-box !important;
+}
+html body .wx-status-pill,
+html body .live-proof-pill {
+  padding: 13px 32px !important;
+  min-height: 44px !important;
+  height: auto !important;
+  line-height: 1.28 !important;
+  box-sizing: border-box !important;
+}
+html body .sp-tags .tag.free {
+  display: inline-flex !important;
+  align-items: center !important;
+  padding: 10px 26px !important;
+  min-height: 36px !important;
+  height: auto !important;
+  line-height: 1.25 !important;
+  box-sizing: border-box !important;
+}
+html body .tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 13px !important;
+  line-height: 1.3 !important;
+}
+html body .soon-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 11px !important;
+  line-height: 1.25 !important;
+}
+html body .act-badge {
+  padding: 6px 12px !important;
+  line-height: 1.25 !important;
+}
+html body .prompt-btn span.copy-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 7px 14px !important;
+  line-height: 1.25 !important;
+}
+html body .link-pill {
+  padding: 8px 16px !important;
+  line-height: 1.3 !important;
+}
+html body .how-step-tags li {
+  padding: 7px 14px !important;
+  line-height: 1.25 !important;
+}
+html body .phone-pill {
+  padding: 8px 14px !important;
+  line-height: 1.25 !important;
+}
+
+/* PNG buttons & remaining badges polish v3 (clear side leaves, Å/Ä/Ö & descenders) */
+html body .btn.btn-primary,
+html body .btn-primary {
+  padding: 16px 40px !important;
+  min-height: 58px !important;
+  height: auto !important;
+  line-height: 1.28 !important;
+  box-sizing: border-box !important;
+}
+html body .btn.btn-ghost,
+html body .btn-ghost {
+  padding: 18px 68px !important;
+  min-height: 60px !important;
+  height: auto !important;
+  line-height: 1.3 !important;
+  box-sizing: border-box !important;
+}
+html body .bk-price-now {
+  padding: 15px 40px !important;
+  min-height: 48px !important;
+  height: auto !important;
+  line-height: 1.25 !important;
+  box-sizing: border-box !important;
+}
+html body .family-tabs a.active {
+  padding: 11px 30px !important;
+  min-height: 42px !important;
+  height: auto !important;
+  line-height: 1.25 !important;
+  box-sizing: border-box !important;
+}
+@media (max-width: 640px) {
+  html body .btn.btn-ghost,
+  html body .btn-ghost {
+    padding: 16px 44px !important;
+    white-space: normal !important;
+    text-align: center !important;
+  }
+  html body .btn.btn-primary,
+  html body .btn-primary {
+    padding: 15px 30px !important;
+  }
 }
 
 /* === Modern sidfot (bort med 90-talsunderstrykning & hårt färgbyte) === */
@@ -3652,7 +3782,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media, pac
   <div class="wrap">
     <div class="sec-head reveal">
       <h2 id="korgar-sasong-heading">Korgar i säsong nu (<span id="homeBasketsMonth">{MONTHS_FULL_SV[now_m]}</span>)</h2>
-      <p>Klippkort med 4–5 utvalda arter permanent i appen – <strong>{pr['basket']} kr</strong> i stället för upp till {5 * pr['single']} kr löst. Inget abonnemang.</p>
+      <p>Engångsköp med 4–5 utvalda arter permanent i appen – <strong>{pr['basket']} kr</strong> i stället för upp till {5 * pr['single']} kr löst. Inget abonnemang.</p>
     </div>
     <div class="bk-grid" id="homeBasketsGrid">{ssr_baskets_html}</div>
     <p style="margin-top:20px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
@@ -5576,7 +5706,8 @@ def build_printable_calendar_page(species_list, today_iso: str, media, sp_count:
 }
 .cal-sp-icon { width: 24px; height: 24px; object-fit: contain; flex: 0 0 24px; filter: drop-shadow(0 2px 3px rgba(0,0,0,0.45)); }
 .cal-badge {
-  font-size: 0.72rem; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+  display: inline-flex; align-items: center;
+  font-size: 0.72rem; font-weight: 600; padding: 6px 13px; line-height: 1.3; border-radius: 999px;
   letter-spacing: 0.01em; white-space: nowrap;
 }
 .cal-badge-safe { background: rgba(74,173,112,0.16); color: #8fe3ad; border: 1px solid rgba(74,173,112,0.34); }
@@ -6915,7 +7046,7 @@ Allow: /
 User-agent: CCBot
 Allow: /
 
-Content-Signal: ai-train=no, search=yes, ai-input=no
+Content-Signal: ai-train=no, search=yes, ai-input=yes
 
 Sitemap: {DOMAIN}/sitemap.xml
 """)
