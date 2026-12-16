@@ -1,4 +1,4 @@
-import { handleCountyCors, handleCountyForecast, handleSeasonSubscribe, handlePageview, handleSeasonUnsubscribe, handleSeasonVerify, handleSeoVisibilityGet, runAdminDailyReport, runSeasonAlertDispatch, runSeoVisibilityCheck } from "./county_api";
+import { handleCountyCors, handleCountyForecast, handleSeasonSubscribe, handlePageview, handleSeasonUnsubscribe, handleSeasonVerify, handleSeoVisibilityGet, runAdminDailyReport, trackAppUsage, trackSecurityEvent, runSeasonAlertDispatch, runSeoVisibilityCheck } from "./county_api";
 // Svampradar edge-Worker — origin-fri variant (R2 + D1 + SMHI-cron).
 //
 // Statiskt från R2 (immutable): tiles, ikoner, manifest.json, overview-JSON,
@@ -666,14 +666,18 @@ async function withEdgeCache(request: Request, next: () => Promise<Response>): P
   }
 }
 
-async function handle(request: Request, env: Env): Promise<Response> {
+async function handle(request: Request, env: Env, ctx?: ExecutionContextLike): Promise<Response> {
     const url = new URL(request.url);
     const p = url.pathname;
     try {
       const pub = handlePublicPages(request, p, env);
       if (pub) return pub;
+      const bg = (task: Promise<unknown>) => { if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(task); else task.catch(() => {}); };
       const blocked = guardApiRequest(request, p);
-      if (blocked) return blocked;
+      if (blocked) {
+        if (env.DB) bg(trackSecurityEvent(env, { kind: "api_guard", path: p, ip: request.headers.get("CF-Connecting-IP") || "", country: String((request as any).cf?.country || ""), status: blocked.status }));
+        return blocked;
+      }
       // --- statiskt från R2 ---
       if (request.method === "GET" || request.method === "HEAD") {
         const withBasemapCors = (res: Response): Response => {
@@ -790,6 +794,12 @@ async function handle(request: Request, env: Env): Promise<Response> {
         }
         // --- API byggt i Workern ---
         if (p === "/api/hotspots") {
+          if (env.DB) {
+            const hLat = Number(url.searchParams.get("lat"));
+            const hLon = Number(url.searchParams.get("lon"));
+            const hSp = [...new Set((url.searchParams.get("species") ?? url.searchParams.get("sp") ?? "").split(",").map(canonicalSpeciesId).filter(Boolean))];
+            bg(trackAppUsage(env, { lat: Number.isFinite(hLat) ? hLat : null, lon: Number.isFinite(hLon) ? hLon : null, species: hSp, isAppRequest: true }));
+          }
           const r = await hotspotsFromR2(request, env);
           if (r) return r;
         }
@@ -991,7 +1001,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
         const auth = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
         const expected = (env.RESEND_API_KEY || "").trim();
         if (!expected || auth !== expected) {
-          return Response.json({ ok: false, error: "unauthorized" }, { status: 401, headers: SECURITY_HEADERS });
+          { if (env.DB) bg(trackSecurityEvent(env, { kind: "admin_401", path: p, ip: request.headers.get("CF-Connecting-IP") || "", country: String((request as any).cf?.country || ""), status: 401 })); return Response.json({ ok: false, error: "unauthorized" }, { status: 401, headers: SECURITY_HEADERS }); }
         }
         return await handleSeoVisibilityGet(env, SECURITY_HEADERS);
       }
@@ -999,7 +1009,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
         const auth = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
         const expected = (env.RESEND_API_KEY || "").trim();
         if (!expected || auth !== expected) {
-          return Response.json({ ok: false, error: "unauthorized" }, { status: 401, headers: SECURITY_HEADERS });
+          { if (env.DB) bg(trackSecurityEvent(env, { kind: "admin_401", path: p, ip: request.headers.get("CF-Connecting-IP") || "", country: String((request as any).cf?.country || ""), status: 401 })); return Response.json({ ok: false, error: "unauthorized" }, { status: 401, headers: SECURITY_HEADERS }); }
         }
         const seoRes = await runSeoVisibilityCheck(env);
         return Response.json({ ok: true, ...seoRes }, { status: 200, headers: SECURITY_HEADERS });
@@ -1008,7 +1018,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
         const auth = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
         const expected = (env.RESEND_API_KEY || "").trim();
         if (!expected || auth !== expected) {
-          return Response.json({ ok: false, error: "unauthorized" }, { status: 401, headers: SECURITY_HEADERS });
+          { if (env.DB) bg(trackSecurityEvent(env, { kind: "admin_401", path: p, ip: request.headers.get("CF-Connecting-IP") || "", country: String((request as any).cf?.country || ""), status: 401 })); return Response.json({ ok: false, error: "unauthorized" }, { status: 401, headers: SECURITY_HEADERS }); }
         }
         const rep = await runAdminDailyReport(env, { force: true });
         return Response.json({ ok: rep.sent, ...rep }, { status: rep.sent ? 200 : 500, headers: SECURITY_HEADERS });
@@ -1062,8 +1072,8 @@ async function handle(request: Request, env: Env): Promise<Response> {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    return withEdgeCache(request, () => handle(request, env));
+  async fetch(request: Request, env: Env, ctx?: ExecutionContextLike): Promise<Response> {
+    return withEdgeCache(request, () => handle(request, env, ctx));
   },
   async scheduled(event: { cron?: string; scheduledTime?: number }, env: Env, ctx: ExecutionContextLike): Promise<void> {
     const cron = event?.cron ?? "";
