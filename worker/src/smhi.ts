@@ -1,7 +1,6 @@
-// SMHI-Cron i Workern: baka regnhistorik-frames + manifests + weather/live.json till R2.
-// Samma källa som Node-originen (SMHI Metobs param 5/2).
-// Obs: detta kan överstiga 10 ms CPU på gratisnivån — då behövs Workers Paid ($5/mån),
-// R2-egress är fortfarande 0 kr. Se worker/README.md.
+// SMHI-Cron i Workern: uppdelad morgon-batchning + rullande R2-lagring -> PNG-frames + weather/live.json.
+// Alla appar läser färdigbakade filer från R2 (0 SMHI-anrop per användare).
+// Rullande data i weather/staging/rain-batch-{0..4}.json rensar automatiskt dygn äldre än ROLLING_KEEP_DAYS.
 import { encodePng } from "./png.js";
 import { getR2Json, putR2Json, putR2Png, r2Prefix } from "./r2.js";
 import { getLiveProfile } from "./live-profiles.js";
@@ -9,15 +8,20 @@ import type { Env } from "./cf-types.js";
 
 const METOBS = "https://opendata-download-metobs.smhi.se/api/version/latest";
 const BOUNDS = { minLon: 10.5, minLat: 55.0, maxLon: 24.5, maxLat: 69.5 };
-const RW = 256, RH = 320; // regn-grid
+const RW = 256, RH = 320;
 const ALLOWED_DAYS = [14, 21, 28, 42] as const;
-const FRAMES_PER_DAYS: Record<number, number> = { 14: 8, 21: 11, 28: 10, 42: 11 };
-const STEP_DAYS: Record<number, number> = { 14: 2, 21: 2, 28: 3, 42: 4 };
+type RainSpan = (typeof ALLOWED_DAYS)[number];
+// iOS använder de 3 senaste framesen; 4-5 frames per spann ger full animation och ryms inom 56 rullande dygn
+const FRAMES_PER_DAYS: Record<RainSpan, number> = { 14: 5, 21: 5, 28: 5, 42: 4 };
+const STEP_DAYS: Record<RainSpan, number> = { 14: 2, 21: 2, 28: 3, 42: 4 };
 const SIGMA_M = 48000, DECAY_M = 75000, MAX_INTERP_M = 160000;
 const MAX_DAILY_MM = 150;
-const MAX_DAYS = 90;
+// 42d + 3 steg × 4d = 54 dygn (+ 2 d marginal) -> äldre dygn slängs automatiskt vid varje uppdatering
+const ROLLING_KEEP_DAYS = 56;
+const RAIN_BATCH_COUNT = 5;
+const MAX_TEMP_STATIONS = 36;
 
-async function fetchJson(url: string, timeoutMs = 40000): Promise<unknown> {
+async function fetchJson(url: string, timeoutMs = 25000): Promise<unknown> {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
@@ -26,13 +30,42 @@ async function fetchJson(url: string, timeoutMs = 40000): Promise<unknown> {
     return await r.json();
   } finally { clearTimeout(t); }
 }
+
 const dayOf = (x: string | Date) => (typeof x === "string" ? x : x.toISOString()).slice(0, 10);
 const addDays = (day: string, k: number) => dayOf(new Date(new Date(day + "T12:00:00Z").getTime() + k * 86400000));
 
-// --- regn (Metobs param 5) ---
 type Station = { id: string; lat: number; lon: number };
-async function pickRainStations(): Promise<Station[]> {
-  const j = (await fetchJson(`${METOBS}/parameter/5.json`, 60000)) as {
+type StationPlan = {
+  updatedAt: string;
+  plannedDay: string;
+  rainBatches: Station[][];
+  tempStations: Station[];
+};
+type RainBatchStore = {
+  updatedAt: string;
+  fetchedDay: string;
+  batchIndex: number;
+  stations: Record<string, { lat: number; lon: number }>;
+  days: Record<string, Record<string, number>>;
+  fetchedOk: number;
+  fetchedFail: number;
+};
+type TempPoint = {
+  lat: number; lon: number; latest: number; mean7: number; mean21: number;
+  min3: number; max3: number; min14: number; max14: number; thaw14: number; freeze14: number;
+};
+type TempBatchStore = {
+  updatedAt: string;
+  fetchedDay: string;
+  points: TempPoint[];
+};
+
+const planKey = (prefix: string) => `${prefix}/weather/staging/plan.json`;
+const rainBatchKey = (prefix: string, idx: number) => `${prefix}/weather/staging/rain-batch-${idx}.json`;
+const tempBatchKey = (prefix: string) => `${prefix}/weather/staging/temp-batch.json`;
+
+async function pickAllRainStations(): Promise<Station[]> {
+  const j = (await fetchJson(`${METOBS}/parameter/5.json`, 35000)) as {
     station?: { key: unknown; summary?: string; active?: boolean }[];
   };
   const cell = 0.7;
@@ -45,10 +78,31 @@ async function pickRainStations(): Promise<Station[]> {
     const k = `${Math.floor(lat / cell)}_${Math.floor(lon / cell)}`;
     if (!byCell.has(k)) byCell.set(k, { id: String(s.key), lat, lon });
   }
-  return [...byCell.values()];
+  return [...byCell.values()].sort((a, b) => a.lat - b.lat || a.lon - b.lon);
 }
-async function fetchStationDays(id: string): Promise<[string, number][]> {
-  const j = (await fetchJson(`${METOBS}/parameter/5/station/${id}/period/latest-months/data.json`)) as {
+
+async function pickTempStations(): Promise<Station[]> {
+  const j = (await fetchJson(`${METOBS}/parameter/2.json`, 35000)) as {
+    station?: { key: unknown; summary?: string; active?: boolean }[];
+  };
+  const cell = 1.2;
+  const byCell = new Map<string, Station>();
+  for (const st of j.station ?? []) {
+    const m = /Latitud:\s*(-?[\d.]+)\s+Longitud:\s*(-?[\d.]+)/.exec(st.summary ?? "");
+    if (!m || st.active === false) continue;
+    const lat = Number(m[1]), lon = Number(m[2]);
+    if (lon < BOUNDS.minLon || lon > BOUNDS.maxLon || lat < BOUNDS.minLat || lat > BOUNDS.maxLat) continue;
+    const k = `${Math.floor(lat / cell)}_${Math.floor(lon / cell)}`;
+    if (!byCell.has(k)) byCell.set(k, { id: String(st.key), lat, lon });
+  }
+  const sorted = [...byCell.values()].sort((a, b) => a.lat - b.lat || a.lon - b.lon);
+  if (sorted.length <= MAX_TEMP_STATIONS) return sorted;
+  const step = sorted.length / MAX_TEMP_STATIONS;
+  return Array.from({ length: MAX_TEMP_STATIONS }, (_, i) => sorted[Math.min(sorted.length - 1, Math.floor(i * step))]);
+}
+
+async function fetchRainStationDays(id: string): Promise<[string, number][]> {
+  const j = (await fetchJson(`${METOBS}/parameter/5/station/${id}/period/latest-months/data.json`, 20000)) as {
     value?: { ref?: string; value?: string | number }[];
     values?: { ref?: string; value?: string | number }[];
   };
@@ -68,35 +122,38 @@ function svShortDate(iso: string): string {
   return m >= 1 && m <= 12 && d >= 1 ? `${d} ${SV_MONTHS[m - 1]}` : iso;
 }
 
-// IDW-splat till rutnät (snabb: bara närmaste MAX_INTERP_M)
+// IDW-splat till rutnät med riktig avståndsdämpning (minD2 -> ensamma stationer blir aldrig hårda 160 km-cirklar)
 function splat(pts: { lat: number; lon: number; v: number }[], W: number, H: number): Float32Array {
   const out = new Float32Array(W * H);
   const wsum = new Float32Array(W * H);
+  const minD2Arr = new Float32Array(W * H).fill(1e18);
   const sig2 = 2 * SIGMA_M * SIGMA_M, dec2 = 2 * DECAY_M * DECAY_M;
   for (const p of pts) {
     const px = ((p.lon - BOUNDS.minLon) / (BOUNDS.maxLon - BOUNDS.minLon)) * W;
     const py = ((BOUNDS.maxLat - p.lat) / (BOUNDS.maxLat - BOUNDS.minLat)) * H;
-    const rCell = MAX_INTERP_M / (((BOUNDS.maxLon - BOUNDS.minLon) * 111000 * Math.cos((p.lat * Math.PI) / 180)) / W);
-    const rCellY = MAX_INTERP_M / (111000 * ((BOUNDS.maxLat - BOUNDS.minLat) / H));
-    const r = Math.ceil(Math.max(rCell, rCellY));
-    const minD2 = 0; // decay baseras på avstånd till närmaste punkt — approximera med egen cell
+    const mPerPxX = ((BOUNDS.maxLon - BOUNDS.minLon) * 111000 * Math.cos((p.lat * Math.PI) / 180)) / W;
+    const mPerPxY = 111000 * ((BOUNDS.maxLat - BOUNDS.minLat) / H);
+    const r = Math.ceil(Math.max(MAX_INTERP_M / mPerPxX, MAX_INTERP_M / mPerPxY));
     for (let yy = Math.max(0, Math.floor(py - r)); yy <= Math.min(H - 1, Math.ceil(py + r)); yy++) {
       for (let xx = Math.max(0, Math.floor(px - r)); xx <= Math.min(W - 1, Math.ceil(px + r)); xx++) {
-        const dLon = (xx + 0.5 - px) * (((BOUNDS.maxLon - BOUNDS.minLon) * 111000 * Math.cos((p.lat * Math.PI) / 180)) / W);
-        const dLat = (yy + 0.5 - py) * (111000 * ((BOUNDS.maxLat - BOUNDS.minLat) / H));
+        const dLon = (xx + 0.5 - px) * mPerPxX;
+        const dLat = (yy + 0.5 - py) * mPerPxY;
         const d2 = dLon * dLon + dLat * dLat;
         if (d2 > MAX_INTERP_M * MAX_INTERP_M) continue;
-        const w = Math.exp(-d2 / sig2) * Math.exp(-d2 / dec2);
-        out[yy * W + xx] += w * p.v;
-        wsum[yy * W + xx] += w;
+        const k = yy * W + xx;
+        if (d2 < minD2Arr[k]) minD2Arr[k] = d2;
+        const w = Math.exp(-d2 / sig2);
+        out[k] += w * p.v;
+        wsum[k] += w;
       }
     }
   }
-  for (let k = 0; k < W * H; k++) if (wsum[k] > 1e-9) out[k] /= wsum[k];
+  for (let k = 0; k < W * H; k++) {
+    if (wsum[k] > 1e-9) out[k] = (out[k] / wsum[k]) * Math.exp(-minD2Arr[k] / dec2);
+  }
   return out;
 }
 
-// akvarell-ramp per vecka (samma färger som servern)
 function ramp(mmPerWeek: number): [number, number, number, number] {
   const stops: [number, number, number, number, number][] = [
     [0, 42, 132, 178, 0], [3, 42, 132, 178, 0], [10, 24, 96, 168, 107],
@@ -112,6 +169,7 @@ function ramp(mmPerWeek: number): [number, number, number, number] {
   }
   return [18, 58, 138, 224];
 }
+
 function renderRain(field: Float32Array, spanDays: number, seed: number): Promise<Uint8Array> {
   const weeks = spanDays / 7;
   const rgba = new Uint8Array(RW * RH * 4);
@@ -133,177 +191,419 @@ function renderRain(field: Float32Array, spanDays: number, seed: number): Promis
   return encodePng(RW, RH, rgba);
 }
 
-async function bakeRain(env: Env, prefix: string): Promise<{ spans: number; frames: number }> {
-  const stations = await pickRainStations();
-  if (stations.length < 20) throw new Error("SMHI: för få regnstationer");
-  // hämta dygn parallellt (10 åt gången)
+// Steg 0: Bygg stationsplan (2 SMHI-anrop) — interleavad S<->N så varje batch täcker hela Sverige
+async function buildStationPlan(env: Env, prefix: string, today: string): Promise<StationPlan> {
+  const [rainStations, tempStations] = await Promise.all([pickAllRainStations(), pickTempStations()]);
+  if (rainStations.length < 40) throw new Error(`SMHI: för få regnstationer (${rainStations.length})`);
+  const rainBatches: Station[][] = Array.from({ length: RAIN_BATCH_COUNT }, () => []);
+  for (let i = 0; i < rainStations.length; i++) {
+    rainBatches[i % RAIN_BATCH_COUNT].push(rainStations[i]);
+  }
+  const plan: StationPlan = {
+    updatedAt: new Date().toISOString(),
+    plannedDay: today,
+    rainBatches,
+    tempStations,
+  };
+  await putR2Json(env, planKey(prefix), plan, "no-store");
+  return plan;
+}
+
+async function loadOrBuildPlan(env: Env, prefix: string, today: string): Promise<StationPlan> {
+  const existing = (await getR2Json(env, planKey(prefix), 0)) as StationPlan | null;
+  if (existing && Array.isArray(existing.rainBatches) && existing.rainBatches.length === RAIN_BATCH_COUNT) {
+    return existing;
+  }
+  return await buildStationPlan(env, prefix, today);
+}
+
+// Steg 1..5: Hämta 1 regnbatch (~35 stationer), slå ihop med befintlig R2-fil och släng dygn äldre än ROLLING_KEEP_DAYS
+async function runRainBatch(env: Env, prefix: string, batchIndex: number, today: string): Promise<{ batch: number; ok: number; fail: number; days: number }> {
+  const plan = await loadOrBuildPlan(env, prefix, today);
+  const targets = plan.rainBatches[batchIndex] ?? [];
+  const prev = (await getR2Json(env, rainBatchKey(prefix, batchIndex), 0)) as RainBatchStore | null;
   const days: Record<string, Record<string, number>> = {};
-  const stMap: Record<string, { lat: number; lon: number }> = {};
-  let done = 0;
-  const queue = [...stations];
+  if (prev?.days) {
+    for (const [d, row] of Object.entries(prev.days)) days[d] = { ...row };
+  }
+  const stations: Record<string, { lat: number; lon: number }> = { ...(prev?.stations ?? {}) };
+
+  let ok = 0, fail = 0;
+  let sampleErr = "";
+  const queue = [...targets];
   async function worker(): Promise<void> {
     while (queue.length > 0) {
-      const st = queue.pop()!;
-      stMap[st.id] = { lat: st.lat, lon: st.lon };
+      const st = queue.shift()!;
       try {
-        for (const [d, mm] of await fetchStationDays(st.id)) (days[d] ??= {})[st.id] = mm;
-      } catch { /* station nere */ }
-      done++;
+        const rows = await fetchRainStationDays(st.id);
+        if (rows.length > 0) {
+          stations[st.id] = { lat: st.lat, lon: st.lon };
+          for (const [d, mm] of rows) (days[d] ??= {})[st.id] = mm;
+          ok++;
+        } else {
+          fail++;
+        }
+      } catch (e) {
+        fail++;
+        if (!sampleErr) sampleErr = (e as Error).message;
+      }
     }
   }
-  await Promise.all(Array.from({ length: 10 }, () => worker()));
+  await Promise.all(Array.from({ length: 6 }, () => worker()));
+  if (fail > 0) console.warn(`[SMHI rain batch ${batchIndex}] ok=${ok} fail=${fail} sampleErr=${sampleErr}`);
+
+  // Rensa automatiskt allt äldre än ROLLING_KEEP_DAYS och stationer som inte längre har några dygn
+  const sortedDays = Object.keys(days).sort();
+  const latest = sortedDays[sortedDays.length - 1];
+  if (latest) {
+    const cutoff = addDays(latest, -(ROLLING_KEEP_DAYS - 1));
+    for (const d of sortedDays) if (d < cutoff) delete days[d];
+    const activeIds = new Set<string>();
+    for (const row of Object.values(days)) for (const id of Object.keys(row)) activeIds.add(id);
+    for (const id of Object.keys(stations)) if (!activeIds.has(id)) delete stations[id];
+  }
+
+  const keptDays = Object.keys(days).length;
+  // Skriv bara över om batchen har faktisk data (bevara annars gårdagens friska R2-batch)
+  if (keptDays > 0 && (ok >= 5 || !prev)) {
+    const store: RainBatchStore = {
+      updatedAt: new Date().toISOString(),
+      fetchedDay: today,
+      batchIndex,
+      stations,
+      days,
+      fetchedOk: ok,
+      fetchedFail: fail,
+    };
+    await putR2Json(env, rainBatchKey(prefix, batchIndex), store, "no-store");
+  }
+  return { batch: batchIndex, ok, fail, days: keptDays };
+}
+
+// Steg 6: Hämta temperaturstationer (~36 anrop) -> staging/temp-batch.json
+async function runTempBatch(env: Env, prefix: string, today: string): Promise<{ tempPoints: number; fail: number }> {
+  const plan = await loadOrBuildPlan(env, prefix, today);
+  const tPts: TempPoint[] = [];
+  let fail = 0;
+  let sampleErr = "";
+  const tq = [...(plan.tempStations ?? [])];
+  async function tWorker(): Promise<void> {
+    while (tq.length > 0) {
+      const st = tq.shift()!;
+      try {
+        const dj = (await fetchJson(`${METOBS}/parameter/2/station/${st.id}/period/latest-months/data.json`, 20000)) as {
+          value?: { ref?: string; value?: string | number }[];
+          values?: { ref?: string; value?: string | number }[];
+        };
+        const rows = (dj.value ?? dj.values ?? [])
+          .map((v) => ({ ref: String(v.ref ?? ""), val: Number(v.value) }))
+          .filter((v) => v.ref.length >= 10 && Number.isFinite(v.val))
+          .sort((a, b) => a.ref.localeCompare(b.ref));
+        if (rows.length < 3) continue;
+        const l21 = rows.slice(-21), l14 = rows.slice(-14), l7 = rows.slice(-7), l3 = rows.slice(-3);
+        tPts.push({
+          lat: st.lat, lon: st.lon,
+          latest: l3[l3.length - 1].val,
+          mean7: l7.reduce((a, x) => a + x.val, 0) / l7.length,
+          mean21: l21.reduce((a, x) => a + x.val, 0) / l21.length,
+          min3: Math.min(...l3.map((x) => x.val)),
+          max3: Math.max(...l3.map((x) => x.val)),
+          min14: Math.min(...l14.map((x) => x.val)),
+          max14: Math.max(...l14.map((x) => x.val)),
+          thaw14: l14.filter((x) => x.val > 0.5).length / l14.length,
+          freeze14: l14.filter((x) => x.val <= 0.0).length / l14.length,
+        });
+      } catch (e) {
+        fail++;
+        if (!sampleErr) sampleErr = (e as Error).message;
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: 6 }, () => tWorker()));
+  if (fail > 0) console.warn(`[SMHI temp batch] ok=${tPts.length} fail=${fail} sampleErr=${sampleErr}`);
+  if (tPts.length >= 10) {
+    const store: TempBatchStore = {
+      updatedAt: new Date().toISOString(),
+      fetchedDay: today,
+      points: tPts,
+    };
+    await putR2Json(env, tempBatchKey(prefix), store, "no-store");
+  }
+  return { tempPoints: tPts.length, fail };
+}
+
+async function loadMergedRainStaging(env: Env, prefix: string): Promise<{
+  days: Record<string, Record<string, number>>;
+  stations: Record<string, { lat: number; lon: number }>;
+  latest: string;
+  batchCount: number;
+}> {
+  const batches = await Promise.all(
+    Array.from({ length: RAIN_BATCH_COUNT }, (_, i) => getR2Json(env, rainBatchKey(prefix, i), 0) as Promise<RainBatchStore | null>),
+  );
+  const days: Record<string, Record<string, number>> = {};
+  const stations: Record<string, { lat: number; lon: number }> = {};
+  let batchCount = 0;
+  for (const b of batches) {
+    if (!b || !b.days) continue;
+    batchCount++;
+    for (const [id, st] of Object.entries(b.stations ?? {})) stations[id] = st;
+    for (const [d, row] of Object.entries(b.days)) {
+      const target = (days[d] ??= {});
+      for (const [id, mm] of Object.entries(row)) target[id] = mm;
+    }
+  }
   const dayKeys = Object.keys(days).sort();
   const latest = dayKeys[dayKeys.length - 1];
-  if (!latest) throw new Error("SMHI: inga giltiga regndygn");
-  const cutoff = addDays(latest, -(MAX_DAYS - 1));
+  if (!latest) throw new Error("SMHI staging: inga regndygn i R2 ännu");
+  const cutoff = addDays(latest, -(ROLLING_KEEP_DAYS - 1));
   for (const d of dayKeys) if (d < cutoff) delete days[d];
-  const live: { lat: number; lon: number; rain14: number; rain28: number; rain42: number }[] = [];
-  let totalFrames = 0;
-  for (const daysSpan of ALLOWED_DAYS) {
-    const frames: { id: string; startDate: string; endDate: string; daysAgoEnd: number; label: string; maxMm: number; url: string }[] = [];
+  return { days, stations, latest, batchCount };
+}
+
+function collectSpanPoints(
+  days: Record<string, Record<string, number>>,
+  stations: Record<string, { lat: number; lon: number }>,
+  start: string,
+  end: string,
+  daysSpan: number,
+): { lat: number; lon: number; v: number }[] {
+  const pts: { lat: number; lon: number; v: number }[] = [];
+  for (const [id, st] of Object.entries(stations)) {
+    let sum = 0, present = 0;
+    for (let d = start; d <= end; d = addDays(d, 1)) {
+      const v = days[d]?.[id];
+      if (v !== undefined) { sum += v; present++; }
+    }
+    if (present / daysSpan >= 0.6) pts.push({ lat: st.lat, lon: st.lon, v: sum });
+  }
+  return pts;
+}
+
+function assertSwedenCoverage(pts: { lat: number; lon: number; v: number }[], label: string): void {
+  let south = 0, mid = 0, north = 0;
+  for (const p of pts) {
+    if (p.lat < 59.5) south++;
+    else if (p.lat <= 62.5) mid++;
+    else north++;
+  }
+  if (pts.length < 30 || south < 6 || mid < 5 || north < 5) {
+    throw new Error(`SMHI geografisk spärr (${label}): tot=${pts.length} S=${south} M=${mid} N=${north} — skriver ej över R2`);
+  }
+}
+
+// Steg 7 & 8: Baka valda spann från R2-staging (0 SMHI-anrop), validera HELA spannen före första R2-skrivning
+async function bakeSpansFromStaging(
+  env: Env,
+  prefix: string,
+  spans: readonly RainSpan[],
+  alsoWriteLive: boolean,
+): Promise<{ spans: readonly RainSpan[]; frames: number; latest: string; stationsUsed: number }> {
+  const { days, stations, latest, batchCount } = await loadMergedRainStaging(env, prefix);
+  if (batchCount < 3) {
+    throw new Error(`SMHI staging: bara ${batchCount}/${RAIN_BATCH_COUNT} batcher finns — avbryter bakning`);
+  }
+
+  type PreparedFrame = {
+    key: string;
+    png: Uint8Array;
+    meta: { id: string; startDate: string; endDate: string; daysAgoEnd: number; label: string; maxMm: number; url: string };
+  };
+  type PreparedSpan = {
+    daysSpan: RainSpan;
+    stationCount: number;
+    frames: PreparedFrame[];
+    lastGrid: Float32Array;
+  };
+
+  const prepared: PreparedSpan[] = [];
+  for (const daysSpan of spans) {
     const nF = FRAMES_PER_DAYS[daysSpan];
     const step = STEP_DAYS[daysSpan];
+    const frames: PreparedFrame[] = [];
+    let lastGrid: Float32Array = new Float32Array(RW * RH);
+    let lastPtsCount = 0;
+
     for (let fi = 0; fi < nF; fi++) {
       const end = addDays(latest, -(nF - 1 - fi) * step);
       const start = addDays(end, -(daysSpan - 1));
-      const pts: { lat: number; lon: number; v: number }[] = [];
-      for (const [id, st] of Object.entries(stMap)) {
-        let sum = 0, present = 0;
-        for (let d = start; d <= end; d = addDays(d, 1)) {
-          const v = days[d]?.[id];
-          if (v !== undefined) { sum += v; present++; }
-        }
-        if (present / daysSpan >= 0.6) pts.push({ lat: st.lat, lon: st.lon, v: sum });
-      }
+      const pts = collectSpanPoints(days, stations, start, end, daysSpan);
+      assertSwedenCoverage(pts, `${daysSpan}d/${end}`);
       const grid = splat(pts, RW, RH);
       let frameMaxMm = 0;
       for (const v of grid) if (v > frameMaxMm) frameMaxMm = v;
       const id = `${end.replace(/-/g, "")}-${daysSpan}d-${(latest + pts.length).slice(-6)}`;
-      await putR2Png(env, `${prefix}/frames/rain/${daysSpan}d/${id}.png`, await renderRain(grid, daysSpan, fi));
+      const png = await renderRain(grid, daysSpan, fi);
       frames.push({
-        id, startDate: start, endDate: end, daysAgoEnd: Math.round((new Date(latest + "T12:00:00Z").getTime() - new Date(end + "T12:00:00Z").getTime()) / 86400000),
-        label: `${svShortDate(start)}–${svShortDate(end)} (${daysSpan} d)`, maxMm: Number(frameMaxMm.toFixed(1)),
-        url: `/api/v1/weather/rain-history/frame/${id}.png`,
+        key: `${prefix}/frames/rain/${daysSpan}d/${id}.png`,
+        png,
+        meta: {
+          id, startDate: start, endDate: end,
+          daysAgoEnd: Math.round((new Date(latest + "T12:00:00Z").getTime() - new Date(end + "T12:00:00Z").getTime()) / 86400000),
+          label: `${svShortDate(start)}–${svShortDate(end)} (${daysSpan} d)`,
+          maxMm: Number(frameMaxMm.toFixed(1)),
+          url: `/api/v1/weather/rain-history/frame/${id}.png`,
+        },
       });
-      if (fi === nF - 1 && (daysSpan === 14 || daysSpan === 28 || daysSpan === 42)) {
-        // sista framen = aktuellt spann — slå ihop rain14/rain28/rain42 per 0.5°-cell i weather/live.json
-        const liveByKey = new Map(live.map((c) => [`${c.lat},${c.lon}`, c]));
-        for (let lat = BOUNDS.minLat + 0.25; lat < BOUNDS.maxLat; lat += 0.5) {
-          for (let lon = BOUNDS.minLon + 0.25; lon < BOUNDS.maxLon; lon += 0.5) {
-            const px = Math.floor(((lon - BOUNDS.minLon) / (BOUNDS.maxLon - BOUNDS.minLon)) * RW);
-            const py = Math.floor(((BOUNDS.maxLat - lat) / (BOUNDS.maxLat - BOUNDS.minLat)) * RH);
-            const latR = Number(lat.toFixed(2)), lonR = Number(lon.toFixed(2));
-            const key = `${latR},${lonR}`;
-            let cell = liveByKey.get(key);
-            if (!cell) {
-              cell = { lat: latR, lon: lonR, rain14: 0, rain28: 0, rain42: 0 };
-              live.push(cell);
-              liveByKey.set(key, cell);
-            }
-            const val = Number(grid[py * RW + px].toFixed(1));
-            if (daysSpan === 14) cell.rain14 = val;
-            else if (daysSpan === 28) cell.rain28 = val;
-            else if (daysSpan === 42) cell.rain42 = val;
-          }
-        }
+      if (fi === nF - 1) {
+        lastGrid = grid;
+        lastPtsCount = pts.length;
       }
     }
-    await putR2Json(env, `${prefix}/frames/rain/manifest-${daysSpan}d.json`, {
-      updatedAt: new Date().toISOString(), referenceTime: latest, requestedDays: daysSpan, spanDays: daysSpan,
-      mode: "accumulated", stationCount: stations.length,
-      bounds: [BOUNDS.minLon, BOUNDS.minLat, BOUNDS.maxLon, BOUNDS.maxLat], width: RW, height: RH,
-      attribution: "Nederbörd: SMHI öppna data (Metobs), CC BY 4.0 — © SMHI",
-      frames,
-    }, "public, max-age=600");
-    totalFrames += frames.length;
+    prepared.push({ daysSpan, stationCount: lastPtsCount, frames, lastGrid });
   }
-  // Komplettera weather/live.json med SMHI-dygnsmedeltemperatur (Metobs parameter 2)
-  try {
-    const tj = (await fetchJson(`${METOBS}/parameter/2.json`, 40000)) as {
-      station?: { key: unknown; summary?: string; active?: boolean }[];
+
+  // Alla frames passerade geografisk spärr -> skriv atomiskt till R2
+  let totalFrames = 0;
+  let lastUsed = 0;
+  for (const sp of prepared) {
+    for (const f of sp.frames) await putR2Png(env, f.key, f.png);
+    await putR2Json(env, `${prefix}/frames/rain/manifest-${sp.daysSpan}d.json`, {
+      updatedAt: new Date().toISOString(),
+      referenceTime: latest,
+      requestedDays: sp.daysSpan,
+      spanDays: sp.daysSpan,
+      mode: "accumulated",
+      stationCount: sp.stationCount,
+      bounds: [BOUNDS.minLon, BOUNDS.minLat, BOUNDS.maxLon, BOUNDS.maxLat],
+      width: RW,
+      height: RH,
+      attribution: "Nederbörd: SMHI öppna data (Metobs), CC BY 4.0 — © SMHI",
+      frames: sp.frames.map((f) => f.meta),
+    }, "public, max-age=600");
+    totalFrames += sp.frames.length;
+    lastUsed = sp.stationCount;
+  }
+
+  if (alsoWriteLive) {
+    // Räkna ut senaste 14d/28d/42d-grid ur samma R2-staging (0 extra SMHI-anrop) + läs temp-batch
+    const gridForSpan = (span: RainSpan): Float32Array => {
+      const hit = prepared.find((p) => p.daysSpan === span);
+      if (hit) return hit.lastGrid;
+      const start = addDays(latest, -(span - 1));
+      const pts = collectSpanPoints(days, stations, start, latest, span);
+      assertSwedenCoverage(pts, `live-${span}d`);
+      return splat(pts, RW, RH);
     };
-    const byCell = new Map<string, Station>();
-    for (const st of tj.station ?? []) {
-      const m = /Latitud:\s*(-?[\d.]+)\s+Longitud:\s*(-?[\d.]+)/.exec(st.summary ?? "");
-      if (!m || st.active === false) continue;
-      const lat = Number(m[1]), lon = Number(m[2]);
-      if (lon < BOUNDS.minLon || lon > BOUNDS.maxLon || lat < BOUNDS.minLat || lat > BOUNDS.maxLat) continue;
-      const k = `${Math.floor(lat / 1.0)}_${Math.floor(lon / 1.0)}`;
-      if (!byCell.has(k)) byCell.set(k, { id: String(st.key), lat, lon });
-    }
-    const tPts: {
-      lat: number; lon: number; latest: number; mean7: number; mean21: number;
-      min3: number; max3: number; min14: number; max14: number; thaw14: number; freeze14: number;
-    }[] = [];
-    const tq = [...byCell.values()];
-    async function tWorker(): Promise<void> {
-      while (tq.length > 0) {
-        const st = tq.pop()!;
-        try {
-          const dj = (await fetchJson(`${METOBS}/parameter/2/station/${st.id}/period/latest-months/data.json`, 25000)) as {
-            value?: { ref?: string; value?: string | number }[];
-            values?: { ref?: string; value?: string | number }[];
-          };
-          const rows = (dj.value ?? dj.values ?? [])
-            .map((v) => ({ ref: String(v.ref ?? ""), val: Number(v.value) }))
-            .filter((v) => v.ref.length >= 10 && Number.isFinite(v.val))
-            .sort((a, b) => a.ref.localeCompare(b.ref));
-          if (rows.length < 3) continue;
-          const l21 = rows.slice(-21), l14 = rows.slice(-14), l7 = rows.slice(-7), l3 = rows.slice(-3);
-          tPts.push({
-            lat: st.lat, lon: st.lon,
-            latest: l3[l3.length - 1].val,
-            mean7: l7.reduce((a, x) => a + x.val, 0) / l7.length,
-            mean21: l21.reduce((a, x) => a + x.val, 0) / l21.length,
-            min3: Math.min(...l3.map((x) => x.val)),
-            max3: Math.max(...l3.map((x) => x.val)),
-            min14: Math.min(...l14.map((x) => x.val)),
-            max14: Math.max(...l14.map((x) => x.val)),
-            thaw14: l14.filter((x) => x.val > 0.5).length / l14.length,
-            freeze14: l14.filter((x) => x.val <= 0.0).length / l14.length,
-          });
-        } catch { /* skip */ }
+    const g14 = gridForSpan(14);
+    const g28 = gridForSpan(28);
+    const g42 = gridForSpan(42);
+
+    const tempStore = (await getR2Json(env, tempBatchKey(prefix), 0)) as TempBatchStore | null;
+    const tPts = tempStore?.points ?? [];
+    type TKey = "latest" | "mean7" | "mean21" | "min3" | "max3" | "min14" | "max14" | "thaw14" | "freeze14";
+    const idwT = (lat: number, lon: number, key: TKey) => {
+      const cosL = Math.cos((lat * Math.PI) / 180);
+      let num = 0, den = 0;
+      for (const p of tPts) {
+        const d2 = (p.lat - lat) ** 2 + ((p.lon - lon) * cosL) ** 2;
+        if (d2 < 1e-6) return p[key];
+        const w = 1 / (d2 + 0.04);
+        num += w * p[key]; den += w;
       }
-    }
-    await Promise.all(Array.from({ length: 8 }, () => tWorker()));
-    if (tPts.length >= 8) {
-      type TKey = "latest" | "mean7" | "mean21" | "min3" | "max3" | "min14" | "max14" | "thaw14" | "freeze14";
-      const idwT = (lat: number, lon: number, key: TKey) => {
-        const cosL = Math.cos((lat * Math.PI) / 180);
-        let num = 0, den = 0;
-        for (const p of tPts) {
-          const d2 = (p.lat - lat) ** 2 + ((p.lon - lon) * cosL) ** 2;
-          if (d2 < 1e-6) return p[key];
-          const w = 1 / (d2 + 0.04);
-          num += w * p[key]; den += w;
+      return den > 0 ? num / den : 0;
+    };
+
+    const live: LiveWeatherCell[] = [];
+    for (let lat = BOUNDS.minLat + 0.25; lat < BOUNDS.maxLat; lat += 0.5) {
+      for (let lon = BOUNDS.minLon + 0.25; lon < BOUNDS.maxLon; lon += 0.5) {
+        const px = Math.floor(((lon - BOUNDS.minLon) / (BOUNDS.maxLon - BOUNDS.minLon)) * RW);
+        const py = Math.floor(((BOUNDS.maxLat - lat) / (BOUNDS.maxLat - BOUNDS.minLat)) * RH);
+        const idx = py * RW + px;
+        const cell: LiveWeatherCell = {
+          lat: Number(lat.toFixed(2)),
+          lon: Number(lon.toFixed(2)),
+          rain14: Number(g14[idx].toFixed(1)),
+          rain28: Number(g28[idx].toFixed(1)),
+          rain42: Number(g42[idx].toFixed(1)),
+        };
+        if (tPts.length >= 8) {
+          cell.tempLatest = Number(idwT(cell.lat, cell.lon, "latest").toFixed(1));
+          cell.tempMean7d = Number(idwT(cell.lat, cell.lon, "mean7").toFixed(1));
+          cell.tempMean21d = Number(idwT(cell.lat, cell.lon, "mean21").toFixed(1));
+          cell.tempMin3d = Number(idwT(cell.lat, cell.lon, "min3").toFixed(1));
+          cell.tempMax3d = Number(idwT(cell.lat, cell.lon, "max3").toFixed(1));
+          cell.tempMin14d = Number(idwT(cell.lat, cell.lon, "min14").toFixed(1));
+          cell.tempMax14d = Number(idwT(cell.lat, cell.lon, "max14").toFixed(1));
+          cell.thawFrac14d = Number(idwT(cell.lat, cell.lon, "thaw14").toFixed(2));
+          cell.freezeFrac14d = Number(idwT(cell.lat, cell.lon, "freeze14").toFixed(2));
         }
-        return den > 0 ? num / den : 0;
-      };
-      for (const c of live as (typeof live[number] & {
-        tempLatest?: number; tempMean7d?: number; tempMean21d?: number;
-        tempMin3d?: number; tempMax3d?: number; tempMin14d?: number; tempMax14d?: number;
-        thawFrac14d?: number; freezeFrac14d?: number;
-      })[]) {
-        c.tempLatest = Number(idwT(c.lat, c.lon, "latest").toFixed(1));
-        c.tempMean7d = Number(idwT(c.lat, c.lon, "mean7").toFixed(1));
-        c.tempMean21d = Number(idwT(c.lat, c.lon, "mean21").toFixed(1));
-        c.tempMin3d = Number(idwT(c.lat, c.lon, "min3").toFixed(1));
-        c.tempMax3d = Number(idwT(c.lat, c.lon, "max3").toFixed(1));
-        c.tempMin14d = Number(idwT(c.lat, c.lon, "min14").toFixed(1));
-        c.tempMax14d = Number(idwT(c.lat, c.lon, "max14").toFixed(1));
-        c.thawFrac14d = Number(idwT(c.lat, c.lon, "thaw14").toFixed(2));
-        c.freezeFrac14d = Number(idwT(c.lat, c.lon, "freeze14").toFixed(2));
+        live.push(cell);
       }
     }
-  } catch { /* behåll regnceller om temp-API faller */ }
-  await putR2Json(env, `${prefix}/weather/live.json`, { updatedAt: new Date().toISOString(), latest, stationCount: stations.length, cells: live }, "public, max-age=300");
-  return { spans: ALLOWED_DAYS.length, frames: totalFrames };
+    await putR2Json(env, `${prefix}/weather/live.json`, {
+      updatedAt: new Date().toISOString(),
+      latest,
+      stationCount: lastUsed,
+      cells: live,
+    }, "public, max-age=300");
+  }
+
+  return { spans, frames: totalFrames, latest, stationsUsed: lastUsed };
 }
 
+// Morgon-scheduler för cron "*/10 6-7 * * *" (UTC): 1 lätt steg per 10-minuterstick
+export async function bakeWeatherBatchStep(env: Env, scheduledTimeMs = Date.now()): Promise<Record<string, unknown>> {
+  const prefix = r2Prefix(env);
+  const now = new Date(scheduledTimeMs);
+  const today = dayOf(now);
+  const utcH = now.getUTCHours();
+  const utcM = now.getUTCMinutes();
+  const slot = Math.floor(((utcH - 6) * 60 + utcM) / 10);
+
+  if (slot === 0) {
+    const plan = await buildStationPlan(env, prefix, today);
+    return { step: "plan", today, rainBatches: plan.rainBatches.map((b) => b.length), tempStations: plan.tempStations.length };
+  }
+  if (slot >= 1 && slot <= RAIN_BATCH_COUNT) {
+    const r = await runRainBatch(env, prefix, slot - 1, today);
+    return { step: `rain-batch-${slot - 1}`, today, ...r };
+  }
+  if (slot === RAIN_BATCH_COUNT + 1) {
+    const r = await runTempBatch(env, prefix, today);
+    return { step: "temp-batch", today, ...r };
+  }
+  if (slot === RAIN_BATCH_COUNT + 2) {
+    const r = await bakeSpansFromStaging(env, prefix, [14, 21], false);
+    return { step: "bake-14-21", today, ...r };
+  }
+  if (slot === RAIN_BATCH_COUNT + 3) {
+    const r = await bakeSpansFromStaging(env, prefix, [28, 42], true);
+    return { step: "bake-28-42-live", today, ...r };
+  }
+
+  // Slots 9..11 (07:30..07:50 UTC): självläkande kontroll — kör bara om ett steg som saknas idag
+  for (let i = 0; i < RAIN_BATCH_COUNT; i++) {
+    const b = (await getR2Json(env, rainBatchKey(prefix, i), 0)) as RainBatchStore | null;
+    if (!b || b.fetchedDay !== today) {
+      const r = await runRainBatch(env, prefix, i, today);
+      return { step: `retry-rain-batch-${i}`, today, ...r };
+    }
+  }
+  const tb = (await getR2Json(env, tempBatchKey(prefix), 0)) as TempBatchStore | null;
+  if (!tb || tb.fetchedDay !== today) {
+    const r = await runTempBatch(env, prefix, today);
+    return { step: "retry-temp-batch", today, ...r };
+  }
+  const m14 = (await getR2Json(env, `${prefix}/frames/rain/manifest-14d.json`, 0)) as { updatedAt?: string } | null;
+  if (!m14?.updatedAt || m14.updatedAt.slice(0, 10) !== today) {
+    const r = await bakeSpansFromStaging(env, prefix, [14, 21], false);
+    return { step: "retry-bake-14-21", today, ...r };
+  }
+  const m28 = (await getR2Json(env, `${prefix}/frames/rain/manifest-28d.json`, 0)) as { updatedAt?: string } | null;
+  if (!m28?.updatedAt || m28.updatedAt.slice(0, 10) !== today) {
+    const r = await bakeSpansFromStaging(env, prefix, [28, 42], true);
+    return { step: "retry-bake-28-42-live", today, ...r };
+  }
+  return { step: "noop-all-fresh", today, slot };
+}
+
+// Bakåtkompatibel wrapper om något anropar bakeWeatherCron direkt
 export async function bakeWeatherCron(env: Env): Promise<{ rainSpans: number; rainFrames: number }> {
   const prefix = r2Prefix(env);
-  const rain = await bakeRain(env, prefix);
-  return { rainSpans: rain.spans, rainFrames: rain.frames };
+  const r1 = await bakeSpansFromStaging(env, prefix, [14, 21], false);
+  const r2 = await bakeSpansFromStaging(env, prefix, [28, 42], true);
+  return { rainSpans: ALLOWED_DAYS.length, rainFrames: r1.frames + r2.frames };
 }
 
 export type LiveSpeciesMeta = {
@@ -562,9 +862,9 @@ function seasonFactorForSpecies(
     }
     if (month === 2) return 0;
     if (month === 12) {
-      if (lat >= 60.0) return 0;
-      const decFade = Math.max(0.55, 1 - (doy - 335) / 55);
-      const latFade = lat <= 57.5 ? 0.94 : Math.max(0, 0.94 * (1 - (lat - 57.5) / 3.4));
+      if (lat >= 60.8) return 0;
+      const decFade = Math.max(0.90, 1 - (doy - 335) / 140);
+      const latFade = lat <= 59.8 ? 0.98 : Math.max(0, 0.98 * (1 - (lat - 59.8) / 1.1));
       return decFade * latFade;
     }
   }
@@ -621,35 +921,41 @@ function thermalFactorForCell(cell: LiveWeatherCell | null, spMeta?: LiveSpecies
   const min3 = cell.tempMin3d ?? mean7;
   const max3 = cell.tempMax3d ?? mean7;
   const latest = cell.tempLatest ?? mean7;
+  const thaw14 = cell.thawFrac14d ?? (mean7 >= 0 ? 0.75 : 0.25);
   const id = spMeta?.id ?? "";
   const season = spMeta?.season;
   const sM = season && season.length >= 2 ? Number(season[0]) : 7;
   const eM = season && season.length >= 2 ? Number(season[1]) : 10;
   const wrapsYear = sM > eM;
 
-  // 1. Vinterskivling: vaknar vid blidväder (+1..+8 °C) efter frost, men 0 i ihållande minusgrader/snö
+  // 1. Vinterskivling: tål djupfrysning (-7 °C) på lövved så länge senaste 14 d haft tydliga töperioder
   if (id === "vinterskivling") {
-    if (max3 < 0.8 || latest < -1.0 || mean7 < -2.2) return 0;
+    if (mean7 < -3.8 || min3 < -8.0 || latest < -7.5 || thaw14 < 0.42) return 0;
     if (mean7 < 1.2) {
-      // Nyligen slagit om till tö -> bara absoluta toppbiotoper i skyddad lövskog
-      const thawBoost = Math.max(0, Math.min(1, (max3 - 0.8) / 3.2));
-      return 0.74 + 0.16 * thawBoost;
+      const thawScore = Math.max(0, Math.min(1, (thaw14 - 0.42) / 0.35));
+      return 0.77 + 0.07 * thawScore;
     }
-    return mean7 > 13 ? 0.55 : 0.94;
+    return mean7 > 13 ? 0.55 : 0.98;
   }
 
-  // 2. Ostronmussling & Judasöra: kräver milt, fuktigt vinterväder (ingen hård frost senaste veckan)
+  // 2. Ostronmussling & Judasöra: vedlevande vinterarter som består genom måttliga nattfroster vid töperiod
   if (wrapsYear) {
-    if (max3 < 1.5 || latest < 0.3 || mean7 < 0.0 || min3 < -2.2) return 0;
-    if (mean7 < 2.8) return 0.74 + 0.18 * (mean7 / 2.8);
-    return mean7 > 14 ? 0.62 : 0.93;
+    if (mean7 < -3.0 || min3 < -7.2 || latest < -6.8 || thaw14 < 0.45) return 0;
+    if (mean7 < 2.8) {
+      const thawScore = Math.max(0, Math.min(1, (thaw14 - 0.45) / 0.32));
+      return 0.76 + 0.07 * thawScore;
+    }
+    return mean7 > 14 ? 0.62 : 0.97;
   }
 
-  // 3. Frostvaxing (Botaniskas 4:e vintersvamp): frostutlöst i tallskog, tål lätta nattfroster vid dagsmeja
+  // 3. Frostvaxing (Botaniskas 4:e vintersvamp): frostutlöst i tallskog, består in i mild dec före djup tjäle
   if (id === "frostvaxing") {
-    if (min3 < -3.5 || max3 < 1.0 || latest < -0.5 || mean7 < -0.8) return 0;
-    if (mean7 < 3.0) return 0.76 + 0.16 * ((mean7 + 0.8) / 3.8);
-    return mean7 > 13 ? 0.55 : 0.93;
+    if (mean7 < -2.6 || min3 < -6.8 || latest < -6.6 || thaw14 < 0.48) return 0;
+    if (mean7 < 3.0) {
+      const thawScore = Math.max(0, Math.min(1, (thaw14 - 0.48) / 0.30));
+      return 0.77 + 0.07 * thawScore;
+    }
+    return mean7 > 13 ? 0.55 : 0.97;
   }
 
   // 4. Artspecifik termisk modell för samtliga 57 vår-, sommar- och höstarter
@@ -934,7 +1240,7 @@ export function computeLiveFactor(
 
   const obsBoost = Math.min(COMBINED_OBS_CAP, artBoost + userBoost);
   const m = ctx.asOf.getUTCMonth() + 1;
-  const winterCap = (m === 12 || m === 1 || m === 2) ? 0.86 : 1.12;
+  const winterCap = (m === 12 || m === 1 || m === 2) ? 0.88 : 1.12;
   const base = Math.min(winterCap, seasonF * weatherF);
   return Math.min(winterCap + (obsBoost > 0 ? Math.min(0.10, obsBoost) : 0), base + obsBoost);
 }

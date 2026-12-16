@@ -30,6 +30,7 @@ export interface Env {
   TILE_REV?: string; // bakåtkompat
   APP_ID?: string;
   FREE_HIDE_FRACTION?: string;
+  ALLOW_QUERY_ENTS?: string;
 }
 export interface ExecutionContextLike {
   waitUntil(p: Promise<unknown>): void;

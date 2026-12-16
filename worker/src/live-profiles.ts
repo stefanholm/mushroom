@@ -1,4 +1,4 @@
-// Artspecifika Live-fenologiprofiler för samtliga 61 svamparter (endast static=0 / Live-läge).
+// Artspecifika Live-fenologiprofiler för samtliga 55 svamparter (endast static=0 / Live-läge).
 // Habitat (static=1) och förbakade R2-tiles påverkas aldrig av denna fil.
 
 export type LiveGuild =
@@ -89,12 +89,10 @@ export const LIVE_SPECIES_PROFILES: Record<string, LiveSpeciesProfile> = {
   // === 1. VÅRARTER (4) — vaknar söder -> norr vid snösmältning & markuppvärmning ===
   "toppmurkla": p("spring_melt", { tOptLo: 7.0, tOptHi: 15.0, floodTolerance: 0.65, evapWeight: 1.10 }),
   "rund-toppmurkla": p("spring_melt", { tOptLo: 8.0, tOptHi: 16.0, tKill3d: -1.0, floodTolerance: 0.55, evapWeight: 1.15 }),
-  "varskivling": p("spring_melt", { tOptLo: 7.0, tOptHi: 16.0, tKill3d: -1.0, warmUpBonus: 0.10, floodTolerance: 0.50, evapWeight: 1.25 }),
   "varmusseron": p("spring_melt", { tMin: 4.0, tOptLo: 9.0, tOptHi: 17.0, tMax: 22.0, tKill3d: -1.0, warmUpBonus: 0.10, floodTolerance: 0.40, evapWeight: 1.30 }),
 
   // === 2. SOMMARVÄRMEARTER (7) — trivs i sommarvärme, torkkänsliga på tunn mark ===
   "svavelticka": p("summer_thermo", { tMin: 5.0, tOptLo: 12.5, tOptHi: 22.0, tKill3d: 0.0, maxFreeze14d: 0.15, rainWindowDays: 21, floodTolerance: 0.80, evapWeight: 0.60, liveSeason: [5, 10] }),
-  "rod-svavelticka": p("summer_thermo", { tOptLo: 14.0, tOptHi: 23.0, tKill3d: 1.5, rainWindowDays: 21, floodTolerance: 0.75, evapWeight: 0.65 }),
   "blek-ostronmussling": p("summer_thermo", { tMin: 4.5, tOptLo: 11.5, tOptHi: 22.0, tKill3d: -0.5, maxFreeze14d: 0.22, rainWindowDays: 14, floodTolerance: 0.85, evapWeight: 0.65, liveSeason: [6, 10] }),
   "finluden-stensopp": p("summer_thermo", { tOptLo: 14.0, tOptHi: 22.0, tKill3d: 1.5, coolFlushBonus: 0.08, rainWindowDays: 14, floodTolerance: 0.45, evapWeight: 1.20 }),
   "blek-kantarell": p("summer_thermo", { tOptLo: 13.0, tOptHi: 21.0, rainWindowDays: 21, floodTolerance: 0.70, evapWeight: 0.95 }),
@@ -110,7 +108,6 @@ export const LIVE_SPECIES_PROFILES: Record<string, LiveSpeciesProfile> = {
   "snobolischampinjon": p("autumn_tender", { tOptLo: 10.0, tOptHi: 19.0, coolFlushBonus: 0.08, rainWindowDays: 14, floodTolerance: 0.45, evapWeight: 1.35 }),
   "jatteroksvamp": p("autumn_tender", { tOptLo: 11.0, tOptHi: 19.0, rainWindowDays: 21, floodTolerance: 0.50, evapWeight: 1.25, liveSeason: [7, 10] }),
   "fjallig-blacksvamp": p("autumn_tender", { tMin: 2.5, tOptLo: 7.0, tOptHi: 16.0, tKill3d: -1.0, coolFlushBonus: 0.08, rainWindowDays: 14, floodTolerance: 0.75, evapWeight: 1.20 }),
-  "rodnande-blacksvamp": p("autumn_tender", { tOptLo: 11.0, tOptHi: 19.0, tKill3d: 0.0, rainWindowDays: 21, floodTolerance: 0.65, evapWeight: 1.00 }),
   "blodsopp": p("autumn_tender", { tOptLo: 11.0, tOptHi: 19.0, tKill3d: 0.0, coolFlushBonus: 0.08, rainWindowDays: 21, floodTolerance: 0.65, evapWeight: 1.00 }),
   "blasopp": p("autumn_tender", { tOptLo: 11.0, tOptHi: 19.0, tKill3d: 0.5, rainWindowDays: 21, rainOptHiWk: 28, floodTolerance: 0.30, evapWeight: 1.20 }),
   "gulsopp": p("autumn_tender", { tOptLo: 11.0, tOptHi: 19.0, tKill3d: 0.0, rainWindowDays: 21, floodTolerance: 0.60, evapWeight: 1.05 }),
@@ -131,7 +128,6 @@ export const LIVE_SPECIES_PROFILES: Record<string, LiveSpeciesProfile> = {
   "rodbrun-stensopp": p("autumn_hardy", { tOptLo: 8.0, tOptHi: 16.0, coolFlushBonus: 0.12, rainWindowDays: 21, rainOptHiWk: 30, floodTolerance: 0.40, evapWeight: 1.10 }),
   "jattemusseron": p("autumn_hardy", { tOptLo: 7.0, tOptHi: 15.0, coolFlushBonus: 0.08, rainWindowDays: 21, rainOptHiWk: 26, floodTolerance: 0.20, evapWeight: 1.20 }),
   "tallblodriska": p("autumn_hardy", { tOptLo: 7.0, tOptHi: 16.0, tKill3d: -2.0, rainWindowDays: 21, rainOptHiWk: 28, floodTolerance: 0.35, evapWeight: 1.10 }),
-  "blodriska": p("autumn_hardy", { tOptLo: 7.0, tOptHi: 16.0, rainWindowDays: 21, rainOptHiWk: 30, floodTolerance: 0.40, evapWeight: 1.10 }),
   "granblodriska": p("autumn_hardy", { tOptLo: 7.0, tOptHi: 16.0, rainWindowDays: 28, floodTolerance: 0.80, evapWeight: 0.90 }),
   "zonerad-granblodriska": p("autumn_hardy", { tMin: 2.0, tOptLo: 6.0, tOptHi: 15.0, tKill3d: -2.0, rainWindowDays: 28, floodTolerance: 0.80, evapWeight: 0.90 }),
   "rimskivling": p("autumn_hardy", { tOptLo: 7.0, tOptHi: 15.0, rainWindowDays: 28, floodTolerance: 0.75, evapWeight: 0.90 }),
@@ -141,17 +137,15 @@ export const LIVE_SPECIES_PROFILES: Record<string, LiveSpeciesProfile> = {
   "citronslemskivling": p("autumn_hardy", { tMin: 2.0, tOptLo: 6.0, tOptHi: 15.0, tKill3d: -2.0, rainWindowDays: 28, floodTolerance: 0.80, evapWeight: 0.90 }),
 
   // === 5. SENHÖST & KYLAÄLSKARE (11) — hämmas av varm sept, älskar svalt regn & lätt frost ===
-  "trattkantarell": p("late_cold", { tMin: 1.5, tOptLo: 4.0, tOptHi: 12.0, tMax: 18.0, tKill3d: -2.0, coolFlushBonus: 0.10, rainWindowDays: 42, floodTolerance: 0.92, evapWeight: 0.70 }),
+  "trattkantarell": p("late_cold", { tMin: 0.5, tOptLo: 4.0, tOptHi: 12.0, tMax: 18.0, tKill3d: -3.5, coolFlushBonus: 0.10, rainWindowDays: 42, floodTolerance: 0.92, evapWeight: 0.70 }),
   "rodgul-trumpetsvamp": p("late_cold", { tMin: 2.0, tOptLo: 5.0, tOptHi: 13.0, tMax: 19.0, tKill3d: -1.5, coolFlushBonus: 0.08, rainWindowDays: 42, floodTolerance: 0.90, evapWeight: 0.75 }),
   "svart-trumpetsvamp": p("late_cold", { tMin: 3.0, tOptLo: 6.0, tOptHi: 15.0, tMax: 20.0, tKill3d: -1.0, coolFlushBonus: 0.08, rainWindowDays: 42, floodTolerance: 0.95, evapWeight: 0.75 }),
   "blek-taggsvamp": p("late_cold", { tMin: 2.0, tOptLo: 5.0, tOptHi: 14.0, tMax: 20.0, tKill3d: -2.0, rainWindowDays: 28, floodTolerance: 0.80, evapWeight: 0.80 }),
   "rodgul-taggsvamp": p("late_cold", { tMin: 2.0, tOptLo: 5.0, tOptHi: 14.0, tMax: 20.0, tKill3d: -2.0, rainWindowDays: 28, floodTolerance: 0.85, evapWeight: 0.78 }),
-  "bla-taggsvamp": p("late_cold", { tMin: 2.0, tOptLo: 5.0, tOptHi: 14.0, tMax: 20.0, tKill3d: -2.0, rainWindowDays: 28, floodTolerance: 0.75, evapWeight: 0.80 }),
   "blamusseron": p("late_cold", { tMin: 1.0, tOptLo: 4.0, tOptHi: 12.0, tMax: 17.0, tKill3d: -2.5, coolFlushBonus: 0.12, rainWindowDays: 28, floodTolerance: 0.75, evapWeight: 0.85 }),
   "streckmusseron": p("late_cold", { tMin: 0.5, tOptLo: 3.0, tOptHi: 11.0, tMax: 17.0, tKill3d: -3.0, coolFlushBonus: 0.10, rainWindowDays: 28, floodTolerance: 0.60, evapWeight: 0.85 }),
   "sotvaxing": p("late_cold", { tMin: 1.0, tOptLo: 4.0, tOptHi: 12.0, tMax: 17.0, tKill3d: -2.5, rainWindowDays: 28, floodTolerance: 0.80, evapWeight: 0.80 }),
   "rokslojskivling": p("late_cold", { tMin: 0.5, tOptLo: 3.0, tOptHi: 12.0, tMax: 18.0, tKill3d: -3.0, rainWindowDays: 28, floodTolerance: 0.90, evapWeight: 0.60 }),
-  "honungsskivling": p("late_cold", { tMin: 2.0, tOptLo: 5.0, tOptHi: 14.0, tMax: 19.0, tKill3d: -2.0, coolFlushBonus: 0.10, rainWindowDays: 28, floodTolerance: 0.88, evapWeight: 0.65 }),
 
   // === 6. VINTER & FROSTUTLÖSTA (4) — behåller verifierad Botaniska-vinterkalibrering ===
   "vinterskivling": p("frost_winter", { rainWindowDays: 42, floodTolerance: 0.92, evapWeight: 0.55 }),

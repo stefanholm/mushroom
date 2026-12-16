@@ -47,21 +47,69 @@ export function r2Response(o: { body: ReadableStream<Uint8Array>; size: number; 
   });
 }
 
+export interface EdgeCacheLike {
+  match(req: Request): Promise<Response | undefined>;
+  put(req: Request, res: Response): Promise<void>;
+}
+
+export function edgeCache(): EdgeCacheLike | null {
+  const g = globalThis as unknown as { caches?: { default?: EdgeCacheLike } };
+  return g.caches?.default ?? null;
+}
+
+function isImmutableR2Key(key: string): boolean {
+  return key.includes("/hotspots/") || key.includes("/overview/") ||
+    key.endsWith("/catalog.json") || key.endsWith("/shop.json") || key.endsWith("/manifest.json");
+}
+
 const jsonCache = new Map<string, { at: number; value: unknown }>();
 const JSON_TTL_MS = 60_000;
-export async function getR2Json(env: Env, key: string, ttlMs = JSON_TTL_MS): Promise<unknown | null> {
+export async function getR2Json(env: Env, key: string, ttlMs = JSON_TTL_MS, missTtlMs = 0): Promise<unknown | null> {
   const c = jsonCache.get(key);
-  if (c && Date.now() - c.at < ttlMs) return c.value;
+  if (c) {
+    const limit = c.value === null ? missTtlMs : ttlMs;
+    if (limit > 0 && Date.now() - c.at < limit) return c.value;
+  }
+  const ec = isImmutableR2Key(key) ? edgeCache() : null;
+  const edgeReq = ec ? new Request("https://api.naturradar.se/__edge/r2/" + encodeURIComponent(key)) : null;
+  if (ec && edgeReq) {
+    try {
+      const hit = await ec.match(edgeReq);
+      if (hit) {
+        if (hit.headers.get("X-R2-Miss") === "1") {
+          if (missTtlMs > 0) jsonCache.set(key, { at: Date.now(), value: null });
+          return null;
+        }
+        const value = JSON.parse(await hit.text());
+        jsonCache.set(key, { at: Date.now(), value });
+        return value;
+      }
+    } catch { /* fall through */ }
+  }
   const o = await getR2(env, key);
-  if (!o) return null;
+  if (!o) {
+    if (missTtlMs > 0) jsonCache.set(key, { at: Date.now(), value: null });
+    if (ec && edgeReq && missTtlMs > 0) {
+      await ec.put(edgeReq, new Response("null", {
+        headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=3600", "X-R2-Miss": "1" },
+      })).catch(() => {});
+    }
+    return null;
+  }
   const text = await new Response(o.body).text();
   let value: unknown = null;
   try { value = JSON.parse(text); } catch { return null; }
   jsonCache.set(key, { at: Date.now(), value });
+  if (ec && edgeReq) {
+    await ec.put(edgeReq, new Response(text, {
+      headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=86400" },
+    })).catch(() => {});
+  }
   return value;
 }
 
 export async function putR2Json(env: Env, key: string, value: unknown, cacheControl = "public, max-age=300"): Promise<void> {
+  jsonCache.delete(key);
   const body = new TextEncoder().encode(JSON.stringify(value));
   await env.TILES.put(key, body.buffer as ArrayBuffer, { httpMetadata: { contentType: "application/json; charset=utf-8", cacheControl } });
 }

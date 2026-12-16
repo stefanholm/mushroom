@@ -49,10 +49,14 @@ export async function encodePng(width: number, height: number, rgba: Uint8Array)
   const comp = new ((globalThis as unknown as { DeflateStream?: typeof CompressionStream }).DeflateStream ?? CompressionStream)("deflate");
   const stream = new Blob([raw as BlobPart]).stream().pipeThrough(comp);
   const idat = new Uint8Array(await new Response(stream).arrayBuffer());
-  const out = new Uint8Array(sig.length + 25 + idat.length + 12);
-  out.set(sig, 0);
-  out.set(chunk("IHDR", ihdr), sig.length);
-  out.set(chunk("IDAT", idat), sig.length + 25);
-  out.set(chunk("IEND", new Uint8Array(0)), sig.length + 25 + idat.length);
+  const ihdrChunk = chunk("IHDR", ihdr);
+  const idatChunk = chunk("IDAT", idat);
+  const iendChunk = chunk("IEND", new Uint8Array(0));
+  const out = new Uint8Array(sig.length + ihdrChunk.length + idatChunk.length + iendChunk.length);
+  let off = 0;
+  out.set(sig, off); off += sig.length;
+  out.set(ihdrChunk, off); off += ihdrChunk.length;
+  out.set(idatChunk, off); off += idatChunk.length;
+  out.set(iendChunk, off);
   return out;
 }
