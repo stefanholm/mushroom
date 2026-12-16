@@ -1,4 +1,4 @@
-import { handleCountyCors, handleCountyForecast, handleSeasonSubscribe, handleSeasonUnsubscribe } from "./county_api";
+import { handleCountyCors, handleCountyForecast, handleSeasonSubscribe, handlePageview, handleSeasonUnsubscribe, handleSeasonVerify, runAdminDailyReport, runSeasonAlertDispatch } from "./county_api";
 // Svampradar edge-Worker — origin-fri variant (R2 + D1 + SMHI-cron).
 //
 // Statiskt från R2 (immutable): tiles, ikoner, manifest.json, overview-JSON,
@@ -968,7 +968,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
       if (request.method === "GET" && p === "/api/v1/appstore-rating") return await handleAppStoreRating();
       if (
         request.method === "OPTIONS" &&
-        (p === "/api/v1/county-forecast" || p === "/api/v1/season-subscribe" || p === "/api/v1/season-unsubscribe")
+        (p === "/api/v1/county-forecast" || p === "/api/v1/season-subscribe" || p === "/api/v1/season-unsubscribe" || p === "/api/v1/season-verify" || p === "/api/v1/pageview")
       ) {
         return handleCountyCors(SECURITY_HEADERS);
       }
@@ -978,8 +978,23 @@ async function handle(request: Request, env: Env): Promise<Response> {
       if (request.method === "POST" && p === "/api/v1/season-subscribe") {
         return await handleSeasonSubscribe(request, env, SECURITY_HEADERS);
       }
+      if (request.method === "GET" && p === "/api/v1/season-verify") {
+        return await handleSeasonVerify(url, env, SECURITY_HEADERS);
+      }
       if ((request.method === "GET" || request.method === "POST") && p === "/api/v1/season-unsubscribe") {
         return await handleSeasonUnsubscribe(request, url, env, SECURITY_HEADERS);
+      }
+      if (request.method === "POST" && p === "/api/v1/pageview") {
+        return await handlePageview(request, env, SECURITY_HEADERS);
+      }
+      if (request.method === "POST" && p === "/api/v1/admin-report-test") {
+        const auth = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
+        const expected = (env.RESEND_API_KEY || "").trim();
+        if (!expected || auth !== expected) {
+          return Response.json({ ok: false, error: "unauthorized" }, { status: 401, headers: SECURITY_HEADERS });
+        }
+        const rep = await runAdminDailyReport(env, { force: true });
+        return Response.json({ ok: rep.sent, ...rep }, { status: rep.sent ? 200 : 500, headers: SECURITY_HEADERS });
       }
       if ((request.method === "POST" || request.method === "DELETE") && p === "/api/v1/signals/clear") return await clearDeviceSignals(request, env);
       if (request.method === "POST" && p === "/api/report-signal") return await reportSignal(request, env);
@@ -1045,6 +1060,14 @@ export default {
       );
       return;
     }
+    if (cron === "0 15,16 * * *") {
+      ctx.waitUntil(
+        runAdminDailyReport(env, { scheduledTime })
+          .then((r) => console.log(`cron admin-daily-report klar: ${JSON.stringify(r)}`))
+          .catch((e) => console.error("cron admin-daily-report misslyckades:", (e as Error).message)),
+      );
+      return;
+    }
     // 0 */6 * * *: endast Artportalen-synk + prewarm (krockar aldrig med SMHI-budgeten)
 
     ctx.waitUntil(
@@ -1055,6 +1078,9 @@ export default {
         prewarmHotCaches(env)
           .then((r) => console.log(`cron prewarm klar: ${JSON.stringify(r)}`))
           .catch((e) => console.error("cron prewarm misslyckades:", (e as Error).message)),
+        runSeasonAlertDispatch(env)
+          .then((r) => console.log(`cron season-alerts klar: ${JSON.stringify(r)}`))
+          .catch((e) => console.error("cron season-alerts misslyckades:", (e as Error).message)),
       ]),
     );
   },

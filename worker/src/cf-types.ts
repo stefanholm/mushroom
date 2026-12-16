@@ -34,6 +34,7 @@ export interface Env {
   RESEND_API_KEY?: string;
   RESEND_FROM?: string;
   SUPPORT_EMAIL?: string;
+  ADMIN_REPORT_EMAIL?: string;
 }
 export interface ExecutionContextLike {
   waitUntil(p: Promise<unknown>): void;
