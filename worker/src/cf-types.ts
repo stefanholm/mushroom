@@ -31,6 +31,9 @@ export interface Env {
   APP_ID?: string;
   FREE_HIDE_FRACTION?: string;
   ALLOW_QUERY_ENTS?: string;
+  RESEND_API_KEY?: string;
+  RESEND_FROM?: string;
+  SUPPORT_EMAIL?: string;
 }
 export interface ExecutionContextLike {
   waitUntil(p: Promise<unknown>): void;

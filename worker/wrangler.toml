@@ -36,3 +36,4 @@ ORIGIN_URL = ""
 # Tillåt ?ents= från iOS StoreKit-sandbox tills App Store Server API-kvittoverifiering är klar
 ALLOW_QUERY_ENTS = "1"
 SUPPORT_EMAIL = "support@naturradar.se"
+RESEND_FROM = "Naturradar <noreply@naturradar.se>"

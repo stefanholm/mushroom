@@ -1,4 +1,4 @@
-import { handleCountyCors, handleCountyForecast, handleSeasonSubscribe } from "./county_api";
+import { handleCountyCors, handleCountyForecast, handleSeasonSubscribe, handleSeasonUnsubscribe } from "./county_api";
 // Svampradar edge-Worker — origin-fri variant (R2 + D1 + SMHI-cron).
 //
 // Statiskt från R2 (immutable): tiles, ikoner, manifest.json, overview-JSON,
@@ -966,7 +966,10 @@ async function handle(request: Request, env: Env): Promise<Response> {
       if (request.method === "GET" && p === "/api/v1/profile/nicknames") return await getTakenNicknames(request, env);
       if (request.method === "POST" && p === "/api/v1/profile/nickname") return await reserveNickname(request, env);
       if (request.method === "GET" && p === "/api/v1/appstore-rating") return await handleAppStoreRating();
-      if (request.method === "OPTIONS" && (p === "/api/v1/county-forecast" || p === "/api/v1/season-subscribe")) {
+      if (
+        request.method === "OPTIONS" &&
+        (p === "/api/v1/county-forecast" || p === "/api/v1/season-subscribe" || p === "/api/v1/season-unsubscribe")
+      ) {
         return handleCountyCors(SECURITY_HEADERS);
       }
       if (request.method === "GET" && p === "/api/v1/county-forecast") {
@@ -974,6 +977,9 @@ async function handle(request: Request, env: Env): Promise<Response> {
       }
       if (request.method === "POST" && p === "/api/v1/season-subscribe") {
         return await handleSeasonSubscribe(request, env, SECURITY_HEADERS);
+      }
+      if ((request.method === "GET" || request.method === "POST") && p === "/api/v1/season-unsubscribe") {
+        return await handleSeasonUnsubscribe(request, url, env, SECURITY_HEADERS);
       }
       if ((request.method === "POST" || request.method === "DELETE") && p === "/api/v1/signals/clear") return await clearDeviceSignals(request, env);
       if (request.method === "POST" && p === "/api/report-signal") return await reportSignal(request, env);
