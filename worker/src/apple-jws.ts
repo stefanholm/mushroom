@@ -264,7 +264,7 @@ export async function verifyAppleStoreKitJws(
 
   if (header.alg !== "ES256") throw new Error(`Otillåten JWS-algoritm: ${header.alg ?? "saknas"}`);
 
-  const expectedBundle = (env.APP_BUNDLE_ID || "se.holm.Svampradar").trim();
+  const expectedBundle = (env.APP_BUNDLE_ID || "se.naturradar.svampradar").trim();
   if (payload.bundleId !== expectedBundle) {
     throw new Error(`Fel bundleId: ${payload.bundleId ?? "saknas"}`);
   }

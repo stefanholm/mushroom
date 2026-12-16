@@ -35,7 +35,7 @@ FREE_HIDE_FRACTION = "0.3"
 ORIGIN_URL = ""
 # Produktion: kryptografisk ES256 JWS-verifiering via POST /api/verify-receipt
 ALLOW_QUERY_ENTS = "0"
-APP_BUNDLE_ID = "se.holm.Svampradar"
+APP_BUNDLE_ID = "se.naturradar.svampradar"
 GIT_SHA = "74308ac"
 DEPLOYED_AT = ""
 SUPPORT_EMAIL = "support@naturradar.se"
