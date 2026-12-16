@@ -1877,6 +1877,29 @@ def layout_html(*, title: str, desc: str, canonical: str, active_slug: str, body
 {reveal_js}
 {extra_script}
 <script defer src="/assets/mosquitoes.js?v=22"></script>
+<script>
+(function(){{
+  try {{
+    if (navigator.doNotTrack === "1") return;
+    var day = new Date().toISOString().slice(0, 10);
+    var key = "nr_pv_day";
+    var isNew = false;
+    try {{
+      if (localStorage.getItem(key) !== day) {{
+        localStorage.setItem(key, day);
+        isNew = true;
+      }}
+    }} catch (e) {{}}
+    var payload = JSON.stringify({{ path: location.pathname, ref: document.referrer || "", isNew: isNew }});
+    var url = "https://api.naturradar.se/api/v1/pageview";
+    if (navigator.sendBeacon) {{
+      navigator.sendBeacon(url, new Blob([payload], {{ type: "application/json" }}));
+    }} else {{
+      fetch(url, {{ method: "POST", headers: {{ "content-type": "application/json" }}, body: payload, keepalive: true }}).catch(function(){{}});
+    }}
+  }} catch (e) {{}}
+}})();
+</script>
 </body>
 </html>"""
 
@@ -2212,16 +2235,22 @@ LANDING_JS = """
   }
 
   function setCounty(slug){
-    const c = getCountyObj(slug);
+    const isAll = slug === 'all';
+    const c = getCountyObj(isAll ? savedCounty : slug);
     try { localStorage.setItem('nr_county', c.slug); } catch (e) {}
     if (liveCountySel && liveCountySel.value !== c.slug) liveCountySel.value = c.slug;
-    if (followCountySel && followCountySel.value !== c.slug) followCountySel.value = c.slug;
+    if (followCountySel) {
+      const targetFollow = isAll ? 'all' : c.slug;
+      if (followCountySel.value !== targetFollow) followCountySel.value = targetFollow;
+    }
     updateWeekendCard(c);
     updateFirstInCounty(c);
   }
 
   if (liveCountySel) liveCountySel.addEventListener('change', () => setCounty(liveCountySel.value));
-  if (followCountySel) followCountySel.addEventListener('change', () => setCounty(followCountySel.value));
+  if (followCountySel) followCountySel.addEventListener('change', () => {
+    if (followCountySel.value !== 'all') setCounty(followCountySel.value);
+  });
   window.addEventListener('nr:activity-loaded', () => updateFirstInCounty(getCountyObj(liveCountySel ? liveCountySel.value : savedCounty)));
 
   if (wxShareBtn) {
@@ -2243,23 +2272,30 @@ LANDING_JS = """
     followForm.addEventListener('submit', (ev) => {
       ev.preventDefault();
       const email = (document.getElementById('followEmail')?.value || '').trim();
-      const county = getCountyObj(followCountySel ? followCountySel.value : savedCounty);
-      const spVal = followSpeciesSel ? followSpeciesSel.value : 'alla';
+      const rawCounty = followCountySel ? followCountySel.value : savedCounty;
+      const isAllCounties = rawCounty === 'all';
+      const county = isAllCounties ? { slug: 'all', name: 'Alla län (Hela Sverige)' } : getCountyObj(rawCounty);
+      const rawSp = followSpeciesSel ? followSpeciesSel.value : 'alla';
+      const spVal = rawSp === 'alla' ? 'all' : rawSp;
       const spLabel = followSpeciesSel ? followSpeciesSel.options[followSpeciesSel.selectedIndex].text : 'Alla arter';
+      const freqSel = document.getElementById('followFreq');
+      const freqVal = freqSel ? freqSel.value : 'peaks';
+      const freqLabel = freqSel ? freqSel.options[freqSel.selectedIndex].text : 'Bara toppar';
       if (!email) return;
       if (followStatus) followStatus.textContent = 'Sparar bevakning…';
       fetch('https://api.naturradar.se/api/v1/season-subscribe', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email, county: county.slug, countyName: county.name, species: spVal })
+        body: JSON.stringify({ email, county: county.slug, countyName: county.name, species: spVal, frequency: freqVal })
       }).then(r => {
         if (!r.ok) throw new Error('status ' + r.status);
-        if (followStatus) followStatus.textContent = 'Klart! Du bevakar nu ' + spLabel + ' i ' + county.name + '.';
+        if (followStatus) followStatus.textContent = 'Nästan klart! Vi har skickat ett bekräftelsemejl till ' + email + ' – klicka på knappen i mejlet för att aktivera bevakningen.';
         followForm.reset();
+        if (freqSel) freqSel.value = freqVal;
         setCounty(county.slug);
       }).catch(() => {
         const subj = encodeURIComponent('Följ mitt län: ' + county.name + ' (' + spLabel + ')');
-        const body = encodeURIComponent('Hej! Jag vill ha säsongspåminnelse för ' + spLabel + ' i ' + county.name + '. Min e-post: ' + email);
+        const body = encodeURIComponent('Hej! Jag vill ha säsongspåminnelse (' + freqLabel + ') för ' + spLabel + ' i ' + county.name + '. Min e-post: ' + email);
         if (followStatus) {
           followStatus.innerHTML = 'Aktivera din bevakning direkt via mejl: <a href="mailto:support@naturradar.se?subject=' + subj + '&body=' + body + '" style="color:#F7DA96;text-decoration:underline;">Skicka bevakningsmejl →</a>';
         }
@@ -3822,11 +3858,16 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media, pac
         <p style="margin:0 0 8px;font-size:.9rem;color:var(--muted);">Välj län och art så skickar vi en kort säsongspåminnelse när rätt graddagar och regn slår in. Ingen spam.</p>
         <form id="followCountyForm" class="follow-form">
           <div class="follow-row">
-            <select id="followCounty" aria-label="Välj län att följa">{county_opts_home}</select>
+            <select id="followCounty" aria-label="Välj län att följa"><option value="all">Alla län (Hela Sverige)</option>{county_opts_home}</select>
             <select id="followSpecies" aria-label="Välj art att bevaka">{sp_opts_home}</select>
           </div>
+          <select id="followFreq" aria-label="Välj hur ofta du vill få mejl">
+            <option value="peaks" selected>Bara toppar (max 1 mejl var 14:e dag)</option>
+            <option value="weekly">Veckokoll i säsong (max 1 mejl/vecka)</option>
+            <option value="instant">Direkt vid nya fynd (max 2 mejl/vecka)</option>
+          </select>
           <input type="email" id="followEmail" required placeholder="din@epost.se" aria-label="Din e-postadress">
-          <button type="submit" class="btn btn-primary" style="justify-content:center;">Bevaka mitt län via mejl</button>
+          <button type="submit" class="btn btn-primary" style="justify-content:center;">Bevaka via mejl</button>
           <p id="followStatus" class="follow-status" role="status" aria-live="polite"></p>
         </form>
       </article>
