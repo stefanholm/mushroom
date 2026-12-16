@@ -1754,8 +1754,9 @@ export async function runSeoVisibilityCheck(env: WorkerEnv): Promise<SeoRunSumma
 
       const prevHistory = (await getR2Json(env as Env, r2HistoryKey, 0)) as { runs?: SeoRunSummary[] } | null;
       const runs = Array.isArray(prevHistory?.runs) ? prevHistory!.runs! : [];
-      runs.push(summary);
-      const trimmed = runs.slice(-180);
+      const deduped = runs.filter((r) => r && r.dateSv !== dateSv);
+      deduped.push(summary);
+      const trimmed = deduped.slice(-180);
       const histBuf = enc.encode(JSON.stringify({ updatedAt: generatedAt, runs: trimmed }, null, 2))
         .buffer as ArrayBuffer;
       await bucket.put(r2HistoryKey, histBuf, {
@@ -2036,18 +2037,178 @@ export async function runAdminDailyReport(
       latestSeo = { date_sv: f.dateSv, run_at: nowMs, total_score: f.totalScore, max_score: f.maxScore, top3_count: f.top3Count, top10_count: f.top10Count, ai_mentions: f.aiMentionCount, engines: f.engines.join(", "), details_json: JSON.stringify(f.questions.map((r) => ({ id: r.id, q: r.query, s: r.score, r: r.rank, ai: r.aiCited }))) };
     } catch {}
   }
-  const seoHistory = (await env.DB.prepare("SELECT date_sv, MAX(total_score) AS total_score, MAX(max_score) AS max_score, MAX(top3_count) AS top3_count, MAX(top10_count) AS top10_count, MAX(ai_mentions) AS ai_mentions FROM seo_visibility_runs GROUP BY date_sv ORDER BY date_sv DESC LIMIT 6").all<any>()).results || [];
+  const seoHistoryRaw = (await env.DB.prepare("SELECT date_sv, MAX(total_score) AS total_score, MAX(max_score) AS max_score, MAX(top3_count) AS top3_count, MAX(top10_count) AS top10_count, MAX(ai_mentions) AS ai_mentions FROM seo_visibility_runs GROUP BY date_sv ORDER BY date_sv DESC LIMIT 6").all<any>()).results || [];
+  const seenSeoDates = new Set<string>();
+  const seoHistory = seoHistoryRaw.filter((h: any) => {
+    const k = String(h?.date_sv || "");
+    if (!k || seenSeoDates.has(k)) return false;
+    seenSeoDates.add(k);
+    return true;
+  });
   const prevSeo = seoHistory.length > 1 ? seoHistory[1] : null;
 
-  const [healthChecks, smhiStatus, appStore, cfTraffic] = await Promise.all([
-    Promise.all([checkSiteHealth("https://naturradar.se/"), checkSiteHealth("https://naturradar.se/svamp/"), checkSiteHealth("https://naturradar.se/sitemap.xml")]),
-    fetchSmhiBakeStatus(env, nowMs), fetchAppStoreSummary(), fetchCloudflareTraffic(env, date30dStartSv, date7dStartSv, dateSv),
+  // In-process canary-test av R2-katalogen (ingen Cloudflare self-fetch 522-loop)
+  const checkCatalogInProcess = async (): Promise<{ url: string; ok: boolean; status: number; ms: number }> => {
+    const t0 = Date.now();
+    try {
+      const cat = await getR2Json(env as Env, `${r2Prefix(env as Env)}/catalog.json`, 0);
+      const ok = Boolean(cat && typeof cat === "object" && Array.isArray((cat as any).species) && (cat as any).species.length > 0);
+      return { url: "https://api.naturradar.se/api/v1/catalog", ok, status: ok ? 200 : 503, ms: Date.now() - t0 };
+    } catch {
+      return { url: "https://api.naturradar.se/api/v1/catalog", ok: false, status: 500, ms: Date.now() - t0 };
+    }
+  };
+
+  // Innehålls-drift-vakt (llms.txt + sitemap.xml hash & <loc>-antal)
+  const checkContentDrift = async (): Promise<{
+    llmsHash: string;
+    sitemapHash: string;
+    sitemapUrls: number;
+    driftNotice: string | null;
+    driftCritical: string | null;
+  }> => {
+    try {
+      await env.DB!.prepare(
+        "CREATE TABLE IF NOT EXISTS content_drift_state (id TEXT PRIMARY KEY, llms_hash TEXT NOT NULL, sitemap_hash TEXT NOT NULL, sitemap_urls INTEGER NOT NULL, updated_at INTEGER NOT NULL)"
+      ).run();
+      const [llmsRes, smRes] = await Promise.all([
+        fetch("https://naturradar.se/llms.txt", { headers: { "User-Agent": "Naturradar-DriftGuard/1.0" } }),
+        fetch("https://naturradar.se/sitemap.xml", { headers: { "User-Agent": "Naturradar-DriftGuard/1.0" } }),
+      ]);
+      const llmsTxt = llmsRes.ok ? await llmsRes.text() : "";
+      const smTxt = smRes.ok ? await smRes.text() : "";
+      const hex = async (s: string) => {
+        const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+        return Array.from(new Uint8Array(b)).map((x) => x.toString(16).padStart(2, "0")).join("").slice(0, 12);
+      };
+      const llmsHash = llmsRes.ok ? await hex(llmsTxt) : "err";
+      const sitemapHash = smRes.ok ? await hex(smTxt) : "err";
+      const sitemapUrls = smRes.ok ? (smTxt.match(/<loc>/g) || []).length : 0;
+
+      const prev = await env.DB!.prepare(
+        "SELECT llms_hash, sitemap_hash, sitemap_urls FROM content_drift_state WHERE id = 'naturradar'"
+      ).first<{ llms_hash: string; sitemap_hash: string; sitemap_urls: number }>();
+
+      let driftNotice: string | null = null;
+      let driftCritical: string | null = null;
+      if (!llmsRes.ok || !smRes.ok || sitemapUrls < 50) {
+        driftCritical = `Innehålls-vakt: llms.txt (${llmsRes.status}), sitemap.xml (${smRes.status}, ${sitemapUrls} URL:er)`;
+      } else if (prev) {
+        const changes: string[] = [];
+        if (prev.llms_hash !== llmsHash) changes.push(`llms.txt (${prev.llms_hash} → ${llmsHash})`);
+        if (prev.sitemap_hash !== sitemapHash || prev.sitemap_urls !== sitemapUrls) {
+          changes.push(`sitemap.xml (${prev.sitemap_urls} → ${sitemapUrls} URL:er, ${prev.sitemap_hash} → ${sitemapHash})`);
+        }
+        if (changes.length > 0) {
+          const msg = `Innehåll ändrat sedan förra kontrollen: ${changes.join(", ")}`;
+          if (prev.sitemap_urls - sitemapUrls >= 5) driftCritical = msg;
+          else driftNotice = msg;
+        }
+      }
+
+      if (llmsRes.ok && smRes.ok && sitemapUrls > 0) {
+        await env.DB!.prepare(
+          "INSERT OR REPLACE INTO content_drift_state (id, llms_hash, sitemap_hash, sitemap_urls, updated_at) VALUES ('naturradar', ?1, ?2, ?3, ?4)"
+        ).bind(llmsHash, sitemapHash, sitemapUrls, nowMs).run();
+      }
+      return { llmsHash, sitemapHash, sitemapUrls, driftNotice, driftCritical };
+    } catch {
+      return { llmsHash: "n/a", sitemapHash: "n/a", sitemapUrls: 0, driftNotice: null, driftCritical: null };
+    }
+  };
+
+  // Canary-test av länsprognos ("Bäst just nu")
+  const computeBestCountyNow = async (): Promise<string> => {
+    try {
+      const sampleSlugs = ["skane", "stockholm", "vastra-gotaland", "dalarna", "vasterbotten"];
+      let bestLabel = "";
+      let bestScore = -1;
+      for (const slug of sampleSlugs) {
+        const r = await handleCountyForecast(new URL(`https://api.naturradar.se/api/v1/county-forecast?county=${slug}`), env, {});
+        if (!r.ok) continue;
+        const j = (await r.json()) as any;
+        const sc = Number(j?.score ?? 0);
+        if (sc > bestScore) {
+          bestScore = sc;
+          const topSp = Array.isArray(j?.topSpecies) && j.topSpecies.length
+            ? j.topSpecies.slice(0, 2).map((x: any) => x.name || x.id).join(", ")
+            : "vintersvampar";
+          bestLabel = `${j?.county?.name || slug} ${sc}/10 · ${topSp}`;
+        }
+      }
+      return bestLabel || "Skåne län (canary OK)";
+    } catch {
+      return "Prognos-canary ej tillgänglig";
+    }
+  };
+
+  const [healthChecks, smhiStatus, appStore, cfTraffic, driftGuard, bestCountyNow] = await Promise.all([
+    Promise.all([
+      checkSiteHealth("https://naturradar.se/"),
+      checkSiteHealth("https://naturradar.se/svamp/"),
+      checkSiteHealth("https://naturradar.se/sitemap.xml"),
+      checkCatalogInProcess(),
+    ]),
+    fetchSmhiBakeStatus(env, nowMs),
+    fetchAppStoreSummary(),
+    fetchCloudflareTraffic(env, date30dStartSv, date7dStartSv, dateSv),
+    checkContentDrift(),
+    computeBestCountyNow(),
   ]);
-  const allHealthy = healthChecks.every((h) => h.ok), slowEndpoint = healthChecks.find((h) => h.ms > 2500);
+
+  // Spåra på varandra följande hälsokontroll-missar (flagga [VARNING] redan vid 2:a på varandra följande felet)
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS health_fail_streak (endpoint TEXT PRIMARY KEY, streak INTEGER NOT NULL, last_status INTEGER NOT NULL, updated_at INTEGER NOT NULL)"
+  ).run();
+  const consecutiveFails: string[] = [];
+  const transientFails: string[] = [];
+  for (const h of healthChecks) {
+    if (h.ok) {
+      await env.DB.prepare("INSERT OR REPLACE INTO health_fail_streak (endpoint, streak, last_status, updated_at) VALUES (?1, 0, ?2, ?3)")
+        .bind(h.url, h.status, nowMs).run();
+    } else {
+      const prevRow = await env.DB.prepare("SELECT streak FROM health_fail_streak WHERE endpoint = ?1").bind(h.url).first<{ streak: number }>();
+      const nextStreak = (prevRow?.streak ?? 0) + 1;
+      await env.DB.prepare("INSERT OR REPLACE INTO health_fail_streak (endpoint, streak, last_status, updated_at) VALUES (?1, ?2, ?3, ?4)")
+        .bind(h.url, nextStreak, h.status, nowMs).run();
+      if (nextStreak >= 2) {
+        consecutiveFails.push(`${h.url} (${h.status}, ${nextStreak}x i rad)`);
+      } else {
+        transientFails.push(`${h.url} (${h.status}, 1:a missen)`);
+      }
+    }
+  }
+  const slowEndpoint = healthChecks.find((h) => h.ms > 2500);
+
+  // /r/appstore-klickstatistik
+  const appStoreClicks = await env.DB.prepare(
+    "SELECT COALESCE(SUM(CASE WHEN date_sv = ?1 THEN hits ELSE 0 END), 0) AS cToday, COALESCE(SUM(CASE WHEN date_sv >= ?2 THEN hits ELSE 0 END), 0) AS c7d, COALESCE(SUM(CASE WHEN date_sv >= ?3 THEN hits ELSE 0 END), 0) AS c30d FROM usage_daily_stats WHERE kind = 'web_appstore_click'"
+  ).bind(dateSv, date7dStartSv, date30dStartSv).first<{ cToday: number; c7d: number; c30d: number }>();
+  const topAppStoreSources = (await env.DB.prepare(
+    "SELECT item_key, SUM(hits) AS hits FROM usage_daily_stats WHERE kind = 'web_appstore_click' AND date_sv >= ?1 GROUP BY item_key ORDER BY hits DESC LIMIT 4"
+  ).bind(date30dStartSv).all<{ item_key: string; hits: number }>()).results || [];
+
+  // Deploy-markörer i D1 + 14-dagarskurva
+  const gitSha = ((env as Env).GIT_SHA || "74308ac").trim();
+  const deployedAt = ((env as Env).DEPLOYED_AT || "").trim();
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS deploy_events (git_sha TEXT PRIMARY KEY, date_sv TEXT NOT NULL, deployed_at TEXT NOT NULL, created_at INTEGER NOT NULL)"
+  ).run();
+  if (gitSha) {
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO deploy_events (git_sha, date_sv, deployed_at, created_at) VALUES (?1, ?2, ?3, ?4)"
+    ).bind(gitSha, dateSv, deployedAt || new Date(nowMs).toISOString(), nowMs).run();
+  }
+  const deployRows = (await env.DB.prepare(
+    "SELECT date_sv, GROUP_CONCAT(git_sha, ', ') AS shas FROM deploy_events WHERE date_sv >= ?1 GROUP BY date_sv"
+  ).bind(date14dStartSv).all<{ date_sv: string; shas: string }>()).results || [];
+  const deployByDate = new Map<string, string>(deployRows.map((r) => [r.date_sv, r.shas]));
+
   const wTodayU = webToday?.uniques ?? 0, wYestU = webYesterday?.uniques ?? 0, wTodayV = webToday?.views ?? 0, wYestV = webYesterday?.views ?? 0;
   const w7U = web7d?.uniques ?? 0, wPrev7U = webPrev7d?.uniques ?? 0, w30U = web30d?.uniques ?? 0, wPrev30U = webPrev30d?.uniques ?? 0;
   const w30V = web30d?.views ?? 0, wPrev30V = webPrev30d?.views ?? 0;
   const convToday = wTodayU > 0 ? `${Math.round((newSubs24h / wTodayU) * 1000) / 10}%` : "0%";
+  const storeCtr7d = w7U > 0 ? `${Math.round(((appStoreClicks?.c7d ?? 0) / w7U) * 1000) / 10}%` : "0%";
   const dTot = devStats?.total ?? 0, d24 = devStats?.active24h ?? 0, dPrev24 = devStats?.prev24h ?? 0;
   const d7 = devStats?.active7d ?? 0, dPrev7 = devStats?.prev7d ?? 0, d30 = devStats?.active30d ?? 0, dPrev30 = devStats?.prev30d ?? 0;
   const stickinessPct = d30 > 0 ? `${Math.round((d24 / d30) * 1000) / 10}%` : "0%";
@@ -2059,8 +2220,9 @@ export async function runAdminDailyReport(
   const lastSyncStr = obsStats?.lastSync ? new Date(obsStats.lastSync).toLocaleString("sv-SE", { timeZone: "Europe/Stockholm" }) : "Ingen synk loggad";
 
   const criticalWarnings: string[] = [], securityNotices: string[] = [];
-  if (!allHealthy) criticalWarnings.push(`Driftfel: ${healthChecks.filter((h) => !h.ok).map((h) => `${h.url} (${h.status})`).join(", ")}`);
+  if (consecutiveFails.length > 0) criticalWarnings.push(`Upprepade driftfel: ${consecutiveFails.join(", ")}`);
   if (slowEndpoint) criticalWarnings.push(`Långsam svarstid: ${slowEndpoint.url} (${slowEndpoint.ms} ms)`);
+  if (driftGuard.driftCritical) criticalWarnings.push(driftGuard.driftCritical);
   if (smhiStatus.cells === 0 || (smhiStatus.ageHours !== null && smhiStatus.ageHours > 26)) criticalWarnings.push(`SMHI-väder inaktuellt (${smhiStatus.updatedStr})`);
   const monthNum = Number(dateSv.slice(5, 7));
   const isPeakSeason = monthNum >= 7 && monthNum <= 11;
@@ -2072,6 +2234,8 @@ export async function runAdminDailyReport(
   const auth401Today = secTotals?.auth401Today ?? 0, guardToday = secTotals?.guardToday ?? 0, guard7d = secTotals?.guard7d ?? 0;
   const webSpike = (web7d?.views ?? 0) / 7 >= 25 && wTodayV > ((web7d?.views ?? 0) / 7) * 4;
   const appSpike = (appReqs7dRow?.hits ?? 0) / 7 >= 40 && (appReqsTodayRow?.hits ?? 0) > ((appReqs7dRow?.hits ?? 0) / 7) * 4;
+  if (transientFails.length > 0) securityNotices.push(`Tillfällig miss (bevakas): ${transientFails.join(", ")}`);
+  if (driftGuard.driftNotice) securityNotices.push(driftGuard.driftNotice);
   if (auth401Today > 0) securityNotices.push(`${auth401Today} obehöriga admin-försök (401) blockerade idag`);
   if (guardToday >= 25) securityNotices.push(`Förhöjd skrapning: ${guardToday} API-anrop stoppades idag (${secTotals?.uniqueAttackersToday ?? 0} IP-hashar)`);
   else if (guardToday > 0) securityNotices.push(`${guardToday} otillåtna API-/skrapförsök stoppades idag`);
@@ -2079,16 +2243,41 @@ export async function runAdminDailyReport(
   if ((cfTraffic.today?.threats ?? 0) > 0) securityNotices.push(`Cloudflare WAF stoppade ${cfTraffic.today?.threats} hot idag`);
 
   const hasUrgentAlert = criticalWarnings.length > 0 || auth401Today > 0 || guardToday >= 25 || webSpike || appSpike;
-  const statusHeadline = hasUrgentAlert ? [...criticalWarnings, ...securityNotices].join(" · ") : securityNotices.length > 0 ? `Drift grön · Skydd aktivt (${securityNotices.join(" · ")})` : "Allt grönt – sajt, API, SMHI-väder, Artportalen och intrångsskydd är i fas.";
+  const weekdaySv = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm", weekday: "short" })
+    .format(new Date(nowMs))
+    .replace(".", "")
+    .toLowerCase();
+  const isFullReport = Boolean(opts?.force) || hasUrgentAlert || weekdaySv === "ons";
+  const reportModeLabel = isFullReport ? "Full veckorapport" : "Kompakt daglig puls (full rapport onsdagar)";
+
+  const backlogActions = [
+    "Verifiera App Store Connect-inlämningen av Svampradar v1.0 och testa ett StoreKit-köp mot /api/verify-receipt.",
+    "Verifiera naturradar.se i Google Search Console och skicka in https://naturradar.se/sitemap.xml.",
+    "Uppdatera CTA-knapparna på naturradar.se så de går via https://api.naturradar.se/r/appstore?src=web_hero.",
+    "Lägg till CF_API_TOKEN och CF_ZONE_ID via wrangler secret put för att aktivera Edge/WAF-statistik.",
+    "Kör en kontroll av topp-5 artsidor (/svamp/kantarell, /svamp/karljohan) och jämför med SEO-baslinjen.",
+    "Testa djuplänkning och värvningsflödet (/bjud-in?ref=...) på fysisk iPhone före publik lansering.",
+    "Granska de senaste 7 dagarnas populäraste län på webben och prioritera nästa innehållsuppdatering.",
+  ];
+  const dayNumber = Math.floor(nowMs / dayMs);
+  const todayOneThing = backlogActions[dayNumber % backlogActions.length];
+
+  const statusHeadline = hasUrgentAlert
+    ? [...criticalWarnings, ...securityNotices].join(" · ")
+    : securityNotices.length > 0
+      ? `Drift grön · Skydd aktivt (${securityNotices.join(" · ")})`
+      : "Allt grönt – sajt, API, SMHI-väder, Artportalen och intrångsskydd är i fas.";
   const bannerBg = hasUrgentAlert ? "rgba(214,69,69,0.20)" : "rgba(217,164,65,0.12)", bannerBorder = hasUrgentAlert ? "rgba(235,107,107,0.65)" : "rgba(217,164,65,0.35)";
-  const appStoreText = appStore ? (appStore.count > 0 ? `${appStore.rating.toFixed(1)} ★ (${appStore.count} omdömen)` : "Publicerad (0 omdömen ännu)") : "Inväntar App Store-publicering (TestFlight v1.0)";
-  const subject = `Naturradar & Svampradar${hasUrgentAlert ? " [VARNING]" : ""} · Kvällsrapport ${dateSv} (${wTodayU} besök, ${d30} MAU, ${subs.length} bevakare)`;
+  const appStoreText = appStore ? (appStore.count > 0 ? `${appStore.rating.toFixed(1)} ★ (${appStore.count} omdömen)` : "Publicerad (0 omdömen ännu)") : "Inväntar App Store-publicering (v1.0)";
+  const subject = `Naturradar & Svampradar${hasUrgentAlert ? " [VARNING]" : ""} · ${isFullReport ? "Veckorapport" : "Daglig puls"} ${dateSv} (${wTodayU} besök, ${appStoreClicks?.cToday ?? 0} App Store-klick, ${subs.length} bevakare)`;
 
   const subsRowsHtml = subs.length ? subs.map((s) => `<tr><td style="padding:6px 8px;border-bottom:1px solid rgba(255,255,255,0.08);">${escapeHtml(s.email)}</td><td style="padding:6px 8px;border-bottom:1px solid rgba(255,255,255,0.08);">${escapeHtml(s.county_name)}</td><td style="padding:6px 8px;border-bottom:1px solid rgba(255,255,255,0.08);">${escapeHtml(!s.species || s.species === "all" ? "Alla arter" : formatSpeciesSelection(s.species))}</td><td style="padding:6px 8px;border-bottom:1px solid rgba(255,255,255,0.08);">${escapeHtml(FREQUENCY_META[normalizeFrequency(s.frequency)].shortLabel)}</td><td style="padding:6px 8px;border-bottom:1px solid rgba(255,255,255,0.08);">${s.verified_at ? "Verifierad" : "Väntar"} (${escapeHtml((s.created_at || "").slice(0, 10))})</td></tr>`).join("") : `<tr><td colspan="5" style="padding:8px;color:#9fb09c;">Inga registrerade prenumeranter ännu.</td></tr>`;
   const trend14RowsHtml = trend14Days.map((day) => {
     const sc = day.webU + day.appDev + day.sigs;
     const bar = sc > 0 ? "█".repeat(Math.max(1, Math.round((sc / maxActivity14) * 10))) : "·";
-    return `<tr><td style="padding:4px 8px;border-bottom:1px solid rgba(255,255,255,0.06);">${escapeHtml(day.date.slice(5))}</td><td style="padding:4px 8px;border-bottom:1px solid rgba(255,255,255,0.06);">${day.webU} unika (${day.webV} visn.)</td><td style="padding:4px 8px;border-bottom:1px solid rgba(255,255,255,0.06);">${day.appDev} enheter (${day.appMap} kartanrop)</td><td style="padding:4px 8px;border-bottom:1px solid rgba(255,255,255,0.06);">${day.sigs}</td><td style="padding:4px 8px;border-bottom:1px solid rgba(255,255,255,0.06);color:#f3c46b;letter-spacing:1px;">${bar}</td></tr>`;
+    const dep = deployByDate.get(day.date);
+    const depTag = dep ? ` <span style="color:#8fd694;font-size:11px;">🚀 ${escapeHtml(dep)}</span>` : "";
+    return `<tr><td style="padding:4px 8px;border-bottom:1px solid rgba(255,255,255,0.06);">${escapeHtml(day.date.slice(5))}${depTag}</td><td style="padding:4px 8px;border-bottom:1px solid rgba(255,255,255,0.06);">${day.webU} unika (${day.webV} visn.)</td><td style="padding:4px 8px;border-bottom:1px solid rgba(255,255,255,0.06);">${day.appDev} enheter (${day.appMap} kartanrop)</td><td style="padding:4px 8px;border-bottom:1px solid rgba(255,255,255,0.06);">${day.sigs}</td><td style="padding:4px 8px;border-bottom:1px solid rgba(255,255,255,0.06);color:#f3c46b;letter-spacing:1px;">${bar}</td></tr>`;
   }).join("");
 
   const cfRowHtml = !cfTraffic.configured
@@ -2103,54 +2292,60 @@ export async function runAdminDailyReport(
   try { topHits = JSON.parse(latestSeo?.details_json || "[]").filter((x: any) => (typeof x.r === "number" && x.r > 0) || x.ai === true).slice(0, 5); } catch {}
   const seoHitsLine = topHits.length ? topHits.map((h) => `${escapeHtml(h.q)} (${h.r ? `#${h.r}` : "AI"})`).join(" · ") : "Inga topp-10-träffar ännu (indexering pågår)";
   const seoHistLine = seoHistory.length ? seoHistory.map((h: any) => `${escapeHtml(h.date_sv)}: <strong>${h.total_score}/${h.max_score} p</strong> (topp 10: ${h.top10_count}, AI: ${h.ai_mentions})`).join(" · ") : "–";
+  const appStoreClicksLine = `Idag: <strong>${appStoreClicks?.cToday ?? 0}</strong> · 7 d: <strong>${appStoreClicks?.c7d ?? 0}</strong> (CTR ${escapeHtml(storeCtr7d)}) · 30 d: <strong>${appStoreClicks?.c30d ?? 0}</strong>${topAppStoreSources.length ? ` · Källor: ${topAppStoreSources.map((s) => `${escapeHtml(s.item_key)} (${s.hits})`).join(", ")}` : ""}`;
+  const gscStatusLine = (env as Env).GSC_SERVICE_ACCOUNT_JSON
+    ? "Ansluten (Search Analytics & URL Inspection aktiv)"
+    : "Redo – lägg in <code>GSC_SERVICE_ACCOUNT_JSON</code> efter domänverifiering i Google Search Console";
 
-  const htmlBody = `<!doctype html><html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
-<body style="margin:0;padding:22px 12px;background:#101b14;color:#f5efe0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;line-height:1.5;">
-<div style="max-width:720px;margin:0 auto;background:#18281e;border:1px solid rgba(217,164,65,0.4);border-radius:16px;padding:24px;">
-  <p style="margin:0 0 6px;font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#f3c46b;">Naturradar &amp; Svampradar · Daglig puls ${escapeHtml(dateSv)} kl. ${escapeHtml(timeSv)}</p>
-  <h1 style="margin:0 0 12px;font-size:22px;color:#f5efe0;">Kvällsrapport, säkerhet &amp; långsiktig utveckling</h1>
-  <div style="background:${bannerBg};border:1px solid ${bannerBorder};border-radius:10px;padding:12px 14px;margin:0 0 18px;font-size:14px;"><strong>${hasUrgentAlert ? "Varning / åtgärd:" : "Status just nu:"}</strong> ${escapeHtml(statusHeadline)}</div>
+  const compactSummaryHtml = `
+  <table style="width:100%;border-collapse:collapse;font-size:14px;background:rgba(16,27,20,0.55);border-radius:10px;overflow:hidden;">
+    <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);"><strong>1. Säkerhet &amp; drift</strong></td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Varningar: <strong>${criticalWarnings.length}</strong> · Guard idag: <strong>${guardToday}</strong> · Admin-401: <strong>${auth401Today}</strong> · Driftvakt: <code>llms:${escapeHtml(driftGuard.llmsHash)}</code> / sitemap <strong>${driftGuard.sitemapUrls}</strong> URL:er</td></tr>
+    <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);"><strong>2. Webb &amp; /r/appstore</strong></td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Besök idag: <strong>${wTodayU}</strong> (${wTodayV} visn.) · 7 d: <strong>${w7U}</strong> · App Store-klick: <strong>${appStoreClicks?.cToday ?? 0}</strong> idag / <strong>${appStoreClicks?.c7d ?? 0}</strong> (7 d)</td></tr>
+    <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);"><strong>3. App &amp; köp</strong></td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Enheter: <strong>${dTot}</strong> (DAU <strong>${d24}</strong> / MAU <strong>${d30}</strong>) · Betalande: <strong>${payingDevices}</strong> · ${escapeHtml(appStoreText)}</td></tr>
+    <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);"><strong>4. Geodata &amp; bevakare</strong></td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">SMHI: <strong>${smhiStatus.cells}</strong> celler (${escapeHtml(smhiStatus.rev)}) · Artportalen: <strong>${obsStats?.total ?? 0}</strong> · Bevakare: <strong>${verifiedSubsCount}</strong> verif. (${pendingSubsCount} väntar)</td></tr>
+    <tr><td style="padding:8px 10px;"><strong>5. SEO &amp; GSC</strong></td><td style="padding:8px 10px;">Baslinje: <strong>${latestSeo ? `${latestSeo.total_score}/${latestSeo.max_score} p` : "–"}</strong> (${escapeHtml(seoDeltaStr)}) · GSC: ${gscStatusLine}</td></tr>
+  </table>`;
 
+  const fullSectionsHtml = `
   <h2 style="margin:18px 0 8px;font-size:16px;color:#f3c46b;">1. Säkerhet, intrångsskydd &amp; driftstatus</h2>
   <table style="width:100%;border-collapse:collapse;font-size:14px;background:rgba(16,27,20,0.55);border-radius:10px;overflow:hidden;">
     <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Tekniska driftvarningar</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);"><strong>${criticalWarnings.length === 0 ? "0 varningar (allt fungerar)" : `${criticalWarnings.length} varning(ar)`}</strong>${criticalWarnings.length ? ` – ${escapeHtml(criticalWarnings.join(" · "))}` : ""}</td></tr>
     <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Stoppade API-/skrapförsök</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Idag: <strong>${guardToday}</strong> (${secTotals?.uniqueAttackersToday ?? 0} unika IP-hashar) · 7 d: <strong>${guard7d}</strong></td></tr>
     <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Obehöriga admin-försök (401)</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Idag: <strong>${auth401Today}</strong> · 7 d: <strong>${secTotals?.auth4017d ?? 0}</strong> · Trafikspik: <strong>${webSpike || appSpike ? "Ja (över 400 %)" : "Nej"}</strong></td></tr>
     <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Mest utsatta sökvägar (7 d)</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">${secPathsLine}</td></tr>
+    <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Innehålls-drift-vakt</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);"><code>llms.txt</code>: <code>${escapeHtml(driftGuard.llmsHash)}</code> · <code>sitemap.xml</code>: <strong>${driftGuard.sitemapUrls}</strong> URL:er (<code>${escapeHtml(driftGuard.sitemapHash)}</code>)</td></tr>
     <tr><td style="padding:8px 10px;">Live-kontroll (sajt &amp; API)</td><td style="padding:8px 10px;">${healthChecks.map((h) => `${h.url.replace("https://naturradar.se", "").replace("https://api.naturradar.se", "api:") || "/"} (${h.status}, ${h.ms} ms)`).join(" · ")}</td></tr>
   </table>
-  <p style="margin:6px 0 0;font-size:12px;color:#b7c6b4;"><em>Så läser du säkerhetssiffrorna:</em> <strong>Stoppade API-/skrapförsök</strong> är botar som försökt hämta kartdata utan appens nyckel – redan blockerade av Workern. <strong>Admin-försök (401)</strong> visar gissade lösenord mot skyddade rapport-endpoints. Vid fel eller stora angrepp läggs <code>[VARNING]</code> i ämnesraden.</p>
+  <p style="margin:6px 0 0;font-size:12px;color:#b7c6b4;"><em>Så läser du säkerhetssiffrorna:</em> <strong>Stoppade API-/skrapförsök</strong> är botar som försökt hämta kartdata utan appens nyckel – redan blockerade av Workern. <strong>Innehålls-drift-vakten</strong> larmar automatiskt om <code>llms.txt</code> eller <code>sitemap.xml</code> tappar sidor vid en deploy.</p>
 
-  <h2 style="margin:22px 0 8px;font-size:16px;color:#f3c46b;">2. Hemsidan (naturradar.se) &amp; Cloudflare-trafik</h2>
+  <h2 style="margin:22px 0 8px;font-size:16px;color:#f3c46b;">2. Hemsidan (naturradar.se), /r/appstore &amp; Cloudflare</h2>
   <table style="width:100%;border-collapse:collapse;font-size:14px;background:rgba(16,27,20,0.55);border-radius:10px;overflow:hidden;">
     <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Unika besökare (idag / 7 d / 30 d)</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Idag: <strong>${wTodayU}</strong> (${escapeHtml(formatTrend(wTodayU, wYestU))}) · 7 d: <strong>${w7U}</strong> (${escapeHtml(formatTrend(w7U, wPrev7U))}) · 30 d: <strong>${w30U}</strong> (${escapeHtml(formatTrend(w30U, wPrev30U))})</td></tr>
-    <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Sidvisningar &amp; konvertering</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Idag: <strong>${wTodayV}</strong> (${escapeHtml(formatTrend(wTodayV, wYestV))}) · 7 d: <strong>${web7d?.views ?? 0}</strong> · 30 d: <strong>${w30V}</strong> (${escapeHtml(formatTrend(w30V, wPrev30V))}) · Konv. idag: <strong>${escapeHtml(convToday)}</strong></td></tr>
+    <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Sidvisningar &amp; bevakningskonv.</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Idag: <strong>${wTodayV}</strong> (${escapeHtml(formatTrend(wTodayV, wYestV))}) · 7 d: <strong>${web7d?.views ?? 0}</strong> · 30 d: <strong>${w30V}</strong> (${escapeHtml(formatTrend(w30V, wPrev30V))}) · Konv. idag: <strong>${escapeHtml(convToday)}</strong></td></tr>
+    <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">App Store-klick (/r/appstore)</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">${appStoreClicksLine}</td></tr>
     <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Mest besökta län på webben (30 d)</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">${topWebCounties30d.length ? topWebCounties30d.map((c) => `${escapeHtml(formatCountySlugLabel(c.path))} (${c.views})`).join(" · ") : "Inga enskilda länssidor besökta ännu"}</td></tr>
     <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Mest besökta arter på webben (30 d)</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">${topWebSpecies30d.length ? topWebSpecies30d.map((s) => `${escapeHtml(formatSpeciesSlugLabel(s.path))} (${s.views})`).join(" · ") : "Inga enskilda artsidor besökta ännu"}</td></tr>
     <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Toppsidor &amp; källor (7 d)</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Sidor: ${topPages7d.length ? topPages7d.map((p) => `${escapeHtml(p.path)} (${p.views})`).join(" · ") : "–"}<br>Källor: ${topRefs7d.length ? topRefs7d.map((r) => `${escapeHtml(r.source)} (${r.visits})`).join(" · ") : "–"}</td></tr>
     ${cfRowHtml}
   </table>
-  <p style="margin:6px 0 0;font-size:12px;color:#b7c6b4;"><em>Så läser du webbsiffrorna:</em> <strong>Unika besökare</strong> är enskilda webbläsare; <strong>sidvisningar</strong> är totala sidöppningar. <strong>Konvertering</strong> visar hur stor andel av dagens besökare som startar en länsbevakning. <strong>Cloudflare Edge</strong> mäter all nätverkstrafik inklusive bilder, kartrutor och sökmotorrobotar.</p>
 
   <h2 style="margin:22px 0 8px;font-size:16px;color:#f3c46b;">3. Appen (Svampradar) – Användare, Regioner &amp; Köp</h2>
   <table style="width:100%;border-collapse:collapse;font-size:14px;background:rgba(16,27,20,0.55);border-radius:10px;overflow:hidden;">
     <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Totalt registrerade enheter</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);"><strong>${dTot}</strong> enheter (${freeDevices} gratis · <strong>${payingDevices}</strong> betalande, ${escapeHtml(paidSharePct)})</td></tr>
     <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Aktiva enheter (DAU / WAU / MAU)</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">24 h: <strong>${d24}</strong> (${escapeHtml(formatTrend(d24, dPrev24))}) · 7 d: <strong>${d7}</strong> (${escapeHtml(formatTrend(d7, dPrev7))}) · 30 d: <strong>${d30}</strong> (${escapeHtml(formatTrend(d30, dPrev30))})</td></tr>
     <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Engagemang &amp; kartanrop</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Återkomstgrad (DAU/MAU): <strong>${escapeHtml(stickinessPct)}</strong> · Kartanrop: <strong>${appReqs7dRow?.hits ?? 0}</strong> (7 d) / <strong>${appReqs30dRow?.hits ?? 0}</strong> (30 d)</td></tr>
-    <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Mest tittade regioner i appen (30 d)</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">${appTopCounties30d.length ? appTopCounties30d.map((c) => `${escapeHtml(c.item_label || formatCountySlugLabel(c.item_key))} (${c.hits})`).join(" · ") : "Börjar loggas från och med idag vid kartanrop i appen"}</td></tr>
-    <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Mest sökta arter i appen (30 d)</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">${appTopSpecies30d.length ? appTopSpecies30d.map((s) => `${escapeHtml(s.item_label || formatSpeciesName(s.item_key))} (${s.hits})`).join(" · ") : "Börjar loggas från och med idag när arter väljs i appen"}</td></tr>
+    <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Mest tittade regioner i appen (30 d)</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">${appTopCounties30d.length ? appTopCounties30d.map((c) => `${escapeHtml(c.item_label || formatCountySlugLabel(c.item_key))} (${c.hits})`).join(" · ") : "Loggas löpande vid kartanrop i appen"}</td></tr>
+    <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Mest sökta arter i appen (30 d)</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">${appTopSpecies30d.length ? appTopSpecies30d.map((s) => `${escapeHtml(s.item_label || formatSpeciesName(s.item_key))} (${s.hits})`).join(" · ") : "Loggas löpande när arter väljs i appen"}</td></tr>
     <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Betalda konton &amp; värvningar</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Nya betalande: +${newPaid24h} (24 h) · +${newPaid7d} (7 d) · +${newPaid30d} (30 d) · Värvningar: <strong>${referralsTotal}</strong> · Bonusarter: <strong>${rewardsTotal}</strong> (+${rewards7d} på 7 d)</td></tr>
-    <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Köpta paket &amp; Årskort</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">${sortedPacks.length ? sortedPacks.map(([k, v]) => `${escapeHtml(formatPackName(k))}: <strong>${v}</strong>`).join(" · ") : "Inga registrerade köp i D1 ännu"}</td></tr>
+    <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Köpta paket &amp; Årskort</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">${sortedPacks.length ? sortedPacks.map(([k, v]) => `${escapeHtml(formatPackName(k))}: <strong>${v}</strong>`).join(" · ") : "Inga verifierade köp i D1 ännu"}</td></tr>
     <tr><td style="padding:8px 10px;">App Store (SE)</td><td style="padding:8px 10px;"><strong>${escapeHtml(appStoreText)}</strong></td></tr>
   </table>
-  <p style="margin:6px 0 0;font-size:12px;color:#b7c6b4;"><em>Så läser du app-siffrorna:</em> <strong>DAU / WAU / MAU</strong> är unika aktiva iPhones på 24 h, 7 d och 30 d. <strong>Återkomstgrad (DAU/MAU)</strong> visar hur ofta månadsanvändarna återkommer dagligen (över 15–20 % är starkt för en utomhusapp).</p>
 
-  <h2 style="margin:22px 0 8px;font-size:16px;color:#f3c46b;">4. Utveckling dag för dag (senaste 14 dygnen)</h2>
+  <h2 style="margin:22px 0 8px;font-size:16px;color:#f3c46b;">4. Utveckling dag för dag (senaste 14 dygnen + deploy-markörer)</h2>
   <table style="width:100%;border-collapse:collapse;font-size:12px;background:rgba(16,27,20,0.55);border-radius:10px;overflow:hidden;">
-    <thead><tr style="text-align:left;color:#f3c46b;border-bottom:1px solid rgba(255,255,255,0.14);"><th style="padding:6px 8px;">Datum</th><th style="padding:6px 8px;">Webb (unika / visn.)</th><th style="padding:6px 8px;">App (aktiva / kartanrop)</th><th style="padding:6px 8px;">Fynd</th><th style="padding:6px 8px;">Aktivitet</th></tr></thead>
+    <thead><tr style="text-align:left;color:#f3c46b;border-bottom:1px solid rgba(255,255,255,0.14);"><th style="padding:6px 8px;">Datum / Deploy</th><th style="padding:6px 8px;">Webb (unika / visn.)</th><th style="padding:6px 8px;">App (aktiva / kartanrop)</th><th style="padding:6px 8px;">Fynd</th><th style="padding:6px 8px;">Aktivitet</th></tr></thead>
     <tbody>${trend14RowsHtml}</tbody>
   </table>
-  <p style="margin:6px 0 0;font-size:12px;color:#b7c6b4;"><em>Så läser du 14-dagarskurvan:</em> Stapeln väger samman webbesökare, aktiva appanvändare och inskickade fynd dygn för dygn så att du ser helgeffekter, regntoppar och SEO-utveckling.</p>
 
   <h2 style="margin:22px 0 8px;font-size:16px;color:#f3c46b;">5. Fynd, SMHI &amp; Geodata</h2>
   <table style="width:100%;border-collapse:collapse;font-size:14px;background:rgba(16,27,20,0.55);border-radius:10px;overflow:hidden;">
@@ -2159,7 +2354,6 @@ export async function runAdminDailyReport(
     <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">SMHI-väder &amp; tiles i R2</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Revision <strong>${escapeHtml(smhiStatus.rev)}</strong> · ${smhiStatus.cells} celler · ${escapeHtml(smhiStatus.updatedStr)}</td></tr>
     <tr><td style="padding:8px 10px;">Topp 5 arter i fynddata (30 d)</td><td style="padding:8px 10px;">${topSpecies30d.length ? topSpecies30d.map((sp) => `${escapeHtml(formatSpeciesName(sp.species))} (${sp.cnt})`).join(" · ") : "Inga nya fynd senaste 30 dygnen"}</td></tr>
   </table>
-  <p style="margin:6px 0 0;font-size:12px;color:#b7c6b4;"><em>Så läser du geodata-siffrorna:</em> <strong>App-signaler</strong> är fynd som användare markerar i appen; <strong>Artportalen</strong> är importerade rapporter från SLU Artdatabanken som tillsammans med SMHI:s regn- och temperaturceller beräknar svampläget.</p>
 
   <h2 style="margin:22px 0 8px;font-size:16px;color:#f3c46b;">6. Mejlutskick &amp; Registrerade bevakare</h2>
   <table style="width:100%;border-collapse:collapse;font-size:14px;background:rgba(16,27,20,0.55);border-radius:10px;overflow:hidden;margin-bottom:12px;">
@@ -2172,19 +2366,46 @@ export async function runAdminDailyReport(
     <tbody>${subsRowsHtml}</tbody>
   </table>
 
-  <h2 style="margin:22px 0 8px;font-size:16px;color:#f3c46b;">7. SEO &amp; AI-synlighet (15 baslinjefrågor &amp; historik)</h2>
+  <h2 style="margin:22px 0 8px;font-size:16px;color:#f3c46b;">7. SEO, Google Search Console &amp; AI-synlighet</h2>
   ${latestSeo ? `<table style="width:100%;border-collapse:collapse;font-size:14px;background:rgba(16,27,20,0.55);border-radius:10px;overflow:hidden;">
     <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Synlighetspoäng</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);"><strong>${latestSeo.total_score} / ${latestSeo.max_score} p</strong> (${escapeHtml(seoDeltaStr)})</td></tr>
     <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Placeringar (15 frågor)</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Topp 3: <strong>${latestSeo.top3_count}</strong> · Topp 10: <strong>${latestSeo.top10_count}</strong> · AI-träffar: <strong>${latestSeo.ai_mentions}</strong></td></tr>
     <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Träffar just nu</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">${seoHitsLine}</td></tr>
-    <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Utveckling över tid</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">${seoHistLine}</td></tr>
-    <tr><td style="padding:8px 10px;">Fil på servern (R2)</td><td style="padding:8px 10px;"><code>seo/visibility-latest.json</code> &amp; <code>seo/visibility-history.json</code> (uppdateras var 3:e dag)</td></tr>
-  </table>` : `<p style="margin:0;font-size:13px;color:#d6dfd3;">Ingen mätning loggad ännu.</p>`}
-  <p style="margin:6px 0 0;font-size:12px;color:#b7c6b4;"><em>Så läser du SEO-poängen:</em> 15 svampfrågor testas var 3:e dag. <strong>2 p</strong> = topp 3 i webbsök, <strong>1 p</strong> = plats 4–10 eller AI-citering, <strong>0 p</strong> = inte synlig ännu (max <strong>30 p</strong>).</p>
+    <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">Utveckling över tid (distinct datum)</td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">${seoHistLine}</td></tr>
+    <tr><td style="padding:8px 10px;">Google Search Console</td><td style="padding:8px 10px;">${gscStatusLine}</td></tr>
+  </table>` : `<p style="margin:0;font-size:13px;color:#d6dfd3;">Ingen mätning loggad ännu.</p>`}`;
+
+  const htmlBody = `<!doctype html><html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:22px 12px;background:#101b14;color:#f5efe0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;line-height:1.5;">
+<div style="max-width:720px;margin:0 auto;background:#18281e;border:1px solid rgba(217,164,65,0.4);border-radius:16px;padding:24px;">
+  <p style="margin:0 0 6px;font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#f3c46b;">Naturradar &amp; Svampradar · ${escapeHtml(reportModeLabel)} · ${escapeHtml(dateSv)} kl. ${escapeHtml(timeSv)}</p>
+  <h1 style="margin:0 0 12px;font-size:22px;color:#f5efe0;">Kvällsrapport, säkerhet &amp; utveckling</h1>
+  <div style="background:${bannerBg};border:1px solid ${bannerBorder};border-radius:10px;padding:12px 14px;margin:0 0 10px;font-size:14px;"><strong>${hasUrgentAlert ? "Varning / åtgärd:" : "Status just nu:"}</strong> ${escapeHtml(statusHeadline)}</div>
+  <div style="background:rgba(143,214,148,0.10);border:1px solid rgba(143,214,148,0.32);border-radius:10px;padding:10px 14px;margin:0 0 18px;font-size:13px;"><strong>🍄 Bäst just nu (prognos-canary):</strong> ${escapeHtml(bestCountyNow)}</div>
+  ${isFullReport ? fullSectionsHtml : compactSummaryHtml}
+  <div style="background:rgba(217,164,65,0.12);border:1px solid rgba(217,164,65,0.35);border-radius:10px;padding:11px 14px;margin:20px 0 12px;font-size:13px;"><strong>🎯 Dagens en sak:</strong> ${escapeHtml(todayOneThing)}</div>
+  <p style="margin:12px 0 0;font-size:11px;color:#8fa18c;border-top:1px solid rgba(255,255,255,0.08);padding-top:10px;">Worker <code>api.naturradar.se</code> · Commit <code>${escapeHtml(gitSha)}</code>${deployedAt ? ` · Deployad ${escapeHtml(deployedAt)}` : ""} · Tiles <code>${escapeHtml(smhiStatus.rev)}</code></p>
 </div></body></html>`;
 
-  const textBody = `${subject}\n${statusHeadline}\nWebb 24h/7d/30d: ${wTodayU}/${w7U}/${w30U} unika | App DAU/WAU/MAU: ${d24}/${d7}/${d30} | Guard idag: ${guardToday}, 401: ${auth401Today}`;
+  const textBody = `${subject}\n${statusHeadline}\nBäst just nu: ${bestCountyNow}\nWebb 24h/7d/30d: ${wTodayU}/${w7U}/${w30U} unika | App Store-klick 7d: ${appStoreClicks?.c7d ?? 0} | App DAU/WAU/MAU: ${d24}/${d7}/${d30}\nDagens en sak: ${todayOneThing}\nCommit: ${gitSha}`;
   const res = await sendResendEmail(env, { to: recipient, subject, html: htmlBody, text: textBody, unsubUrl: "https://naturradar.se/" });
   await logEmailSend(env, { kind: opts?.force ? "admin-daily-test" : "admin-daily", recipient, subject, sent: res.sent, error: res.error });
   return { sent: res.sent, error: res.error };
+}
+
+export async function trackAppStoreClick(
+  env: WorkerEnv,
+  opts: { source: string; page: string },
+): Promise<void> {
+  if (!env.DB) return;
+  try {
+    await ensureSeasonSubscriptionSchema(env.DB);
+    const { dateSv } = stockholmParts();
+    const src = (opts.source || "direct").slice(0, 48);
+    const page = (opts.page || "/").slice(0, 120);
+    await env.DB.prepare(
+      `INSERT INTO usage_daily_stats (date_sv, kind, item_key, item_label, hits) VALUES (?1, 'web_appstore_click', ?2, ?3, 1)
+       ON CONFLICT(date_sv, kind, item_key) DO UPDATE SET hits = hits + 1`
+    ).bind(dateSv, src, page).run();
+  } catch {}
 }

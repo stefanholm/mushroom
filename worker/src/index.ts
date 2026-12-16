@@ -1,4 +1,4 @@
-import { handleCountyCors, handleCountyForecast, handleSeasonSubscribe, handlePageview, handleSeasonUnsubscribe, handleSeasonVerify, handleSeoVisibilityGet, runAdminDailyReport, trackAppUsage, trackSecurityEvent, runSeasonAlertDispatch, runSeoVisibilityCheck } from "./county_api";
+import { handleCountyCors, handleCountyForecast, handleSeasonSubscribe, handlePageview, handleSeasonUnsubscribe, handleSeasonVerify, handleSeoVisibilityGet, runAdminDailyReport, trackAppUsage, trackSecurityEvent, trackAppStoreClick, runSeasonAlertDispatch, runSeoVisibilityCheck } from "./county_api";
 // Svampradar edge-Worker — origin-fri variant (R2 + D1 + SMHI-cron).
 //
 // Statiskt från R2 (immutable): tiles, ikoner, manifest.json, overview-JSON,
@@ -19,6 +19,7 @@ import { reportSignal, leaderboard, leaderboardData, myScore, deleteDevice, reso
 import type { Env, ExecutionContextLike } from "./cf-types.js";
 import { handleBasemapMask, handleBasemapStyle, handleBasemapTile } from "./basemap.js";
 import { guardApiRequest, handlePublicPages } from "./security-and-pages.js";
+import { handleVerifyReceipt } from "./apple-jws.js";
 import { buildNearbyActivity, buildPublicActivityFeed, syncArtportalenRecent } from "./activity.js";
 
 const APPSTORE_ID = "6843344740";
@@ -955,6 +956,24 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContextLike): P
         const html = `<!doctype html><html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Svampradar – Inbjudan</title><style>body{margin:0;font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#101b14;color:#f5efe0;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:20px;box-sizing:border-box}.card{max-width:420px;width:100%;background:#18281e;border:1px solid rgba(217,164,65,.45);border-radius:18px;padding:24px;text-align:center}h1{margin:0 0 8px;font-size:24px}p{color:#c7d1c4;font-size:15px;line-height:1.45}.code{display:inline-block;margin:12px 0 18px;padding:8px 14px;border-radius:10px;background:rgba(217,164,65,.18);color:#f3c46b;font-weight:700;letter-spacing:1px}a.btn{display:block;text-decoration:none;padding:13px 16px;border-radius:12px;font-weight:700;margin-top:10px}.primary{background:#d9a441;color:#111}.secondary{background:rgba(255,255,255,.12);color:#f5efe0}</style></head><body><div class="card"><h1>Inbjudan till Svampradar</h1><p>Du har blivit inbjuden till Sveriges svampkarta med riktiga skogs- och regndata.</p>${ref ? `<div class="code">${ref}</div>` : ""}<a class="btn primary" href="${appStoreUrl}">1. Ladda ner Svampradar</a><a class="btn secondary" href="${deepLink}">2. Aktivera inbjudan i appen</a></div></body></html>`;
         return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
       }
+      if (request.method === "GET" && p === "/r/appstore") {
+        const srcTag = (url.searchParams.get("src") || url.searchParams.get("utm_source") || "direct").trim().toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 48) || "direct";
+        const fromPage = (url.searchParams.get("page") || url.searchParams.get("from") || "/").trim().slice(0, 120) || "/";
+        if (env.DB) {
+          bg(trackAppStoreClick(env, { source: srcTag, page: fromPage }));
+        }
+        const target = new URL(`https://apps.apple.com/se/app/svampradar/id${APPSTORE_ID}`);
+        target.searchParams.set("mt", "8");
+        if (srcTag && srcTag !== "direct") target.searchParams.set("ct", `nr_${srcTag}`);
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: target.toString(),
+            "Cache-Control": "no-store",
+            ...SECURITY_HEADERS,
+          },
+        });
+      }
       if (request.method === "POST" && p === "/api/v1/referral/register") {
         return await registerReferralCode(request, env);
       }
@@ -1056,13 +1075,7 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContextLike): P
       }
       if (request.method === "DELETE" && p === "/api/privacy/delete") return await deleteDevice(request, env);
       if (request.method === "POST" && p === "/api/verify-receipt") {
-        if (env.ALLOW_QUERY_ENTS !== "1") return Response.json({ ok: false, error: "receipt_validation_required" }, { status: 501, headers: SECURITY_HEADERS });
-        // DEV: lagra ents per device. PROD: ersätt med App Store Server API (JWS ES256,
-        // .p8 som Worker-secret) — se worker/README.md och docs/PROD-READINESS.md.
-        const body = await request.json().catch(() => null) as { device?: string; ents?: string[] } | null;
-        if (!body?.device || !Array.isArray(body.ents)) return Response.json({ error: "device+ents krävs (dev)" }, { status: 400 });
-        await setEnts(env, body.device, body.ents);
-        return Response.json({ ok: true, entitlements: body.ents });
+        return await handleVerifyReceipt(request, env, SECURITY_HEADERS);
       }
       // chat, redeem, reward, admin, debug, tiles-on-demand, optimal-zone live, övrig webb → origin
       return await proxyOrigin(request, env);

@@ -33,8 +33,11 @@ APP_ID = "svampradar"
 FREE_HIDE_FRACTION = "0.3"
 # Dev-fallback: om satt proxas okända routes hit (Node på Macen). TOM i prod (origin privat).
 ORIGIN_URL = ""
-# Tillåt ?ents= från iOS StoreKit-sandbox tills App Store Server API-kvittoverifiering är klar
-ALLOW_QUERY_ENTS = "1"
+# Produktion: kryptografisk ES256 JWS-verifiering via POST /api/verify-receipt
+ALLOW_QUERY_ENTS = "0"
+APP_BUNDLE_ID = "se.holm.Svampradar"
+GIT_SHA = "74308ac"
+DEPLOYED_AT = ""
 SUPPORT_EMAIL = "support@naturradar.se"
 RESEND_FROM = "Naturradar <noreply@naturradar.se>"
 ADMIN_REPORT_EMAIL = "stefan.holm.mail@gmail.com"

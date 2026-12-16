@@ -39,6 +39,10 @@ export interface Env {
   CF_ZONE_ID?: string;
   SERPER_API_KEY?: string;
   GEMINI_API_KEY?: string;
+  GIT_SHA?: string;
+  DEPLOYED_AT?: string;
+  APP_BUNDLE_ID?: string;
+  GSC_SERVICE_ACCOUNT_JSON?: string;
 }
 export interface ExecutionContextLike {
   waitUntil(p: Promise<unknown>): void;
