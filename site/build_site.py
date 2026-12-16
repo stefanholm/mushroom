@@ -2143,7 +2143,9 @@ LANDING_JS = """
   const COUNTIES_S3 = __COUNTIES_JSON__;
   const liveCountySel = document.getElementById('liveCountySelect');
   const followCountySel = document.getElementById('followCounty');
-  const followSpeciesSel = document.getElementById('followSpecies');
+  const followSpeciesList = document.getElementById('followSpeciesList');
+  const followSpeciesSummary = document.getElementById('followSpeciesSummary');
+  const followSpeciesSearch = document.getElementById('followSpeciesSearch');
   const followForm = document.getElementById('followCountyForm');
   const followStatus = document.getElementById('followStatus');
   const wxTitle = document.getElementById('wxTitle');
@@ -2268,6 +2270,72 @@ LANDING_JS = """
     });
   }
 
+  function syncFollowSpeciesUI(changedVal) {
+    if (!followSpeciesList) return;
+    const boxes = Array.from(followSpeciesList.querySelectorAll('input[name="followSp"]'));
+    const allBox = boxes.find(b => b.value === 'all');
+    const spBoxes = boxes.filter(b => b.value !== 'all');
+    if (changedVal === 'all' && allBox && allBox.checked) {
+      spBoxes.forEach(b => { b.checked = false; });
+    } else if (changedVal && changedVal !== 'all' && allBox) {
+      allBox.checked = false;
+    }
+    const picked = spBoxes.filter(b => b.checked);
+    if (picked.length === 0 && allBox) {
+      allBox.checked = true;
+    }
+    const isAll = allBox ? allBox.checked : picked.length === 0;
+    if (followSpeciesSummary) {
+      if (isAll) {
+        followSpeciesSummary.textContent = 'Alla arter i säsong';
+      } else {
+        const names = picked.map(b => b.parentElement?.querySelector('span')?.textContent || b.value);
+        followSpeciesSummary.textContent = names.length <= 2
+          ? names.join(', ')
+          : names.length + ' valda (' + names.slice(0, 2).join(', ') + '…)';
+      }
+    }
+    document.querySelectorAll('[data-sp-preset]').forEach(btn => {
+      const p = btn.dataset.spPreset;
+      btn.classList.toggle('is-active', (p === 'all' && isAll));
+    });
+  }
+
+  if (followSpeciesList) {
+    followSpeciesList.addEventListener('change', (ev) => {
+      const t = ev.target;
+      if (t && t.name === 'followSp') syncFollowSpeciesUI(t.value);
+    });
+  }
+
+  document.querySelectorAll('[data-sp-preset]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (!followSpeciesList) return;
+      const preset = btn.dataset.spPreset;
+      const boxes = Array.from(followSpeciesList.querySelectorAll('input[name="followSp"]'));
+      const klassikerSet = new Set(['kantarell', 'trattkantarell', 'karljohan', 'blek-taggsvamp', 'stolt-fjallskivling']);
+      if (preset === 'klassiker') {
+        boxes.forEach(b => { b.checked = klassikerSet.has(b.value); });
+        syncFollowSpeciesUI('klassiker');
+        btn.classList.add('is-active');
+      } else {
+        boxes.forEach(b => { b.checked = (b.value === 'all'); });
+        syncFollowSpeciesUI('all');
+      }
+    });
+  });
+
+  if (followSpeciesSearch && followSpeciesList) {
+    followSpeciesSearch.addEventListener('input', () => {
+      const q = followSpeciesSearch.value.trim().toLowerCase();
+      followSpeciesList.querySelectorAll('.follow-chk').forEach(lbl => {
+        if (lbl.classList.contains('follow-chk-all')) return;
+        const name = lbl.dataset.name || '';
+        lbl.style.display = (!q || name.includes(q)) ? '' : 'none';
+      });
+    });
+  }
+
   if (followForm) {
     followForm.addEventListener('submit', (ev) => {
       ev.preventDefault();
@@ -2275,9 +2343,13 @@ LANDING_JS = """
       const rawCounty = followCountySel ? followCountySel.value : savedCounty;
       const isAllCounties = rawCounty === 'all';
       const county = isAllCounties ? { slug: 'all', name: 'Alla län (Hela Sverige)' } : getCountyObj(rawCounty);
-      const rawSp = followSpeciesSel ? followSpeciesSel.value : 'alla';
-      const spVal = rawSp === 'alla' ? 'all' : rawSp;
-      const spLabel = followSpeciesSel ? followSpeciesSel.options[followSpeciesSel.selectedIndex].text : 'Alla arter';
+      const checkedSp = followSpeciesList
+        ? Array.from(followSpeciesList.querySelectorAll('input[name="followSp"]:checked')).map(b => b.value)
+        : ['all'];
+      const spList = (checkedSp.length === 0 || checkedSp.includes('all')) ? ['all'] : checkedSp;
+      const spLabel = followSpeciesSummary ? followSpeciesSummary.textContent : 'Alla arter';
+      const checkedAlerts = Array.from(followForm.querySelectorAll('input[name="followAlert"]:checked')).map(b => b.value);
+      const alertTypes = checkedAlerts.length ? checkedAlerts : ['weather', 'finds', 'peak'];
       const freqSel = document.getElementById('followFreq');
       const freqVal = freqSel ? freqSel.value : 'peaks';
       const freqLabel = freqSel ? freqSel.options[freqSel.selectedIndex].text : 'Bara toppar';
@@ -2286,12 +2358,19 @@ LANDING_JS = """
       fetch('https://api.naturradar.se/api/v1/season-subscribe', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email, county: county.slug, countyName: county.name, species: spVal, frequency: freqVal })
+        body: JSON.stringify({
+          email,
+          county: county.slug,
+          countyName: county.name,
+          species: spList,
+          alertTypes,
+          frequency: freqVal
+        })
       }).then(r => {
         if (!r.ok) throw new Error('status ' + r.status);
         if (followStatus) followStatus.textContent = 'Nästan klart! Vi har skickat ett bekräftelsemejl till ' + email + ' – klicka på knappen i mejlet för att aktivera bevakningen.';
-        followForm.reset();
-        if (freqSel) freqSel.value = freqVal;
+        const emailInp = document.getElementById('followEmail');
+        if (emailInp) emailInp.value = '';
         setCounty(county.slug);
       }).catch(() => {
         const subj = encodeURIComponent('Följ mitt län: ' + county.name + ' (' + spLabel + ')');
@@ -2994,6 +3073,24 @@ LIVE_ACTIVITY_CSS = """
 .follow-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
 @media (max-width:600px){.follow-row{grid-template-columns:1fr;}}
 .follow-form select,.follow-form input{width:100%;padding:9px 11px;border-radius:10px;border:1px solid rgba(255,255,255,0.2);background:rgba(12,22,16,0.92);color:#FFFDF8;font-size:.9rem;}
+.follow-box{border:1px solid rgba(255,255,255,0.2);border-radius:10px;background:rgba(12,22,16,0.92);overflow:hidden;}
+.follow-box-sum{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;font-size:.88rem;font-weight:600;color:#FFFDF8;}
+.follow-box-sum::-webkit-details-marker{display:none;}
+.follow-badge{font-size:.76rem;font-weight:600;padding:2px 8px;border-radius:999px;background:rgba(243,196,107,0.16);color:#F7DA96;border:1px solid rgba(243,196,107,0.34);max-width:62%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.follow-box-body{padding:0 10px 10px;display:grid;gap:8px;border-top:1px solid rgba(255,255,255,0.1);}
+.follow-tools{display:grid;gap:6px;padding-top:8px;}
+.follow-tools input[type="search"]{padding:7px 9px;font-size:.84rem;}
+.follow-presets{display:flex;flex-wrap:wrap;gap:6px;}
+.follow-pill{padding:3px 9px;border-radius:999px;border:1px solid rgba(255,255,255,0.2);background:rgba(255,255,255,0.06);color:#D6E2D9;font-size:.76rem;font-weight:600;cursor:pointer;}
+.follow-pill.is-active,.follow-pill:hover{background:rgba(243,196,107,0.2);color:#F7DA96;border-color:rgba(243,196,107,0.45);}
+.follow-chk-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;max-height:150px;overflow-y:auto;padding-right:4px;}
+@media (max-width:520px){.follow-chk-grid,.follow-opts-grid{grid-template-columns:1fr;}}
+.follow-opts-block{display:grid;gap:6px;padding:8px 10px;border-radius:10px;border:1px solid rgba(255,255,255,0.16);background:rgba(12,22,16,0.72);}
+.follow-sub-lbl{font-size:.8rem;font-weight:600;color:#F7DA96;}
+.follow-opts-grid{display:grid;grid-template-columns:1fr 1fr;gap:5px 8px;}
+.follow-chk{display:flex;align-items:center;gap:6px;font-size:.82rem;color:#E7EFE9;cursor:pointer;padding:2px 0;line-height:1.25;}
+.follow-chk input[type="checkbox"]{width:15px;height:15px;min-width:15px;padding:0;margin:0;accent-color:#D9A441;cursor:pointer;}
+.follow-chk-all{grid-column:1 / -1;font-weight:600;color:#F7DA96;border-bottom:1px solid rgba(255,255,255,0.08);padding-bottom:5px;margin-bottom:2px;}
 .follow-status{margin:4px 0 0;font-size:.84rem;color:#7CE3A5;min-height:1.2em;}
 .sp-pulse-card{margin-bottom:16px;border-left:3px solid #7CE3A5;}
 .sp-pulse-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;}
@@ -3633,9 +3730,17 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media, pac
         f'<option value="{c["slug"]}"{" selected" if c["slug"] == "uppsala" else ""}>{esc(c["name"])}</option>'
         for c in SWEDISH_COUNTIES
     )
-    sp_opts_home = '<option value="alla">Alla arter i säsong</option>' + "".join(
-        f'<option value="{sp["id"]}">{esc(species_display_title(sp))}</option>'
-        for sp in species_list
+    _sorted_sp_home = sorted(species_list, key=lambda s: species_display_title(s).lower())
+    sp_checkboxes_home = (
+        '<label class="follow-chk follow-chk-all" data-name="alla arter i sasong">'
+        '<input type="checkbox" name="followSp" value="all" checked>'
+        '<span>Alla arter i säsong</span></label>'
+        + "".join(
+            f'<label class="follow-chk" data-name="{esc(species_display_title(sp).lower())}">'
+            f'<input type="checkbox" name="followSp" value="{esc(sp["id"])}">'
+            f'<span>{esc(species_display_title(sp))}</span></label>'
+            for sp in _sorted_sp_home
+        )
     )
     ssr_cards = "".join(species_card_html(sp, media) for sp in ssr_active[:12])
     month_buttons = "".join(
@@ -3857,9 +3962,32 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media, pac
         <h3 style="margin:6px 0 4px;">Få mejl när säsongen drar igång</h3>
         <p style="margin:0 0 8px;font-size:.9rem;color:var(--muted);">Välj län och art så skickar vi en kort säsongspåminnelse när rätt graddagar och regn slår in. Ingen spam.</p>
         <form id="followCountyForm" class="follow-form">
-          <div class="follow-row">
-            <select id="followCounty" aria-label="Välj län att följa"><option value="all">Alla län (Hela Sverige)</option>{county_opts_home}</select>
-            <select id="followSpecies" aria-label="Välj art att bevaka">{sp_opts_home}</select>
+          <select id="followCounty" aria-label="Välj län att följa"><option value="all">Alla län (Hela Sverige)</option>{county_opts_home}</select>
+          <details class="follow-box" id="followSpeciesBox" open>
+            <summary class="follow-box-sum">
+              <span>Arter att bevaka</span>
+              <span id="followSpeciesSummary" class="follow-badge">Alla arter i säsong</span>
+            </summary>
+            <div class="follow-box-body">
+              <div class="follow-tools">
+                <input type="search" id="followSpeciesSearch" placeholder="Filtrera bland 55 svamparter…" aria-label="Filtrera svamparter">
+                <div class="follow-presets">
+                  <button type="button" class="follow-pill is-active" data-sp-preset="all">Alla</button>
+                  <button type="button" class="follow-pill" data-sp-preset="klassiker">Klassiker (5)</button>
+                  <button type="button" class="follow-pill" data-sp-preset="clear">Rensa</button>
+                </div>
+              </div>
+              <div class="follow-chk-grid" id="followSpeciesList">{sp_checkboxes_home}</div>
+            </div>
+          </details>
+          <div class="follow-opts-block">
+            <span class="follow-sub-lbl">Vad vill du bli påmind om?</span>
+            <div class="follow-opts-grid">
+              <label class="follow-chk"><input type="checkbox" name="followAlert" value="weather" checked><span>Regn &amp; graddagar (SMHI)</span></label>
+              <label class="follow-chk"><input type="checkbox" name="followAlert" value="finds" checked><span>Nya fynd i länet</span></label>
+              <label class="follow-chk"><input type="checkbox" name="followAlert" value="peak" checked><span>Säsongsstart &amp; helgtopp</span></label>
+              <label class="follow-chk"><input type="checkbox" name="followAlert" value="basket"><span>Veckans 5-artskorg</span></label>
+            </div>
           </div>
           <select id="followFreq" aria-label="Välj hur ofta du vill få mejl">
             <option value="peaks" selected>Bara toppar (max 1 mejl var 14:e dag)</option>
@@ -4849,6 +4977,7 @@ def build_species_page(sp, all_species, today_iso: str, media):
                 "caption": ph["alt"] or f"{disp_title} ({sp['scientific']})",
                 "creator": {"@type": "Person", "name": ph["author"]},
                 "creditText": f"Foto: {ph['author']} ({ph['source']})",
+                "copyrightNotice": f"© {ph['author']} ({ph.get('license') or ph['source']})",
                 "license": ph["licenseUrl"],
                 "acquireLicensePage": ph["sourceUrl"] or ph["licenseUrl"],
             }
