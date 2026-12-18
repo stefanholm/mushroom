@@ -14,7 +14,7 @@ import { handleCountyCors, handleCountyForecast, handleSeasonSubscribe, handlePa
 import { getR2, getR2Json, r2Response, r2Prefix, putR2Json, IMMUTABLE, SECURITY_HEADERS, contentTypeFor, listR2, edgeCache } from "./r2.js";
 import { toSWEREF } from "./sweref.js";
 import { encodePng } from "./png.js";
-import { bakeWeatherBatchStep, getLiveFactor, loadLiveContext, computeLiveFactor } from "./smhi.js";
+import { bakeWeatherBatchStep, bakeLiveCloudsStep, getLiveFactor, loadLiveContext, computeLiveFactor } from "./smhi.js";
 import { reportSignal, leaderboard, leaderboardData, myScore, deleteDevice, resolveEnts, setEnts, getEnts, registerReferralCode, claimReferral, referralStatus, redeemReferralReward, getTakenNicknames, reserveNickname, clearDeviceSignals } from "./d1.js";
 import type { Env, ExecutionContextLike } from "./cf-types.js";
 import { handleBasemapMask, handleBasemapStyle, handleBasemapTile } from "./basemap.js";
@@ -217,7 +217,7 @@ async function hotspotsFromR2(req: Request, env: Env, opts?: { webPreview?: bool
   const staticOnly = url.searchParams.get("static") === "1";
   const minScore = Math.max(0, Math.min(100, Number(url.searchParams.get("minScore") ?? 50) || 50));
   const spanDeg = Math.max(maxLon - minLon, maxLat - minLat);
-  const maxAllowed = webPreview ? 18 : (spanDeg <= 0.18 ? MAXP_CLOSE : MAXP_MACRO);
+  const maxAllowed = webPreview ? 40 : (spanDeg <= 0.18 ? MAXP_CLOSE : MAXP_MACRO);
   const maxP = Math.max(1, Math.min(maxAllowed, Number(url.searchParams.get("maxP") ?? maxAllowed) || maxAllowed));
   const tierMode = webPreview ? "web50" : canSeeTopSpots(ents) ? "annual" : isTrial(url, ents) ? "trial" : "free";
   const respCors: Record<string, string> = webPreview ? { "Access-Control-Allow-Origin": corsOrigin, Vary: "Origin" } : { "Access-Control-Allow-Origin": "*" };
@@ -225,7 +225,7 @@ async function hotspotsFromR2(req: Request, env: Env, opts?: { webPreview?: bool
   const liveBucket = staticOnly ? "static" : String(Math.floor(Date.now() / 900_000));
   const ec = edgeCache();
   const includeZones = !webPreview && (tierMode === "annual" || tierMode === "trial") && spanDeg <= 0.18 && url.searchParams.get("zones") === "1";
-  const hsCacheReq = ec ? new Request(`https://api.naturradar.se/__edge/hotspots/v5?rev=${tileRev(env)}&sp=${open.slice().sort().join(",")}&b=${minLon.toFixed(4)},${minLat.toFixed(4)},${maxLon.toFixed(4)},${maxLat.toFixed(4)}&st=${staticOnly ? 1 : 0}&ms=${minScore}&mp=${maxP}&tm=${tierMode}&z=${includeZones ? 1 : 0}&d=${dateParam}&lb=${liveBucket}`) : null;
+  const hsCacheReq = ec ? new Request(`https://api.naturradar.se/__edge/hotspots/v5?rev=${tileRev(env)}&sp=${open.slice().sort().join(",")}&b=${minLon.toFixed(4)},${minLat.toFixed(4)},${maxLon.toFixed(4)},${maxLat.toFixed(4)}&st=${staticOnly ? 1 : 0}&ms=${minScore}&mp=${maxP}&tm=${webPreview ? "webdemo2" : tierMode}&z=${includeZones ? 1 : 0}&d=${dateParam}&lb=${liveBucket}`) : null;
   if (ec && hsCacheReq) {
     try {
       const hit = await ec.match(hsCacheReq);
@@ -241,7 +241,7 @@ async function hotspotsFromR2(req: Request, env: Env, opts?: { webPreview?: bool
           hotspots: ch.hotspots, skipped: locked,
           meta: {
             count: ch.hotspots.length, minScore, source: "edge-cache", capped: ch.capped, goldPeaks: ch.goldPeaks,
-            topHiddenFraction: webPreview ? 0.5 : freeHideFraction(env), trial: webPreview ? false : isTrial(url, ents),
+            topHiddenFraction: webPreview ? 0.3 : freeHideFraction(env), trial: webPreview ? false : isTrial(url, ents),
             webPreview: webPreview || undefined,
             passId: `topspots:${pYear}`, passLabel: curYear <= 2026 ? "Årskort 2027 (inkl. dec 2026)" : `Årskort ${pYear}`,
             passPriceSek: earlyBird ? 199 : 249, nearbyActivity, asOf: ch.asOf,
@@ -362,11 +362,13 @@ async function hotspotsFromR2(req: Request, env: Env, opts?: { webPreview?: bool
 
   let sourcePool = all;
   if (webPreview && all.length > 2) {
-    const byScoreAsc = all.slice().sort((a, b) => a.score - b.score);
-    const teaserCut = Math.max(1, Math.ceil(byScoreAsc.length * 0.35));
-    const maxTeaserScore = byScoreAsc[teaserCut - 1].score;
-    const nonTop = all.filter((item) => item.score <= maxTeaserScore);
-    sourcePool = (nonTop.length > 0 ? nonTop : byScoreAsc.slice(0, teaserCut)).filter((_, idx) => idx % 2 === 0);
+    const filtered: typeof all = [];
+    for (const [, arr] of perSpecies) {
+      const sortedDesc = arr.slice().sort((a, b) => b.score - a.score);
+      const hide = sortedDesc.length > 3 ? Math.floor(sortedDesc.length * 0.30) : 0;
+      filtered.push(...sortedDesc.slice(hide));
+    }
+    sourcePool = filtered.length > 0 ? filtered : all;
   }
   const webQuota = webPreview ? Math.max(1, Math.ceil(maxP / Math.max(1, open.length))) : quota;
   const activePerSpecies = webPreview ? (() => {
@@ -388,7 +390,9 @@ async function hotspotsFromR2(req: Request, env: Env, opts?: { webPreview?: bool
     const rest = sourcePool.filter((p) => !pickedSet.has(p));
     for (const p of spatialPick(rest, maxP - picked.length)) { picked.push(p); pickedSet.add(p); }
   }
-  const { pins, capped, goldPeaks } = applyGoldCap(picked, ents, url, env, webPreview ? { forceCapped: true, hideFrac: 0.5 } : undefined);
+  const { pins, capped, goldPeaks } = webPreview
+    ? { pins: picked.map((p) => ({ ...p, gold: undefined as boolean | undefined })), capped: true, goldPeaks: 0 }
+    : applyGoldCap(picked, ents, url, env);
   const catById = new Map(cat.species.map((s) => [s.id, s]));
   const qLat = url.searchParams.get("lat");
   const qLon = url.searchParams.get("lon");
@@ -442,7 +446,7 @@ async function hotspotsFromR2(req: Request, env: Env, opts?: { webPreview?: bool
     hotspots: hotspotsOut, skipped: locked,
     meta: {
       count: hotspotsOut.length, minScore, source: "r2-blocks", capped, goldPeaks,
-      topHiddenFraction: webPreview ? 0.5 : freeHideFraction(env), trial: webPreview ? false : isTrial(url, ents),
+      topHiddenFraction: webPreview ? 0.3 : freeHideFraction(env), trial: webPreview ? false : isTrial(url, ents),
       webPreview: webPreview || undefined,
       passId: `topspots:${pYear}`, passLabel: curYear <= 2026 ? "Årskort 2027 (inkl. dec 2026)" : `Årskort ${pYear}`,
       passPriceSek: earlyBird ? 199 : 249, nearbyActivity, asOf,
@@ -651,6 +655,19 @@ async function proxyOrigin(req: Request, env: Env): Promise<Response> {
 async function withEdgeCache(request: Request, next: () => Promise<Response>): Promise<Response> {
   const cache = (globalThis as unknown as { caches?: { default?: import("./cf-types.js").CacheLike } }).caches?.default;
   if (!cache || (request.method !== "GET" && request.method !== "HEAD")) return next();
+  const reqUrl = new URL(request.url);
+  const reqPath = reqUrl.pathname;
+  const hasUserParams = Boolean(
+    reqUrl.searchParams.get("device") ||
+    reqUrl.searchParams.get("ents") ||
+    reqUrl.searchParams.get("entitlements")
+  );
+  if (
+    reqPath === "/api/unlocked" ||
+    (hasUserParams && (reqPath === "/api/shop" || reqPath === "/api/v1/bootstrap" || reqPath === "/api/bootstrap"))
+  ) {
+    return next();
+  }
   const key = new Request(request.url, { method: "GET" });
   try {
     const hit = await cache.match(key);
@@ -754,6 +771,12 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContextLike): P
           if (o) return r2Response(o);
         }
         // väder-manifest + frames från R2
+        if (p === "/api/v1/weather/rain-history/v1/manifest") {
+          const days = url.searchParams.get("days") || "14";
+          const o = await getR2(env, `${r2Prefix(env)}/frames/rain/v1/manifest-${days}d.json`);
+          if (!o) return new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "content-type": "application/json; charset=utf-8", ...SECURITY_HEADERS } });
+          return r2Response({ ...o, cacheControl: "public, max-age=600" });
+        }
         if (p === "/api/v1/weather/rain-history/manifest") {
           const days = (url.searchParams.get("days") ?? "28");
           const o = await getR2(env, `${r2Prefix(env)}/frames/rain/manifest-${days}d.json`);
@@ -792,6 +815,31 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContextLike): P
             const o = await getR2(env, `${r2Prefix(env)}/frames/combined/${d}d/${id}.png`);
             if (o) return r2Response(o);
           }
+        }
+        if (p === "/api/v1/weather/live-clouds/manifest") {
+          const mKey = `${r2Prefix(env)}/frames/live-clouds/v4_1/manifest.json`;
+          let o = await getR2(env, mKey);
+          if (!o) {
+            try {
+              await bakeLiveCloudsStep(env, Date.now());
+              o = await getR2(env, mKey);
+            } catch (e) {
+              return Response.json({ error: (e as Error).message }, { status: 503 });
+            }
+          }
+          if (o) return r2Response({ ...o, cacheControl: "public, max-age=300" });
+        }
+        const liveCloudFrameV2 = /^\/api\/v1\/weather\/live-clouds\/frame\/v2\/([A-Za-z0-9_-]+)\.png$/.exec(p);
+        if (liveCloudFrameV2) {
+          const id = liveCloudFrameV2[1];
+          const o = await getR2(env, `${r2Prefix(env)}/frames/live-clouds/v2/${id}.png`);
+          if (o) return r2Response({ ...o, cacheControl: "public, max-age=3600" });
+        }
+        const liveCloudFrame = /^\/api\/v1\/weather\/live-clouds\/frame\/([A-Za-z0-9_-]+)\.png$/.exec(p);
+        if (liveCloudFrame) {
+          const id = liveCloudFrame[1];
+          const o = await getR2(env, `${r2Prefix(env)}/frames/live-clouds/${id}.png`);
+          if (o) return r2Response({ ...o, cacheControl: "public, max-age=3600" });
         }
         // --- API byggt i Workern ---
         if (p === "/api/hotspots") {
@@ -929,7 +977,7 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContextLike): P
                 svenskaKlassiker: cat.klassiker,
                 svenskaKlassikerActive: canSeeTopSpots(ents),
                 topSpots: canSeeTopSpots(ents),
-              }, { headers: { ...SECURITY_HEADERS, "Cache-Control": "public, max-age=60" } });
+              }, { headers: { ...SECURITY_HEADERS, "Cache-Control": "private, no-store" } });
             }
             const shop = (await getR2Json(env, `${r2Prefix(env)}/shop.json`, 10 * 60_000)) as Record<string, unknown> | null;
             if (shop) {
@@ -942,7 +990,10 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContextLike): P
                 });
               }
               if (Array.isArray(out.singles)) out.singles = out.singles.filter((s) => !(s as { id: string }).id || !owned((s as { id: string }).id));
-              return Response.json(out, { headers: { ...SECURITY_HEADERS, "Cache-Control": "public, max-age=300" } });
+              const shopCacheControl = (url.searchParams.get("device") || url.searchParams.get("ents") || url.searchParams.get("entitlements"))
+                ? "private, no-store"
+                : "public, max-age=300";
+              return Response.json(out, { headers: { ...SECURITY_HEADERS, "Cache-Control": shopCacheControl } });
             }
           }
         }
@@ -1108,10 +1159,15 @@ export default {
       );
       return;
     }
-    // 0 */6 * * *: endast Artportalen-synk + prewarm (krockar aldrig med SMHI-budgeten)
-
-    ctx.waitUntil(
-      Promise.allSettled([
+    // 0 * * * *: timvis SMHI 6h-moln + aktuellt väder (och var 6:e timme: Artportalen + prewarm + notiser)
+    const utcHour = new Date(scheduledTime).getUTCHours();
+    const tasks: Promise<unknown>[] = [
+      bakeLiveCloudsStep(env, scheduledTime)
+        .then((r) => console.log(`cron live-clouds klar: ${JSON.stringify(r)}`))
+        .catch((e) => console.error("cron live-clouds misslyckades:", (e as Error).message)),
+    ];
+    if (utcHour % 6 === 0) {
+      tasks.push(
         syncArtportalenRecent(env)
           .then((r) => console.log(`cron artportalen klar: ${JSON.stringify(r)}`))
           .catch((e) => console.error("cron artportalen misslyckades:", (e as Error).message)),
@@ -1121,8 +1177,9 @@ export default {
         runSeasonAlertDispatch(env)
           .then((r) => console.log(`cron season-alerts klar: ${JSON.stringify(r)}`))
           .catch((e) => console.error("cron season-alerts misslyckades:", (e as Error).message)),
-      ]),
-    );
+      );
+    }
+    ctx.waitUntil(Promise.allSettled(tasks));
   },
 };
 
@@ -1234,7 +1291,15 @@ async function bootstrapWorker(req: Request, env: Env): Promise<Response> {
       rainHistory,
       fungi: want.length > 0 ? fungi : undefined,
       skippedSpecies: lockedF.length > 0 ? lockedF : undefined,
-    }, { headers: { ...SECURITY_HEADERS, "Cache-Control": "public, max-age=60", "Access-Control-Allow-Origin": "*" } });
+    }, {
+      headers: {
+        ...SECURITY_HEADERS,
+        "Cache-Control": (url.searchParams.get("device") || url.searchParams.get("ents") || url.searchParams.get("entitlements"))
+          ? "private, no-store"
+          : "public, max-age=60",
+        "Access-Control-Allow-Origin": "*",
+      },
+    });
   }
   // utan katalog: bara manifest-bas
   return Response.json({

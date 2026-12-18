@@ -407,6 +407,7 @@ async function bakeSpansFromStaging(
   type PreparedFrame = {
     key: string;
     png: Uint8Array;
+    field64: Float32Array;
     meta: { id: string; startDate: string; endDate: string; daysAgoEnd: number; label: string; maxMm: number; url: string };
   };
   type PreparedSpan = {
@@ -434,9 +435,11 @@ async function bakeSpansFromStaging(
       for (const v of grid) if (v > frameMaxMm) frameMaxMm = v;
       const id = `${end.replace(/-/g, "")}-${daysSpan}d-${(latest + pts.length).slice(-6)}`;
       const png = await renderRain(grid, daysSpan, fi);
+      const field64 = buildRainNormField64(grid, daysSpan);
       frames.push({
         key: `${prefix}/frames/rain/${daysSpan}d/${id}.png`,
         png,
+        field64,
         meta: {
           id, startDate: start, endDate: end,
           daysAgoEnd: Math.round((new Date(latest + "T12:00:00Z").getTime() - new Date(end + "T12:00:00Z").getTime()) / 86400000),
@@ -471,6 +474,7 @@ async function bakeSpansFromStaging(
       attribution: "Nederbörd: SMHI öppna data (Metobs), CC BY 4.0 — © SMHI",
       frames: sp.frames.map((f) => f.meta),
     }, "public, max-age=600");
+    await writeRainV1Manifest(env, prefix, sp, latest);
     totalFrames += sp.frames.length;
     lastUsed = sp.stationCount;
   }
@@ -599,6 +603,110 @@ export async function bakeWeatherBatchStep(env: Env, scheduledTimeMs = Date.now(
 }
 
 // Bakåtkompatibel wrapper om något anropar bakeWeatherCron direkt
+
+function buildRainNormField64(grid: Float32Array, spanDays: number): Float32Array {
+  const weeks = spanDays / 7;
+  const W = CLOUD_GRID_W;
+  const H = CLOUD_GRID_H;
+  const out = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    const sy = Math.min(RH - 1, Math.floor(((y + 0.5) / H) * RH));
+    const fy = Math.min(sy / RH, (RH - 1 - sy) / RH) / 0.15;
+    const fyc = Math.min(1, Math.max(0, fy));
+    for (let x = 0; x < W; x++) {
+      const sx = Math.min(RW - 1, Math.floor(((x + 0.5) / W) * RW));
+      const fx = Math.min(sx / RW, (RW - 1 - sx) / RW) / 0.15;
+      const feather = Math.min(1, Math.max(0, fx)) * fyc;
+      const a = ramp(grid[sy * RW + sx] / weeks)[3] * feather;
+      out[y * W + x] = a <= 2 ? 0 : Math.min(1, a / 255);
+    }
+  }
+  return gentleSmoothGrid(gentleSmoothGrid(out, W, H), W, H);
+}
+
+// Enhetlig R2 v1-manifest för ackumulerat regn (utan klocka, samma förbakade vektor-morph som live-clouds)
+async function writeRainV1Manifest(
+  env: Env,
+  prefix: string,
+  sp: {
+    daysSpan: number;
+    stationCount: number;
+    frames: Array<{ field64?: Float32Array; meta: { id: string; label?: string; url: string } }>;
+    meanMm?: number;
+    maxMm?: number;
+    sampleGrid?: { w: number; h: number; mm: number[] };
+  },
+  latest: string
+): Promise<void> {
+  const thresholds = [0.09, 0.18, 0.27, 0.37, 0.48, 0.59, 0.70, 0.82];
+  const tailFields = sp.frames.slice(-3).map((f) => f.field64).filter((f): f is Float32Array => Boolean(f));
+  const W = CLOUD_GRID_W;
+  const H = CLOUD_GRID_H;
+  const cellCount = W * H;
+  const morphFrames: { t: number; b: number[][][][] }[] = [];
+
+  if (tailFields.length > 0) {
+    let maxDiff = 0;
+    if (tailFields.length >= 2) {
+      const first = tailFields[0];
+      const last = tailFields[tailFields.length - 1];
+      for (let i = 0; i < cellCount; i++) {
+        const d = Math.abs(last[i] - first[i]);
+        if (d > maxDiff) maxDiff = d;
+      }
+    }
+    const segCount = Math.max(1, tailFields.length - 1);
+    const totalSteps = tailFields.length >= 2 && maxDiff > 0.008 ? segCount * 6 + 1 : 1;
+    const blended = new Float32Array(cellCount);
+    for (let s = 0; s < totalSteps; s++) {
+      if (totalSteps === 1) {
+        blended.set(tailFields[tailFields.length - 1]);
+      } else {
+        const u = s / (totalSteps - 1);
+        const scaled = u * segCount;
+        const i0 = Math.min(segCount - 1, Math.max(0, Math.floor(scaled)));
+        const i1 = Math.min(tailFields.length - 1, i0 + 1);
+        const frac = scaled - i0;
+        const inv = 1 - frac;
+        const f0 = tailFields[i0];
+        const f1 = tailFields[i1];
+        for (let i = 0; i < cellCount; i++) blended[i] = f0[i] * inv + f1[i] * frac;
+      }
+      const bands = thresholds.map((thr) => extractSmoothCloudPolysAt(blended, W, H, thr));
+      morphFrames.push({ t: s, b: bands });
+    }
+  }
+
+  await putR2Json(
+    env,
+    `${prefix}/frames/rain/v1/manifest-${sp.daysSpan}d.json`,
+    {
+      version: 1.1,
+      updatedAt: new Date().toISOString(),
+      referenceTime: latest,
+      spanDays: sp.daysSpan,
+      mode: "accumulated",
+      stationCount: sp.stationCount,
+      bounds: [BOUNDS.minLon, BOUNDS.minLat, BOUNDS.maxLon, BOUNDS.maxLat],
+      thresholds,
+      attribution: "Nederbörd: SMHI öppna data (Metobs), CC BY 4.0 — © SMHI",
+      summary: {
+        label: `${sp.daysSpan} dygn`,
+        meanMm: sp.meanMm ?? null,
+        maxMm: sp.maxMm ?? null,
+      },
+      frames: sp.frames.map((f, i) => ({
+        id: f.meta.id || `m${i}`,
+        label: f.meta.label ?? `-${sp.daysSpan} d`,
+        url: f.meta.url,
+      })),
+      morphFrames,
+      sampleGrid: sp.sampleGrid ?? { w: 18, h: 24, mm: [] },
+    },
+    "public, max-age=600"
+  );
+}
+
 export async function bakeWeatherCron(env: Env): Promise<{ rainSpans: number; rainFrames: number }> {
   const prefix = r2Prefix(env);
   const r1 = await bakeSpansFromStaging(env, prefix, [14, 21], false);
@@ -1254,4 +1362,669 @@ export async function getLiveFactor(
 ): Promise<number> {
   const ctx = await loadLiveContext(env, asOfDate);
   return computeLiveFactor(ctx, lat, lon, spMeta);
+}
+
+
+// === LIVE 6-TIMMARS MOLN + AKTUELLT VÄDER (SMHI METOBS -> R2 v4.1, mjuka detaljerade morph-kurvor) ===
+
+const CLOUD_GRID_W = 64;
+const CLOUD_GRID_H = 80;
+const CLOUD_CLOCK_W = 16;
+const CLOUD_CLOCK_H = 20;
+const CLOUD_SIGMA_FINE_M = 36_000;
+const CLOUD_SIGMA_WIDE_M = 70_000;
+const CLOUD_MAX_INTERP_M = 200_000;
+const CLOUD_THRESHOLD_PCT = 55;
+const CLOUD_SUBSTEPS_PER_HOUR = 8;
+const CLOUD_STAGING_KEY = (prefix: string) => `${prefix}/weather/staging/clouds-6h.json`;
+const CLOUD_MANIFEST_KEY = (prefix: string) => `${prefix}/frames/live-clouds/v4_1/manifest.json`;
+
+type CloudStationSample = { id: string; lat: number; lon: number; pct: number };
+type CloudHourBucket = {
+  id: string;
+  timestampMs: number;
+  validTime: string;
+  pts: CloudStationSample[];
+};
+type CloudStagingStore = {
+  updatedAt: string;
+  buckets: CloudHourBucket[];
+};
+type CurrentWeatherCell = {
+  lat: number;
+  lon: number;
+  cloudPct?: number;
+  tempC?: number;
+  windMs?: number;
+  windDirDeg?: number;
+};
+
+function hourIdUtc(ms: number): string {
+  const iso = new Date(ms).toISOString();
+  return iso.slice(0, 13).replace(/[-:]/g, "") + "00Z";
+}
+
+function compassSv(deg: number): string {
+  const dirs = ["N", "NO", "O", "SO", "S", "SV", "V", "NV"];
+  const idx = Math.round((((deg % 360) + 360) % 360) / 45) % 8;
+  return dirs[idx];
+}
+
+type MetobsAllStation = {
+  key?: unknown;
+  latitude?: number;
+  longitude?: number;
+  position?: { latitude?: number; longitude?: number }[];
+  value?: { date?: number; value?: string | number }[];
+};
+
+async function fetchMetobsLatestHourAll(paramId: number): Promise<{
+  updatedMs: number;
+  points: { id: string; lat: number; lon: number; ts: number; val: number }[];
+}> {
+  const j = (await fetchJson(
+    `${METOBS}/parameter/${paramId}/station-set/all/period/latest-hour/data.json`,
+    22000,
+  )) as { updated?: number; station?: MetobsAllStation[] };
+  const updatedMs = typeof j.updated === "number" ? j.updated : Date.now();
+  const points: { id: string; lat: number; lon: number; ts: number; val: number }[] = [];
+  for (const st of j.station ?? []) {
+    const lat = typeof st.latitude === "number" ? st.latitude : st.position?.[0]?.latitude;
+    const lon = typeof st.longitude === "number" ? st.longitude : st.position?.[0]?.longitude;
+    if (typeof lat !== "number" || typeof lon !== "number") continue;
+    if (lon < BOUNDS.minLon - 1.0 || lon > BOUNDS.maxLon + 1.0 || lat < BOUNDS.minLat - 0.8 || lat > BOUNDS.maxLat + 0.8) continue;
+    const arr = Array.isArray(st.value) ? st.value : [];
+    const last = arr[arr.length - 1];
+    if (!last) continue;
+    const val = Number(last.value);
+    const ts = typeof last.date === "number" ? last.date : updatedMs;
+    if (!Number.isFinite(val)) continue;
+    points.push({ id: String(st.key ?? ""), lat, lon, ts, val });
+  }
+  return { updatedMs, points };
+}
+
+function splatDetailedCloudGrid(pts: { lat: number; lon: number; pct: number }[], W: number, H: number): Float32Array {
+  const out = new Float32Array(W * H);
+  const n = pts.length;
+  if (n === 0) return out;
+
+  const pLat = new Float64Array(n);
+  const pLon = new Float64Array(n);
+  const pVal = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    pLat[i] = pts[i].lat;
+    pLon[i] = pts[i].lon;
+    pVal[i] = Math.max(0, Math.min(100, pts[i].pct)) / 100;
+  }
+
+  const invTwoFine = 1 / (2 * CLOUD_SIGMA_FINE_M * CLOUD_SIGMA_FINE_M);
+  const invTwoWide = 1 / (2 * CLOUD_SIGMA_WIDE_M * CLOUD_SIGMA_WIDE_M);
+  const maxD2 = CLOUD_MAX_INTERP_M * CLOUD_MAX_INTERP_M;
+  const wideSq = CLOUD_SIGMA_WIDE_M * CLOUD_SIGMA_WIDE_M;
+  const latSpan = BOUNDS.maxLat - BOUNDS.minLat;
+  const lonSpan = BOUNDS.maxLon - BOUNDS.minLon;
+  const maxDLat = CLOUD_MAX_INTERP_M / 111_320 + 0.05;
+
+  for (let y = 0; y < H; y++) {
+    const lat = BOUNDS.maxLat - ((y + 0.5) / H) * latSpan;
+    const cosLat = Math.cos((lat * Math.PI) / 180);
+    const maxDLon = maxDLat / Math.max(0.25, cosLat);
+    const fy = Math.min(1, Math.min(y + 0.5, H - 0.5 - y) / 2.2);
+    const row = y * W;
+    for (let x = 0; x < W; x++) {
+      const lon = BOUNDS.minLon + ((x + 0.5) / W) * lonSpan;
+      const fx = Math.min(1, Math.min(x + 0.5, W - 0.5 - x) / 2.2);
+      let wFine = 0, vFine = 0;
+      let wWide = 0, vWide = 0;
+      let minD2 = Infinity;
+
+      for (let i = 0; i < n; i++) {
+        const dLat = lat - pLat[i];
+        if (dLat > maxDLat || dLat < -maxDLat) continue;
+        const dLon = lon - pLon[i];
+        if (dLon > maxDLon || dLon < -maxDLon) continue;
+        const dy = dLat * 111_320;
+        const dx = dLon * 111_320 * cosLat;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < minD2) minD2 = d2;
+        if (d2 > maxD2) continue;
+        const val = pVal[i];
+        const wf = Math.exp(-d2 * invTwoFine);
+        const ww = Math.exp(-d2 * invTwoWide);
+        wFine += wf;
+        vFine += wf * val;
+        wWide += ww;
+        vWide += ww * val;
+      }
+
+      if (wWide > 1e-6) {
+        const wideAvg = vWide / wWide;
+        const fineMix = Math.min(1, wFine / 0.35);
+        const blended = wFine > 1e-6 ? fineMix * (vFine / wFine) + (1 - fineMix) * wideAvg : wideAvg;
+        const distFade = minD2 < wideSq
+          ? 1
+          : Math.max(0, 1 - (Math.sqrt(minD2) - CLOUD_SIGMA_WIDE_M) / (CLOUD_MAX_INTERP_M - CLOUD_SIGMA_WIDE_M));
+        out[row + x] = Math.max(0, Math.min(1, blended * distFade * fx * fy));
+      }
+    }
+  }
+  return out;
+}
+
+function gentleSmoothGrid(field: Float32Array, W: number, H: number): Float32Array {
+  const tmp = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    const row = y * W;
+    for (let x = 0; x < W; x++) {
+      const xm1 = Math.max(0, x - 1), xp1 = Math.min(W - 1, x + 1);
+      tmp[row + x] = (field[row + xm1] + 2 * field[row + x] + field[row + xp1]) * 0.25;
+    }
+  }
+  for (let y = 0; y < H; y++) {
+    const ym1 = Math.max(0, y - 1) * W, y0 = y * W, yp1 = Math.min(H - 1, y + 1) * W;
+    for (let x = 0; x < W; x++) {
+      field[y0 + x] = (tmp[ym1 + x] + 2 * tmp[y0 + x] + tmp[yp1 + x]) * 0.25;
+    }
+  }
+  return field;
+}
+
+function downsampleClockGrid(field: Float32Array, W: number, H: number, gW: number, gH: number): number[] {
+  const out = new Array<number>(gW * gH);
+  for (let gy = 0; gy < gH; gy++) {
+    const sy = Math.min(H - 1, Math.floor(((gy + 0.5) / gH) * H));
+    for (let gx = 0; gx < gW; gx++) {
+      const sx = Math.min(W - 1, Math.floor(((gx + 0.5) / gW) * W));
+      out[gy * gW + gx] = Math.round(Math.max(0, Math.min(1, field[sy * W + sx])) * 100);
+    }
+  }
+  return out;
+}
+
+type Pt2 = [number, number];
+
+function signedArea(ring: Pt2[]): number {
+  let a = 0;
+  for (let i = 0, n = ring.length; i < n; i++) {
+    const p0 = ring[i], p1 = ring[(i + 1) % n];
+    a += p0[0] * p1[1] - p1[0] * p0[1];
+  }
+  return a * 0.5;
+}
+
+function pointInRing(pt: Pt2, ring: Pt2[]): boolean {
+  let inside = false;
+  const x = pt[0], y = pt[1];
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0], yi = ring[i][1];
+    const xj = ring[j][0], yj = ring[j][1];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi + 1e-12) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function chaikinClosed(ring: Pt2[], passes: number): Pt2[] {
+  let cur = ring;
+  for (let p = 0; p < passes; p++) {
+    const n = cur.length;
+    if (n < 3) break;
+    const next: Pt2[] = new Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      const a = cur[i];
+      const b = cur[(i + 1) % n];
+      next[i * 2] = [a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25];
+      next[i * 2 + 1] = [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75];
+    }
+    cur = next;
+  }
+  return cur;
+}
+
+function simplifyClosedRDP(ring: Pt2[], eps: number): Pt2[] {
+  const n = ring.length;
+  if (n <= 6) return ring;
+  const eps2 = eps * eps;
+  let farIdx = 1, maxD2 = -1;
+  const p0 = ring[0];
+  for (let i = 1; i < n; i++) {
+    const dx = ring[i][0] - p0[0], dy = ring[i][1] - p0[1];
+    const d2 = dx * dx + dy * dy;
+    if (d2 > maxD2) { maxD2 = d2; farIdx = i; }
+  }
+  function rdp(pts: Pt2[]): Pt2[] {
+    if (pts.length <= 2) return pts;
+    const a = pts[0], b = pts[pts.length - 1];
+    const vx = b[0] - a[0], vy = b[1] - a[1];
+    const len2 = vx * vx + vy * vy;
+    let bestI = 0, bestD2 = -1;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const px = pts[i][0] - a[0], py = pts[i][1] - a[1];
+      let d2: number;
+      if (len2 < 1e-12) {
+        d2 = px * px + py * py;
+      } else {
+        const t = Math.max(0, Math.min(1, (px * vx + py * vy) / len2));
+        const dx = px - t * vx, dy = py - t * vy;
+        d2 = dx * dx + dy * dy;
+      }
+      if (d2 > bestD2) { bestD2 = d2; bestI = i; }
+    }
+    if (bestD2 > eps2) {
+      const left = rdp(pts.slice(0, bestI + 1));
+      const right = rdp(pts.slice(bestI));
+      return left.slice(0, -1).concat(right);
+    }
+    return [a, b];
+  }
+  const h1 = rdp(ring.slice(0, farIdx + 1));
+  const h2 = rdp(ring.slice(farIdx).concat([ring[0]]));
+  const merged = h1.slice(0, -1).concat(h2.slice(0, -1));
+  return merged.length >= 4 ? merged : ring;
+}
+
+function extractSmoothCloudPolysAt(
+  field: Float32Array,
+  W: number,
+  H: number,
+  thr: number,
+): number[][][] {
+  const gw = W + 2;
+  const gh = H + 2;
+  const grid = new Float32Array(gw * gh);
+  for (let y = 0; y < H; y++) {
+    const dst = (y + 1) * gw + 1;
+    const src = y * W;
+    for (let x = 0; x < W; x++) {
+      let v = field[src + x];
+      if (Math.abs(v - thr) < 1e-4) v = thr + 2e-4;
+      grid[dst + x] = v;
+    }
+  }
+
+  const lonSpan = BOUNDS.maxLon - BOUNDS.minLon;
+  const latSpan = BOUNDS.maxLat - BOUNDS.minLat;
+  const toGeo = (gx: number, gy: number): Pt2 => [
+    BOUNDS.minLon + ((gx - 0.5) / W) * lonSpan,
+    BOUNDS.maxLat - ((gy - 0.5) / H) * latSpan,
+  ];
+  const ptKey = (p: Pt2) => `${Math.round(p[0] * 10000)},${Math.round(p[1] * 10000)}`;
+
+  const adj = new Map<string, { to: Pt2; toKey: string; used: boolean }[]>();
+  const addSeg = (a: Pt2, b: Pt2) => {
+    const ka = ptKey(a), kb = ptKey(b);
+    if (ka === kb) return;
+    let list = adj.get(ka);
+    if (!list) { list = []; adj.set(ka, list); }
+    list.push({ to: b, toKey: kb, used: false });
+  };
+
+  for (let y = 0; y < gh - 1; y++) {
+    const r0 = y * gw, r1 = (y + 1) * gw;
+    for (let x = 0; x < gw - 1; x++) {
+      const tl = grid[r0 + x];
+      const tr = grid[r0 + x + 1];
+      const br = grid[r1 + x + 1];
+      const bl = grid[r1 + x];
+      const code = (tl >= thr ? 8 : 0) | (tr >= thr ? 4 : 0) | (br >= thr ? 2 : 0) | (bl >= thr ? 1 : 0);
+      if (code === 0 || code === 15) continue;
+
+      const edgePt = (e: number): Pt2 => {
+        switch (e) {
+          case 0: return toGeo(x + (thr - tl) / (tr - tl), y);
+          case 1: return toGeo(x + 1, y + (thr - tr) / (br - tr));
+          case 2: return toGeo(x + (thr - bl) / (br - bl), y + 1);
+          default: return toGeo(x, y + (thr - tl) / (bl - tl));
+        }
+      };
+
+      const emit = (e0: number, e1: number) => addSeg(edgePt(e0), edgePt(e1));
+      switch (code) {
+        case 1: emit(2, 3); break;
+        case 2: emit(1, 2); break;
+        case 3: emit(1, 3); break;
+        case 4: emit(0, 1); break;
+        case 5:
+          if ((tl + tr + br + bl) * 0.25 >= thr) { emit(0, 3); emit(2, 1); }
+          else { emit(0, 1); emit(2, 3); }
+          break;
+        case 6: emit(0, 2); break;
+        case 7: emit(0, 3); break;
+        case 8: emit(3, 0); break;
+        case 9: emit(2, 0); break;
+        case 10:
+          if ((tl + tr + br + bl) * 0.25 >= thr) { emit(3, 2); emit(1, 0); }
+          else { emit(3, 0); emit(1, 2); }
+          break;
+        case 11: emit(1, 0); break;
+        case 12: emit(3, 1); break;
+        case 13: emit(2, 1); break;
+        case 14: emit(3, 2); break;
+      }
+    }
+  }
+
+  const outers: { ring: Pt2[]; area: number; holes: Pt2[][] }[] = [];
+  const holes: { ring: Pt2[]; area: number }[] = [];
+
+  for (const [startKey, edges] of adj) {
+    for (const first of edges) {
+      if (first.used) continue;
+      first.used = true;
+      const ring: Pt2[] = [first.to];
+      let curKey = first.toKey;
+      let guard = 0;
+      while (curKey !== startKey && guard < 4000) {
+        guard++;
+        const nextList = adj.get(curKey);
+        if (!nextList) break;
+        let picked = null;
+        for (const cand of nextList) {
+          if (!cand.used) { picked = cand; break; }
+        }
+        if (!picked) break;
+        picked.used = true;
+        ring.push(picked.to);
+        curKey = picked.toKey;
+      }
+      if (curKey !== startKey || ring.length < 4) continue;
+      const area = signedArea(ring);
+      if (Math.abs(area) < 0.015) continue;
+
+      const pre = simplifyClosedRDP(ring, 0.009);
+      const smooth = chaikinClosed(pre, 2);
+      const finalRing = simplifyClosedRDP(smooth, 0.0055);
+      if (finalRing.length < 4) continue;
+
+      if (area > 0) {
+        outers.push({ ring: finalRing, area, holes: [] });
+      } else {
+        holes.push({ ring: finalRing, area: Math.abs(area) });
+      }
+    }
+  }
+
+  outers.sort((a, b) => a.area - b.area);
+  for (const h of holes) {
+    if (h.area < 0.04) continue;
+    for (const o of outers) {
+      if (o.area > h.area && pointInRing(h.ring[0], o.ring)) {
+        o.holes.push(h.ring);
+        break;
+      }
+    }
+  }
+
+  const packRing = (r: Pt2[]): number[] => {
+    const flat = new Array<number>(r.length * 2);
+    for (let i = 0; i < r.length; i++) {
+      flat[i * 2] = Math.round(r[i][0] * 1000);
+      flat[i * 2 + 1] = Math.round(r[i][1] * 1000);
+    }
+    return flat;
+  };
+
+  return outers.map((o) => {
+    const rings: number[][] = [packRing(o.ring)];
+    for (const h of o.holes) rings.push(packRing(h));
+    return rings;
+  });
+}
+
+function extractSmoothCloudPolys(
+  field: Float32Array,
+  W: number,
+  H: number,
+  thr: number,
+): number[][][] {
+  const polys = extractSmoothCloudPolysAt(field, W, H, thr);
+  if (polys.length > 0) return polys;
+  let maxV = 0;
+  for (let i = 0; i < field.length; i++) if (field[i] > maxV) maxV = field[i];
+  if (maxV >= 0.45) {
+    return extractSmoothCloudPolysAt(field, W, H, Math.min(thr, 0.45));
+  }
+  return [];
+}
+
+export async function bakeLiveCloudsStep(
+  env: Env,
+  scheduledTimeMs = Date.now(),
+): Promise<{ frames: number; hours: number; stations: number; latestValidTime: string; backfilled: boolean }> {
+  const prefix = r2Prefix(env);
+  const [cloudNow, tempRes, windSpdRes, windDirRes] = await Promise.allSettled([
+    fetchMetobsLatestHourAll(16),
+    fetchMetobsLatestHourAll(1),
+    fetchMetobsLatestHourAll(4),
+    fetchMetobsLatestHourAll(3),
+  ]);
+  if (cloudNow.status !== "fulfilled" || cloudNow.value.points.length < 5) {
+    throw new Error("SMHI moln (param 16) gav för få stationer");
+  }
+
+  const nowPts = cloudNow.value.points;
+  const maxObsTs = nowPts.reduce((acc, p) => Math.max(acc, p.ts), cloudNow.value.updatedMs || scheduledTimeMs);
+  const latestHourMs = Math.round(maxObsTs / 3_600_000) * 3_600_000;
+  const minKeepMs = latestHourMs - 6 * 3_600_000;
+
+  const existing = (await getR2Json(env, CLOUD_STAGING_KEY(prefix), 15_000, 10_000)) as CloudStagingStore | null;
+  const byHour = new Map<number, Map<string, CloudStationSample>>();
+  if (existing && Array.isArray(existing.buckets)) {
+    for (const b of existing.buckets) {
+      if (typeof b.timestampMs !== "number" || b.timestampMs < minKeepMs || b.timestampMs > latestHourMs) continue;
+      const m = new Map<string, CloudStationSample>();
+      for (const p of b.pts ?? []) m.set(p.id, p);
+      byHour.set(b.timestampMs, m);
+    }
+  }
+
+  const latestMap = byHour.get(latestHourMs) ?? new Map<string, CloudStationSample>();
+  for (const p of nowPts) {
+    latestMap.set(p.id, { id: p.id, lat: p.lat, lon: p.lon, pct: Math.max(0, Math.min(100, p.val)) });
+  }
+  byHour.set(latestHourMs, latestMap);
+
+  let backfilled = false;
+  if (byHour.size < 5) {
+    backfilled = true;
+    const cellPick = new Map<string, { id: string; lat: number; lon: number }>();
+    for (const p of nowPts) {
+      const ck = `${Math.floor(p.lat / 1.8)}_${Math.floor(p.lon / 2.0)}`;
+      if (!cellPick.has(ck)) cellPick.set(ck, { id: p.id, lat: p.lat, lon: p.lon });
+    }
+    const chosen = [...cellPick.values()].slice(0, 22);
+    let idx = 0;
+    const workers = Array.from({ length: 6 }, async () => {
+      while (idx < chosen.length) {
+        const st = chosen[idx++];
+        try {
+          const hist = (await fetchJson(
+            `${METOBS}/parameter/16/station/${st.id}/period/latest-day/data.json`,
+            12000,
+          )) as { value?: { date?: number; value?: string | number }[] };
+          for (const row of hist.value ?? []) {
+            if (typeof row.date !== "number") continue;
+            const hMs = Math.round(row.date / 3_600_000) * 3_600_000;
+            if (hMs < minKeepMs || hMs > latestHourMs) continue;
+            const pct = Number(row.value);
+            if (!Number.isFinite(pct)) continue;
+            let bm = byHour.get(hMs);
+            if (!bm) {
+              bm = new Map<string, CloudStationSample>();
+              byHour.set(hMs, bm);
+            }
+            if (!bm.has(st.id)) {
+              bm.set(st.id, { id: st.id, lat: st.lat, lon: st.lon, pct: Math.max(0, Math.min(100, pct)) });
+            }
+          }
+        } catch {
+          // hoppa över enskild station som timar ut
+        }
+      }
+    });
+    await Promise.all(workers);
+  }
+
+  const sortedHours = [...byHour.keys()]
+    .filter((ms) => ms >= minKeepMs && ms <= latestHourMs)
+    .sort((a, b) => a - b)
+    .slice(-7);
+
+  const buckets: CloudHourBucket[] = [];
+  const hourlyFields: Float32Array[] = [];
+  const hourlyTs: number[] = [];
+  const clockFrames: { timestampMs: number; meanCloudPct: number; grid: number[] }[] = [];
+
+  for (const hMs of sortedHours) {
+    const pts = [...(byHour.get(hMs)?.values() ?? [])];
+    if (pts.length < 4) continue;
+    const id = hourIdUtc(hMs);
+    const validTime = new Date(hMs).toISOString();
+    buckets.push({ id, timestampMs: hMs, validTime, pts });
+
+    const field = gentleSmoothGrid(splatDetailedCloudGrid(pts, CLOUD_GRID_W, CLOUD_GRID_H), CLOUD_GRID_W, CLOUD_GRID_H);
+    hourlyFields.push(field);
+    hourlyTs.push(hMs);
+
+    const meanPct = Math.round(pts.reduce((sum, p) => sum + p.pct, 0) / pts.length);
+    clockFrames.push({
+      timestampMs: hMs,
+      meanCloudPct: meanPct,
+      grid: downsampleClockGrid(field, CLOUD_GRID_W, CLOUD_GRID_H, CLOUD_CLOCK_W, CLOUD_CLOCK_H),
+    });
+  }
+
+  if (hourlyFields.length === 0) {
+    throw new Error("Kunde inte baka några moln-frames");
+  }
+
+  const cellCount = CLOUD_GRID_W * CLOUD_GRID_H;
+  const blended = new Float32Array(cellCount);
+  const thr = CLOUD_THRESHOLD_PCT / 100;
+  const totalSteps = hourlyFields.length === 1 ? 1 : (hourlyFields.length - 1) * CLOUD_SUBSTEPS_PER_HOUR + 1;
+  const morphFrames: { t: number; p: number[][][] }[] = [];
+
+  for (let step = 0; step < totalSteps; step++) {
+    let tsMs: number;
+    if (hourlyFields.length === 1) {
+      blended.set(hourlyFields[0]);
+      tsMs = hourlyTs[0];
+    } else {
+      const seg = Math.min(hourlyFields.length - 2, Math.floor(step / CLOUD_SUBSTEPS_PER_HOUR));
+      const rem = step - seg * CLOUD_SUBSTEPS_PER_HOUR;
+      const frac = step === totalSteps - 1 ? 1 : rem / CLOUD_SUBSTEPS_PER_HOUR;
+      const inv = 1 - frac;
+      const f0 = hourlyFields[seg];
+      const f1 = hourlyFields[seg + 1];
+      for (let i = 0; i < cellCount; i++) {
+        blended[i] = f0[i] * inv + f1[i] * frac;
+      }
+      tsMs = Math.round(hourlyTs[seg] + (hourlyTs[seg + 1] - hourlyTs[seg]) * frac);
+    }
+    morphFrames.push({
+      t: tsMs,
+      p: extractSmoothCloudPolys(blended, CLOUD_GRID_W, CLOUD_GRID_H, thr),
+    });
+  }
+
+  const cellMap = new Map<string, { lat: number; lon: number; cSum: number; cN: number; tSum: number; tN: number; wSum: number; wN: number; sinD: number; cosD: number; dN: number }>();
+  const touchCell = (lat: number, lon: number) => {
+    const cLat = Math.round(lat / 1.5) * 1.5;
+    const cLon = Math.round(lon / 1.8) * 1.8;
+    const k = `${cLat.toFixed(1)}_${cLon.toFixed(1)}`;
+    let c = cellMap.get(k);
+    if (!c) {
+      c = { lat: Number(cLat.toFixed(2)), lon: Number(cLon.toFixed(2)), cSum: 0, cN: 0, tSum: 0, tN: 0, wSum: 0, wN: 0, sinD: 0, cosD: 0, dN: 0 };
+      cellMap.set(k, c);
+    }
+    return c;
+  };
+  for (const p of nowPts) {
+    const c = touchCell(p.lat, p.lon);
+    c.cSum += Math.max(0, Math.min(100, p.val));
+    c.cN += 1;
+  }
+  const tempPts = tempRes.status === "fulfilled" ? tempRes.value.points : [];
+  for (const p of tempPts) {
+    const c = touchCell(p.lat, p.lon);
+    c.tSum += p.val;
+    c.tN += 1;
+  }
+  const windSpdPts = windSpdRes.status === "fulfilled" ? windSpdRes.value.points : [];
+  for (const p of windSpdPts) {
+    const c = touchCell(p.lat, p.lon);
+    c.wSum += p.val;
+    c.wN += 1;
+  }
+  const windDirPts = windDirRes.status === "fulfilled" ? windDirRes.value.points : [];
+  for (const p of windDirPts) {
+    const c = touchCell(p.lat, p.lon);
+    const rad = (p.val * Math.PI) / 180;
+    c.sinD += Math.sin(rad);
+    c.cosD += Math.cos(rad);
+    c.dN += 1;
+  }
+
+  const cells: CurrentWeatherCell[] = [];
+  for (const c of cellMap.values()) {
+    const entry: CurrentWeatherCell = { lat: c.lat, lon: c.lon };
+    if (c.cN > 0) entry.cloudPct = Math.round(c.cSum / c.cN);
+    if (c.tN > 0) entry.tempC = Number((c.tSum / c.tN).toFixed(1));
+    if (c.wN > 0) entry.windMs = Number((c.wSum / c.wN).toFixed(1));
+    if (c.dN > 0) entry.windDirDeg = Math.round((((Math.atan2(c.sinD, c.cosD) * 180) / Math.PI) + 360) % 360);
+    cells.push(entry);
+  }
+
+  const meanCloudPct = Math.round(nowPts.reduce((sum, p) => sum + Math.max(0, Math.min(100, p.val)), 0) / nowPts.length);
+  const meanTempC = tempPts.length ? Number((tempPts.reduce((sum, p) => sum + p.val, 0) / tempPts.length).toFixed(1)) : null;
+  const meanWindMs = windSpdPts.length ? Number((windSpdPts.reduce((sum, p) => sum + p.val, 0) / windSpdPts.length).toFixed(1)) : null;
+  let meanWindDeg: number | null = null;
+  if (windDirPts.length) {
+    let sD = 0, cD = 0;
+    for (const p of windDirPts) {
+      const r = (p.val * Math.PI) / 180;
+      sD += Math.sin(r);
+      cD += Math.cos(r);
+    }
+    meanWindDeg = Math.round((((Math.atan2(sD, cD) * 180) / Math.PI) + 360) % 360);
+  }
+
+  const nowIso = new Date().toISOString();
+  await putR2Json(env, CLOUD_STAGING_KEY(prefix), { updatedAt: nowIso, buckets }, "public, max-age=300");
+  await putR2Json(
+    env,
+    CLOUD_MANIFEST_KEY(prefix),
+    {
+      version: 4.1,
+      updatedAt: nowIso,
+      bounds: [BOUNDS.minLon, BOUNDS.minLat, BOUNDS.maxLon, BOUNDS.maxLat],
+      cloudThresholdPct: CLOUD_THRESHOLD_PCT,
+      stationCount: nowPts.length,
+      attribution: "SMHI Open Data (CC-BY 4.0)",
+      current: {
+        observedAt: new Date(latestHourMs).toISOString(),
+        meanCloudPct,
+        meanTempC,
+        meanWindMs,
+        windDirDeg: meanWindDeg,
+        windDirText: meanWindDeg !== null ? compassSv(meanWindDeg) : null,
+        cells,
+      },
+      clockGridW: CLOUD_CLOCK_W,
+      clockGridH: CLOUD_CLOCK_H,
+      clockFrames,
+      morphFrames,
+    },
+    "public, max-age=300",
+  );
+
+  return {
+    frames: morphFrames.length,
+    hours: hourlyFields.length,
+    stations: nowPts.length,
+    latestValidTime: new Date(latestHourMs).toISOString(),
+    backfilled,
+  };
 }

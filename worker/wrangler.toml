@@ -22,7 +22,7 @@ database_id = "d588ad45-81e5-4d59-8d77-4914142ca7e1"
 
 # SMHI-cron: baka moln/regn-frames till R2 (kan behöva Workers Paid om >10 ms CPU)
 [triggers]
-crons = ["*/10 6-7 * * *", "0 */6 * * *", "0 15,16 * * *"]
+crons = ["*/10 6-7 * * *", "0 * * * *", "0 15,16 * * *"]
 
 [vars]
 # AKTIV revision — byt till "r16" osv FÖRST när hela revisionen är synkad till R2
