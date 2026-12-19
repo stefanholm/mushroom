@@ -112,14 +112,59 @@ export async function handleBerriesRoute(request: Request, env: Env, p: string):
       .split(",")
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
+
+    const speciesList = sp.length > 0 ? sp : [
+      "blabar", "nypon", "krakbar", "lingon", "hallon", "smultron",
+      "bjornbar", "blahallon", "slanbar", "havtorn", "ronnbar", "fladerbar",
+      "tranbar", "odon", "stenbar", "hjortron", "akerbar",
+    ];
+
+    const r2Result = await loadBerryHotspotBlocksR2(
+      env as unknown as Record<string, unknown>,
+      speciesList,
+      url,
+    );
+
+    if (r2Result.ready) {
+      const hotspots: Array<{ species: string; block: string; lon: number; lat: number; s: number }> = [];
+      let blockCount = 0;
+      for (const [species, byBlock] of Object.entries(r2Result.blocks)) {
+        for (const [block, pins] of Object.entries(byBlock)) {
+          blockCount++;
+          for (const pin of pins) {
+            hotspots.push({ species, block, lon: pin.lon, lat: pin.lat, s: pin.s });
+          }
+        }
+      }
+      return jsonRes({
+        ok: true,
+        appId: BERRIES_APP_ID,
+        domain: "berries",
+        rev: BERRIES_DEFAULT_REV,
+        r2Prefix: prefix,
+        source: "r2",
+        ready: true,
+        requestedSpecies: sp,
+        blocks: r2Result.blocks,
+        hotspots,
+        meta: {
+          capped: false,
+          blockCount,
+          hotspotCount: hotspots.length,
+        },
+      }, "public, max-age=60");
+    }
+
     return jsonRes({
       ok: true,
       appId: BERRIES_APP_ID,
       domain: "berries",
       rev: BERRIES_DEFAULT_REV,
       r2Prefix: prefix,
+      source: "fallback",
       ready: false,
       requestedSpecies: sp,
+      blocks: {},
       hotspots: [],
       meta: {
         capped: false,
