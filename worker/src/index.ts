@@ -11,6 +11,7 @@ import { handleCountyCors, handleCountyForecast, handleSeasonSubscribe, handlePa
 // Allt annat proxas till ORIGIN_URL om satt (dev), annars 404.
 //
 // R2-layout (bucket svampradar-tiles):  domains/fungi/<TILE_REV>/...  +  promo/family.json
+import { handleBerriesRoute } from "./berries.js";
 import { getR2, getR2Json, r2Response, r2Prefix, putR2Json, IMMUTABLE, SECURITY_HEADERS, contentTypeFor, listR2, edgeCache } from "./r2.js";
 import { toSWEREF } from "./sweref.js";
 import { encodePng } from "./png.js";
@@ -664,7 +665,7 @@ async function withEdgeCache(request: Request, next: () => Promise<Response>): P
   );
   if (
     reqPath === "/api/unlocked" ||
-    (hasUserParams && (reqPath === "/api/shop" || reqPath === "/api/v1/bootstrap" || reqPath === "/api/bootstrap"))
+    (hasUserParams && (reqPath === "/api/shop" || reqPath === "/api/v1/berries/shop" || reqPath === "/api/v1/bootstrap" || reqPath === "/api/bootstrap"))
   ) {
     return next();
   }
@@ -751,6 +752,10 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContextLike): P
             const o = await getR2(env, key);
             if (o) return r2Response(o);
           }
+        }
+        if (p.startsWith("/api/v1/berries/")) {
+          const br = await handleBerriesRoute(request, env, p);
+          if (br) return br;
         }
         if (p === "/api/v1/catalog") {
           // debug-hjälp + deploy-check: R2 catalog.json (utan den 404:ar shop/unlocked/overview/hotspots)

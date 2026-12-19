@@ -8,6 +8,13 @@ export function r2Prefix(env: Env): string {
   return `${R2_PREFIX_DEFAULT}/${rev}`;
 }
 
+export function r2DomainPrefix(env: Env, domain: string, revOverride?: string): string {
+  const clean = domain.trim().toLowerCase();
+  if (!clean || clean === "fungi") return r2Prefix(env);
+  const rev = (revOverride ?? "r1").trim();
+  return `domains/${clean}/${rev}`;
+}
+
 export const IMMUTABLE = "public, max-age=31536000, immutable";
 export const SECURITY_HEADERS: Record<string, string> = {
   "X-Content-Type-Options": "nosniff",

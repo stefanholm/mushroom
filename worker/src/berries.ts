@@ -1,0 +1,132 @@
+// Icke-brytande domänmodul för Bärradar (/api/v1/berries/*).
+// Rör aldrig Svampradars live-endpoints eller domains/fungi/r17.
+import type { Env } from "./cf-types.js";
+import { getR2, r2DomainPrefix, r2Response, SECURITY_HEADERS } from "./r2.js";
+
+export const BERRIES_APP_ID = "barradar";
+export const BERRIES_DEFAULT_REV = "r1";
+
+export interface BerryCatalogEntry {
+  id: string;
+  swedishName: string;
+  latinName: string;
+  basket: string;
+  tier: "free" | "basket" | "premium";
+  usage: "rawEdible" | "cookingRequired" | "frostOrCook";
+  season: string;
+  pinAsset: string;
+}
+
+export const BERRY_CATALOG_FALLBACK: BerryCatalogEntry[] = [
+  // Gratis startkorg (3)
+  { id: "blabar", swedishName: "Blåbär", latinName: "Vaccinium myrtillus", basket: "gratis-startkorg", tier: "free", usage: "rawEdible", season: "Juli–sept", pinAsset: "pin-blabar" },
+  { id: "nypon", swedishName: "Nypon", latinName: "Rosa spp.", basket: "gratis-startkorg", tier: "free", usage: "cookingRequired", season: "Sept–nov", pinAsset: "pin-nypon" },
+  { id: "krakbar", swedishName: "Kråkbär", latinName: "Empetrum nigrum", basket: "gratis-startkorg", tier: "free", usage: "rawEdible", season: "Aug–okt", pinAsset: "pin-krakbar" },
+  // Skogens klassiker (3)
+  { id: "lingon", swedishName: "Lingon", latinName: "Vaccinium vitis-idaea", basket: "skogens-klassiker", tier: "basket", usage: "rawEdible", season: "Aug–okt", pinAsset: "pin-lingon" },
+  { id: "hallon", swedishName: "Hallon", latinName: "Rubus idaeus", basket: "skogens-klassiker", tier: "basket", usage: "rawEdible", season: "Juli–aug", pinAsset: "pin-hallon" },
+  { id: "smultron", swedishName: "Smultron", latinName: "Fragaria vesca", basket: "skogens-klassiker", tier: "basket", usage: "rawEdible", season: "Juni–juli", pinAsset: "pin-smultron" },
+  // Bryn, kust & snår (6)
+  { id: "bjornbar", swedishName: "Björnbär", latinName: "Rubus fruticosus", basket: "bryn-kust-snar", tier: "basket", usage: "rawEdible", season: "Juli–sept", pinAsset: "pin-bjornbar" },
+  { id: "blahallon", swedishName: "Blåhallon", latinName: "Rubus caesius", basket: "bryn-kust-snar", tier: "basket", usage: "rawEdible", season: "Juli–sept", pinAsset: "pin-blahallon" },
+  { id: "slanbar", swedishName: "Slånbär", latinName: "Prunus spinosa", basket: "bryn-kust-snar", tier: "basket", usage: "frostOrCook", season: "Okt–nov", pinAsset: "pin-slanbar" },
+  { id: "havtorn", swedishName: "Havtorn", latinName: "Hippophae rhamnoides", basket: "bryn-kust-snar", tier: "basket", usage: "cookingRequired", season: "Sept–okt", pinAsset: "pin-havtorn" },
+  { id: "ronnbar", swedishName: "Rönnbär", latinName: "Sorbus aucuparia", basket: "bryn-kust-snar", tier: "basket", usage: "frostOrCook", season: "Aug–okt", pinAsset: "pin-ronnbar" },
+  { id: "fladerbar", swedishName: "Fläderbär", latinName: "Sambucus nigra", basket: "bryn-kust-snar", tier: "basket", usage: "cookingRequired", season: "Aug–sept", pinAsset: "pin-fladerbar" },
+  // Myr & fuktmark (3)
+  { id: "tranbar", swedishName: "Tranbär", latinName: "Vaccinium oxycoccos", basket: "myr-fuktmark", tier: "basket", usage: "cookingRequired", season: "Sept–okt", pinAsset: "pin-tranbar" },
+  { id: "odon", swedishName: "Odon", latinName: "Vaccinium uliginosum", basket: "myr-fuktmark", tier: "basket", usage: "cookingRequired", season: "Juli–sept", pinAsset: "pin-odon" },
+  { id: "stenbar", swedishName: "Stenbär", latinName: "Rubus saxatilis", basket: "myr-fuktmark", tier: "basket", usage: "rawEdible", season: "Juli–aug", pinAsset: "pin-stenbar" },
+  // Nordiskt guld (2)
+  { id: "hjortron", swedishName: "Hjortron", latinName: "Rubus chamaemorus", basket: "nordiskt-guld", tier: "premium", usage: "rawEdible", season: "Juli–aug", pinAsset: "pin-hjortron" },
+  { id: "akerbar", swedishName: "Åkerbär", latinName: "Rubus arcticus", basket: "nordiskt-guld", tier: "premium", usage: "rawEdible", season: "Juli–aug", pinAsset: "pin-akerbar" },
+];
+
+export const BERRY_SHOP_FALLBACK = {
+  appId: BERRIES_APP_ID,
+  domain: "berries",
+  freeSpecies: ["blabar", "nypon", "krakbar"],
+  products: [
+    { id: "barradar.arskort.2027", label: "Årskort Pro 2027", priceSek: 179, kind: "annual_pass", species: [] },
+    { id: "barradar.alla_arter", label: "Alla 17 bärarter", priceSek: 249, kind: "all", species: BERRY_CATALOG_FALLBACK.map((s) => s.id) },
+    { id: "barradar.korg.skogens_klassiker", label: "Skogens klassiker", priceSek: 79, kind: "basket", species: ["lingon", "hallon", "smultron"] },
+    { id: "barradar.korg.bryn_kust_snar", label: "Bryn, kust & snår", priceSek: 99, kind: "basket", species: ["bjornbar", "blahallon", "slanbar", "havtorn", "ronnbar", "fladerbar"] },
+    { id: "barradar.korg.myr_fuktmark", label: "Myr & fuktmark", priceSek: 79, kind: "basket", species: ["tranbar", "odon", "stenbar"] },
+    { id: "barradar.korg.nordiskt_guld", label: "Nordiskt guld", priceSek: 129, kind: "premium_basket", species: ["hjortron", "akerbar"] },
+    { id: "barradar.enskild_art", label: "Enskild bärart", priceSek: 29, kind: "single_species", species: [] },
+  ],
+};
+
+function jsonRes(body: unknown, cacheControl = "public, max-age=300", status = 200): Response {
+  return Response.json(body, {
+    status,
+    headers: {
+      ...SECURITY_HEADERS,
+      "Cache-Control": cacheControl,
+      "Access-Control-Allow-Origin": "*",
+    },
+  });
+}
+
+export async function handleBerriesRoute(request: Request, env: Env, p: string): Promise<Response | null> {
+  if (!p.startsWith("/api/v1/berries/")) return null;
+  const prefix = r2DomainPrefix(env, "berries", BERRIES_DEFAULT_REV);
+
+  if (p === "/api/v1/berries/manifest") {
+    const o = await getR2(env, `${prefix}/manifest.json`);
+    if (o) return r2Response(o, 200);
+    return jsonRes({
+      api: "v1",
+      appId: BERRIES_APP_ID,
+      domain: "berries",
+      tileRev: BERRIES_DEFAULT_REV,
+      r2Prefix: prefix,
+      speciesCount: BERRY_CATALOG_FALLBACK.length,
+      freeSpecies: BERRY_SHOP_FALLBACK.freeSpecies,
+      generatedAt: new Date().toISOString(),
+      bounds: [10.5, 55.2, 24.3, 69.1],
+    });
+  }
+
+  if (p === "/api/v1/berries/catalog") {
+    const o = await getR2(env, `${prefix}/catalog.json`);
+    if (o) return r2Response(o, 200);
+    return jsonRes({
+      appId: BERRIES_APP_ID,
+      domain: "berries",
+      rev: BERRIES_DEFAULT_REV,
+      source: "fallback",
+      species: BERRY_CATALOG_FALLBACK,
+    });
+  }
+
+  if (p === "/api/v1/berries/shop") {
+    const o = await getR2(env, `${prefix}/shop.json`);
+    if (o) return r2Response(o, 200);
+    return jsonRes(BERRY_SHOP_FALLBACK, "public, max-age=300");
+  }
+
+  if (p === "/api/v1/berries/hotspots") {
+    const url = new URL(request.url);
+    const sp = (url.searchParams.get("species") ?? url.searchParams.get("sp") ?? "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    return jsonRes({
+      ok: true,
+      appId: BERRIES_APP_ID,
+      domain: "berries",
+      rev: BERRIES_DEFAULT_REV,
+      r2Prefix: prefix,
+      ready: false,
+      requestedSpecies: sp,
+      hotspots: [],
+      meta: {
+        capped: false,
+        note: "Bär-tiles är ännu inte bakade till domains/berries/r1.",
+      },
+    }, "public, max-age=60");
+  }
+
+  return null;
+}
