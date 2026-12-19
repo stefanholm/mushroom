@@ -23,3 +23,11 @@ data/signals.db
 data/downloads/
 *.bak_*
 __pycache__/
+
+# Multi-app & local artifacts
+_backups/
+worker/.wrangler/
+site/assets/brand/originals/
+data/r2/
+data/r2_r16_root/
+logs/
