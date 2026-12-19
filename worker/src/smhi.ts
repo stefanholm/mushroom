@@ -1374,26 +1374,41 @@ const CLOUD_CLOCK_H = 20;
 const CLOUD_SIGMA_FINE_M = 36_000;
 const CLOUD_SIGMA_WIDE_M = 70_000;
 const CLOUD_MAX_INTERP_M = 200_000;
-const CLOUD_THRESHOLD_PCT = 55;
+const CLOUD_THRESHOLD_PCT = 82;
+const RAIN_CLOUD_THRESHOLD_MM = 0.2;
+const RAIN_CLOUD_SCALE_MM = 2.0;
 const CLOUD_SUBSTEPS_PER_HOUR = 8;
 const CLOUD_STAGING_KEY = (prefix: string) => `${prefix}/weather/staging/clouds-6h.json`;
+const RAIN_CLOUD_STAGING_KEY = (prefix: string) => `${prefix}/weather/staging/rain-clouds-6h.json`;
 const CLOUD_MANIFEST_KEY = (prefix: string) => `${prefix}/frames/live-clouds/v4_1/manifest.json`;
 
 type CloudStationSample = { id: string; lat: number; lon: number; pct: number };
+type RainStationSample = { id: string; lat: number; lon: number; mm: number };
 type CloudHourBucket = {
   id: string;
   timestampMs: number;
   validTime: string;
   pts: CloudStationSample[];
 };
+type RainHourBucket = {
+  id: string;
+  timestampMs: number;
+  validTime: string;
+  pts: RainStationSample[];
+};
 type CloudStagingStore = {
   updatedAt: string;
   buckets: CloudHourBucket[];
+};
+type RainStagingStore = {
+  updatedAt: string;
+  buckets: RainHourBucket[];
 };
 type CurrentWeatherCell = {
   lat: number;
   lon: number;
   cloudPct?: number;
+  rainMm?: number;
   tempC?: number;
   windMs?: number;
   windDirDeg?: number;
@@ -1537,6 +1552,19 @@ function downsampleClockGrid(field: Float32Array, W: number, H: number, gW: numb
     for (let gx = 0; gx < gW; gx++) {
       const sx = Math.min(W - 1, Math.floor(((gx + 0.5) / gW) * W));
       out[gy * gW + gx] = Math.round(Math.max(0, Math.min(1, field[sy * W + sx])) * 100);
+    }
+  }
+  return out;
+}
+
+function downsampleRainClockGrid(field: Float32Array, W: number, H: number, gW: number, gH: number): number[] {
+  const out = new Array<number>(gW * gH);
+  for (let gy = 0; gy < gH; gy++) {
+    const sy = Math.min(H - 1, Math.floor(((gy + 0.5) / gH) * H));
+    for (let gx = 0; gx < gW; gx++) {
+      const sx = Math.min(W - 1, Math.floor(((gx + 0.5) / gW) * W));
+      const mm = Math.max(0, Math.min(1, field[sy * W + sx])) * RAIN_CLOUD_SCALE_MM;
+      out[gy * gW + gx] = Math.min(255, Math.round(mm * 10));
     }
   }
   return out;
@@ -1779,14 +1807,7 @@ function extractSmoothCloudPolys(
   H: number,
   thr: number,
 ): number[][][] {
-  const polys = extractSmoothCloudPolysAt(field, W, H, thr);
-  if (polys.length > 0) return polys;
-  let maxV = 0;
-  for (let i = 0; i < field.length; i++) if (field[i] > maxV) maxV = field[i];
-  if (maxV >= 0.45) {
-    return extractSmoothCloudPolysAt(field, W, H, Math.min(thr, 0.45));
-  }
-  return [];
+  return extractSmoothCloudPolysAt(field, W, H, thr);
 }
 
 export async function bakeLiveCloudsStep(
@@ -1794,8 +1815,9 @@ export async function bakeLiveCloudsStep(
   scheduledTimeMs = Date.now(),
 ): Promise<{ frames: number; hours: number; stations: number; latestValidTime: string; backfilled: boolean }> {
   const prefix = r2Prefix(env);
-  const [cloudNow, tempRes, windSpdRes, windDirRes] = await Promise.allSettled([
+  const [cloudNow, rainNow, tempRes, windSpdRes, windDirRes] = await Promise.allSettled([
     fetchMetobsLatestHourAll(16),
+    fetchMetobsLatestHourAll(7),
     fetchMetobsLatestHourAll(1),
     fetchMetobsLatestHourAll(4),
     fetchMetobsLatestHourAll(3),
@@ -1809,7 +1831,10 @@ export async function bakeLiveCloudsStep(
   const latestHourMs = Math.round(maxObsTs / 3_600_000) * 3_600_000;
   const minKeepMs = latestHourMs - 6 * 3_600_000;
 
-  const existing = (await getR2Json(env, CLOUD_STAGING_KEY(prefix), 15_000, 10_000)) as CloudStagingStore | null;
+  const [existing, existingRain] = await Promise.all([
+    getR2Json(env, CLOUD_STAGING_KEY(prefix), 15_000, 10_000) as Promise<CloudStagingStore | null>,
+    getR2Json(env, RAIN_CLOUD_STAGING_KEY(prefix), 15_000, 10_000) as Promise<RainStagingStore | null>,
+  ]);
   const byHour = new Map<number, Map<string, CloudStationSample>>();
   if (existing && Array.isArray(existing.buckets)) {
     for (const b of existing.buckets) {
@@ -1825,6 +1850,24 @@ export async function bakeLiveCloudsStep(
     latestMap.set(p.id, { id: p.id, lat: p.lat, lon: p.lon, pct: Math.max(0, Math.min(100, p.val)) });
   }
   byHour.set(latestHourMs, latestMap);
+
+  const rainNowPts = rainNow.status === "fulfilled" ? rainNow.value.points : [];
+  const rainByHour = new Map<number, Map<string, RainStationSample>>();
+  if (existingRain && Array.isArray(existingRain.buckets)) {
+    for (const b of existingRain.buckets) {
+      if (typeof b.timestampMs !== "number" || b.timestampMs < minKeepMs || b.timestampMs > latestHourMs) continue;
+      const m = new Map<string, RainStationSample>();
+      for (const p of b.pts ?? []) m.set(p.id, p);
+      rainByHour.set(b.timestampMs, m);
+    }
+  }
+  if (rainNowPts.length >= 4) {
+    const latestRainMap = rainByHour.get(latestHourMs) ?? new Map<string, RainStationSample>();
+    for (const p of rainNowPts) {
+      latestRainMap.set(p.id, { id: p.id, lat: p.lat, lon: p.lon, mm: Math.max(0, p.val) });
+    }
+    rainByHour.set(latestHourMs, latestRainMap);
+  }
 
   let backfilled = false;
   if (byHour.size < 5) {
@@ -1867,15 +1910,56 @@ export async function bakeLiveCloudsStep(
     await Promise.all(workers);
   }
 
+  if (rainByHour.size < 5 && rainNowPts.length >= 5) {
+    const rCellPick = new Map<string, { id: string; lat: number; lon: number }>();
+    for (const p of rainNowPts) {
+      const ck = `${Math.floor(p.lat / 1.8)}_${Math.floor(p.lon / 2.0)}`;
+      if (!rCellPick.has(ck)) rCellPick.set(ck, { id: p.id, lat: p.lat, lon: p.lon });
+    }
+    const rChosen = [...rCellPick.values()].slice(0, 22);
+    let rIdx = 0;
+    const rWorkers = Array.from({ length: 6 }, async () => {
+      while (rIdx < rChosen.length) {
+        const st = rChosen[rIdx++];
+        try {
+          const hist = (await fetchJson(
+            `${METOBS}/parameter/7/station/${st.id}/period/latest-day/data.json`,
+            12000,
+          )) as { value?: { date?: number; value?: string | number }[] };
+          for (const row of hist.value ?? []) {
+            if (typeof row.date !== "number") continue;
+            const hMs = Math.round(row.date / 3_600_000) * 3_600_000;
+            if (hMs < minKeepMs || hMs > latestHourMs) continue;
+            const mm = Number(row.value);
+            if (!Number.isFinite(mm)) continue;
+            let bm = rainByHour.get(hMs);
+            if (!bm) {
+              bm = new Map<string, RainStationSample>();
+              rainByHour.set(hMs, bm);
+            }
+            if (!bm.has(st.id)) {
+              bm.set(st.id, { id: st.id, lat: st.lat, lon: st.lon, mm: Math.max(0, mm) });
+            }
+          }
+        } catch {
+          // hoppa över enskild station som timar ut
+        }
+      }
+    });
+    await Promise.all(rWorkers);
+  }
+
   const sortedHours = [...byHour.keys()]
     .filter((ms) => ms >= minKeepMs && ms <= latestHourMs)
     .sort((a, b) => a - b)
     .slice(-7);
 
   const buckets: CloudHourBucket[] = [];
+  const rainBuckets: RainHourBucket[] = [];
   const hourlyFields: Float32Array[] = [];
+  const hourlyRainFields: Float32Array[] = [];
   const hourlyTs: number[] = [];
-  const clockFrames: { timestampMs: number; meanCloudPct: number; grid: number[] }[] = [];
+  const clockFrames: { timestampMs: number; meanCloudPct: number; meanRainMm: number; grid: number[]; rainGrid: number[] }[] = [];
 
   for (const hMs of sortedHours) {
     const pts = [...(byHour.get(hMs)?.values() ?? [])];
@@ -1888,11 +1972,33 @@ export async function bakeLiveCloudsStep(
     hourlyFields.push(field);
     hourlyTs.push(hMs);
 
+    const rainPtsH = [...(rainByHour.get(hMs)?.values() ?? [])];
+    if (rainPtsH.length >= 4) {
+      rainBuckets.push({ id, timestampMs: hMs, validTime, pts: rainPtsH });
+    }
+    const rainField = rainPtsH.length >= 4
+      ? gentleSmoothGrid(
+          splatDetailedCloudGrid(
+            rainPtsH.map((p) => ({ lat: p.lat, lon: p.lon, pct: Math.max(0, Math.min(100, (p.mm / RAIN_CLOUD_SCALE_MM) * 100)) })),
+            CLOUD_GRID_W,
+            CLOUD_GRID_H,
+          ),
+          CLOUD_GRID_W,
+          CLOUD_GRID_H,
+        )
+      : new Float32Array(CLOUD_GRID_W * CLOUD_GRID_H);
+    hourlyRainFields.push(rainField);
+
     const meanPct = Math.round(pts.reduce((sum, p) => sum + p.pct, 0) / pts.length);
+    const meanRainMm = rainPtsH.length
+      ? Number((rainPtsH.reduce((sum, p) => sum + p.mm, 0) / rainPtsH.length).toFixed(2))
+      : 0;
     clockFrames.push({
       timestampMs: hMs,
       meanCloudPct: meanPct,
+      meanRainMm,
       grid: downsampleClockGrid(field, CLOUD_GRID_W, CLOUD_GRID_H, CLOUD_CLOCK_W, CLOUD_CLOCK_H),
+      rainGrid: downsampleRainClockGrid(rainField, CLOUD_GRID_W, CLOUD_GRID_H, CLOUD_CLOCK_W, CLOUD_CLOCK_H),
     });
   }
 
@@ -1902,14 +2008,17 @@ export async function bakeLiveCloudsStep(
 
   const cellCount = CLOUD_GRID_W * CLOUD_GRID_H;
   const blended = new Float32Array(cellCount);
+  const blendedRain = new Float32Array(cellCount);
   const thr = CLOUD_THRESHOLD_PCT / 100;
+  const rainThr = RAIN_CLOUD_THRESHOLD_MM / RAIN_CLOUD_SCALE_MM;
   const totalSteps = hourlyFields.length === 1 ? 1 : (hourlyFields.length - 1) * CLOUD_SUBSTEPS_PER_HOUR + 1;
-  const morphFrames: { t: number; p: number[][][] }[] = [];
+  const morphFrames: { t: number; p: number[][][]; r: number[][][] }[] = [];
 
   for (let step = 0; step < totalSteps; step++) {
     let tsMs: number;
     if (hourlyFields.length === 1) {
       blended.set(hourlyFields[0]);
+      blendedRain.set(hourlyRainFields[0]);
       tsMs = hourlyTs[0];
     } else {
       const seg = Math.min(hourlyFields.length - 2, Math.floor(step / CLOUD_SUBSTEPS_PER_HOUR));
@@ -1918,25 +2027,29 @@ export async function bakeLiveCloudsStep(
       const inv = 1 - frac;
       const f0 = hourlyFields[seg];
       const f1 = hourlyFields[seg + 1];
+      const r0 = hourlyRainFields[seg];
+      const r1 = hourlyRainFields[seg + 1];
       for (let i = 0; i < cellCount; i++) {
         blended[i] = f0[i] * inv + f1[i] * frac;
+        blendedRain[i] = r0[i] * inv + r1[i] * frac;
       }
       tsMs = Math.round(hourlyTs[seg] + (hourlyTs[seg + 1] - hourlyTs[seg]) * frac);
     }
     morphFrames.push({
       t: tsMs,
       p: extractSmoothCloudPolys(blended, CLOUD_GRID_W, CLOUD_GRID_H, thr),
+      r: extractSmoothCloudPolys(blendedRain, CLOUD_GRID_W, CLOUD_GRID_H, rainThr),
     });
   }
 
-  const cellMap = new Map<string, { lat: number; lon: number; cSum: number; cN: number; tSum: number; tN: number; wSum: number; wN: number; sinD: number; cosD: number; dN: number }>();
+  const cellMap = new Map<string, { lat: number; lon: number; cSum: number; cN: number; rSum: number; rN: number; tSum: number; tN: number; wSum: number; wN: number; sinD: number; cosD: number; dN: number }>();
   const touchCell = (lat: number, lon: number) => {
     const cLat = Math.round(lat / 1.5) * 1.5;
     const cLon = Math.round(lon / 1.8) * 1.8;
     const k = `${cLat.toFixed(1)}_${cLon.toFixed(1)}`;
     let c = cellMap.get(k);
     if (!c) {
-      c = { lat: Number(cLat.toFixed(2)), lon: Number(cLon.toFixed(2)), cSum: 0, cN: 0, tSum: 0, tN: 0, wSum: 0, wN: 0, sinD: 0, cosD: 0, dN: 0 };
+      c = { lat: Number(cLat.toFixed(2)), lon: Number(cLon.toFixed(2)), cSum: 0, cN: 0, rSum: 0, rN: 0, tSum: 0, tN: 0, wSum: 0, wN: 0, sinD: 0, cosD: 0, dN: 0 };
       cellMap.set(k, c);
     }
     return c;
@@ -1945,6 +2058,11 @@ export async function bakeLiveCloudsStep(
     const c = touchCell(p.lat, p.lon);
     c.cSum += Math.max(0, Math.min(100, p.val));
     c.cN += 1;
+  }
+  for (const p of rainNowPts) {
+    const c = touchCell(p.lat, p.lon);
+    c.rSum += Math.max(0, p.val);
+    c.rN += 1;
   }
   const tempPts = tempRes.status === "fulfilled" ? tempRes.value.points : [];
   for (const p of tempPts) {
@@ -1971,6 +2089,7 @@ export async function bakeLiveCloudsStep(
   for (const c of cellMap.values()) {
     const entry: CurrentWeatherCell = { lat: c.lat, lon: c.lon };
     if (c.cN > 0) entry.cloudPct = Math.round(c.cSum / c.cN);
+    if (c.rN > 0) entry.rainMm = Number((c.rSum / c.rN).toFixed(2));
     if (c.tN > 0) entry.tempC = Number((c.tSum / c.tN).toFixed(1));
     if (c.wN > 0) entry.windMs = Number((c.wSum / c.wN).toFixed(1));
     if (c.dN > 0) entry.windDirDeg = Math.round((((Math.atan2(c.sinD, c.cosD) * 180) / Math.PI) + 360) % 360);
@@ -1978,6 +2097,7 @@ export async function bakeLiveCloudsStep(
   }
 
   const meanCloudPct = Math.round(nowPts.reduce((sum, p) => sum + Math.max(0, Math.min(100, p.val)), 0) / nowPts.length);
+  const meanRainMm = rainNowPts.length ? Number((rainNowPts.reduce((sum, p) => sum + Math.max(0, p.val), 0) / rainNowPts.length).toFixed(2)) : null;
   const meanTempC = tempPts.length ? Number((tempPts.reduce((sum, p) => sum + p.val, 0) / tempPts.length).toFixed(1)) : null;
   const meanWindMs = windSpdPts.length ? Number((windSpdPts.reduce((sum, p) => sum + p.val, 0) / windSpdPts.length).toFixed(1)) : null;
   let meanWindDeg: number | null = null;
@@ -1993,19 +2113,24 @@ export async function bakeLiveCloudsStep(
 
   const nowIso = new Date().toISOString();
   await putR2Json(env, CLOUD_STAGING_KEY(prefix), { updatedAt: nowIso, buckets }, "public, max-age=300");
+  if (rainBuckets.length > 0) {
+    await putR2Json(env, RAIN_CLOUD_STAGING_KEY(prefix), { updatedAt: nowIso, buckets: rainBuckets }, "public, max-age=300");
+  }
   await putR2Json(
     env,
     CLOUD_MANIFEST_KEY(prefix),
     {
-      version: 4.1,
+      version: 4.2,
       updatedAt: nowIso,
       bounds: [BOUNDS.minLon, BOUNDS.minLat, BOUNDS.maxLon, BOUNDS.maxLat],
       cloudThresholdPct: CLOUD_THRESHOLD_PCT,
+      rainThresholdMm: RAIN_CLOUD_THRESHOLD_MM,
       stationCount: nowPts.length,
       attribution: "SMHI Open Data (CC-BY 4.0)",
       current: {
         observedAt: new Date(latestHourMs).toISOString(),
         meanCloudPct,
+        meanRainMm,
         meanTempC,
         meanWindMs,
         windDirDeg: meanWindDeg,

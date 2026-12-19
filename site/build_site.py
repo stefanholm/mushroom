@@ -169,6 +169,41 @@ DIST_DIR = os.path.join(SITE_DIR, "dist")
 DOMAIN = "https://naturradar.se"
 APP_STORE_URL = "https://apps.apple.com/se/app/svampradar/id6843344740"
 APP_STORE_ID = "6843344740"
+APP_LIVE = False  # Ändra till True när Svampradar v1.0 är publicerad på App Store
+APP_LAUNCH_ETA = "Beräknas klar december 2026"
+APPLE_SVG_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.69-.84 1.16-2 1.03-3.17-.99.04-2.19.66-2.9 1.5-.63.73-1.19 1.92-1.04 3.06 1.11.09 2.22-.56 2.91-1.39z"/></svg>'
+
+
+def render_hero_app_cta(src: str) -> str:
+    if APP_LIVE:
+        return (
+            f'<a class="btn btn-primary" href="/r/appstore?src={src}">'
+            f'{APPLE_SVG_ICON} Ladda ner på App Store</a>'
+        )
+    return (
+        f'<span id="app-status" class="btn btn-primary" role="status" '
+        f'style="cursor:default;opacity:0.95;">'
+        f'{APPLE_SVG_ICON} Snart på App Store · {APP_LAUNCH_ETA}</span>'
+    )
+
+
+def render_hero_launch_notice() -> str:
+    if APP_LIVE:
+        return ""
+    return (
+        f'<p style="margin:10px 0 0;font-size:0.9rem;color:var(--muted);">'
+        f'<strong>Status:</strong> Svampradar v1.0 granskas just nu av Apple ({APP_LAUNCH_ETA}). '
+        f'Under tiden kan du utforska webbkartan och alla svamparter direkt här på sidan.</p>'
+    )
+
+
+def render_footer_app_links() -> str:
+    if APP_LIVE:
+        return (
+            '<li><a href="/r/appstore?src=footer">Ladda ner på App Store</a></li>\n'
+            f'          <li><a href="{APP_STORE_URL}?action=write-review" target="_blank" rel="noopener">Betygsätt på App Store</a></li>'
+        )
+    return f'<li><span style="opacity:0.85;">Snart på App Store ({APP_LAUNCH_ETA})</span></li>'
 APPLE_TEAM_ID = "FGZXHC8L2N"  # TODO: uppdatera om ditt betalda Developer Team har annat ID
 SUPPORT_EMAIL = "support@naturradar.se"
 INDEXNOW_KEY = hashlib.sha256(b"naturradar.se-indexnow-v1").hexdigest()[:32]
@@ -221,7 +256,12 @@ FAMILY_APPS = [
         "name": "Svampradar",
         "tab": "Svampradar",
         "status": "live",
+        "icon": "/assets/brand/icon-svampradar.png?v=3",
+        "logo": "/assets/brand/logo-svampradar.png?v=3",
+        "forest": "#112018",
+        "moss": "#2B593D",
         "accent": "#C8922A",
+        "accent_hi": "#E6B85C",
         "accent_soft": "#F4E7CC",
         "tagline": "Hitta svamp – direkt i skogen",
         "desc": "Förutsäger var svenska svamparter trivs utifrån SLU, NMD, SGU, Skogsstyrelsen och SMHI.",
@@ -231,8 +271,13 @@ FAMILY_APPS = [
         "name": "Bärradar",
         "tab": "Bärradar",
         "status": "soon",
-        "accent": "#4F7AC2",
-        "accent_soft": "#DDE7F5",
+        "icon": "/assets/brand/icon-barradar.png?v=3",
+        "logo": "/assets/brand/logo-barradar.png?v=3",
+        "forest": "#171B2E",
+        "moss": "#344275",
+        "accent": "#C43E52",
+        "accent_hi": "#DF9438",
+        "accent_soft": "#F6E1E4",
         "tagline": "Blåbär, lingon, hjortron och smultron i rätt marktyp",
         "desc": "Samma svenska geodata-motor för skogens bär – från blöt myrmark för hjortron till gammal tallhed för lingon och blåbär.",
     },
@@ -241,8 +286,13 @@ FAMILY_APPS = [
         "name": "Blomradar",
         "tab": "Blomradar",
         "status": "soon",
-        "accent": "#C96580",
-        "accent_soft": "#F5DFE5",
+        "icon": "/assets/brand/icon-blomradar.png?v=3",
+        "logo": "/assets/brand/logo-blomradar.png?v=3",
+        "forest": "#192B24",
+        "moss": "#4A745C",
+        "accent": "#C75B7A",
+        "accent_hi": "#E5B84B",
+        "accent_soft": "#F6E2E8",
         "tagline": "Vilda svenska blommor, orkidéer och vårtecken",
         "desc": "Följ blomningen genom hela Sverige med jordarter, kalkmark och växtsäsongens graddagar (GDD).",
     },
@@ -251,8 +301,13 @@ FAMILY_APPS = [
         "name": "Pollenradar",
         "tab": "Pollenradar",
         "status": "soon",
-        "accent": "#D49B38",
-        "accent_soft": "#F6E9D2",
+        "icon": "/assets/brand/icon-pollenradar.png?v=3",
+        "logo": "/assets/brand/logo-pollenradar.png?v=3",
+        "forest": "#12263A",
+        "moss": "#2D6786",
+        "accent": "#D9822B",
+        "accent_hi": "#73B3C4",
+        "accent_soft": "#F6E7D6",
         "tagline": "Lokala pollenrisker utifrån verklig trädtäthet",
         "desc": "Kombinerar björk-, al-, hassel- och gräsvolym från SLU Skogskarta med vind, nederbörd och temperatur.",
     },
@@ -261,8 +316,13 @@ FAMILY_APPS = [
         "name": "Svenska Naturapoteket",
         "tab": "Örtradar",
         "status": "soon",
-        "accent": "#3C8D64",
-        "accent_soft": "#DCF0E6",
+        "icon": "/assets/brand/icon-ortradar.png?v=3",
+        "logo": "/assets/brand/logo-ortradar.png?v=3",
+        "forest": "#1B271F",
+        "moss": "#4C6B49",
+        "accent": "#B86B43",
+        "accent_hi": "#D9B468",
+        "accent_soft": "#F2E4DC",
         "tagline": "Vilda örter, ätliga växter och nordisk flora",
         "desc": "Hitta och lär känna vilda svenska nytto- och kryddväxter i rätt biotop med tydliga förväxlingsvarningar.",
     },
@@ -340,12 +400,19 @@ def build_media_assets(species_list):
     print(f"Ikonkällor: {from_xcassets}/{len(species_list)} från Assets.xcassets" + (f", fallback: {fallback_ids}" if fallback_ids else " (0 fallback)"))
 
     # 2. Favicon, Apple Touch Icon & AppIcon WebP
-    app_icon_hits = glob.glob(os.path.join(XCASSETS_DIR, "*AppIcon*.appiconset", "*1024*.png"))
-    app_icon_src = app_icon_hits[0] if app_icon_hits else None
+    app_icon_hits = sorted(glob.glob(os.path.join(XCASSETS_DIR, "*AppIcon*.appiconset", "*1024*.png")))
+    app_icon_src = next((h for h in app_icon_hits if os.path.basename(h) == "AppIcon-1024.png"), app_icon_hits[0] if app_icon_hits else None)
     if app_icon_src:
         run_quiet(["magick", app_icon_src, "-resize", "180x180", os.path.join(out_brand, "apple-touch-icon.png")])
         run_quiet(["magick", app_icon_src, "-resize", "64x64", os.path.join(out_brand, "favicon.png")])
         run_quiet(["cwebp", "-quiet", "-q", "88", "-resize", "192", "192", app_icon_src, "-o", os.path.join(out_brand, "appicon.webp")])
+
+    # 2b. Uniform family brand PNGs (site/assets/brand/icon-*.png & logo-*.png -> dist/assets/brand/)
+    brand_src_dir = os.path.join(ASSETS_DIR, "brand")
+    if os.path.isdir(brand_src_dir):
+        for bf in sorted(os.listdir(brand_src_dir)):
+            if (bf.lower().endswith(".png") and bf.startswith(("icon-", "logo-"))) or (bf.lower().endswith(".svg") and bf.startswith("topo-")):
+                shutil.copy2(os.path.join(brand_src_dir, bf), os.path.join(out_brand, bf))
 
     # 3. Genererade backdrops (valfria drop-ins i assets/backdrops/)
     backdrop_urls = {}
@@ -1239,12 +1306,33 @@ a:hover { color: var(--forest); }
 .brand:hover .brand-img, .brand:focus-visible .brand-img {
   border-color: #ebd084; transform: scale(1.03);
 }
-.family-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.family-tabs { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .family-tab {
-  display: inline-flex; align-items: center; gap: 6px;
+  display: inline-flex; align-items: center; gap: 8px;
   padding: 6px 13px; border-radius: 999px; font-size: 0.86rem; font-weight: 600;
   color: rgba(255,253,248,0.82); text-decoration: none;
   border: 1px solid transparent; transition: 0.18s ease;
+}
+.tab-brand-icon {
+  width: 24px; height: 24px; flex: 0 0 24px; display: block;
+  border-radius: 50%; object-fit: contain;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+.family-tab.active .tab-brand-icon {
+  box-shadow: 0 0 0 1.5px rgba(17, 32, 24, 0.45), 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+.family-card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px;
+}
+.family-card-logo {
+  width: 76px; height: 76px; flex: 0 0 76px; display: block;
+  border-radius: 50%; object-fit: contain;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.34));
+}
+.family-hero-logo {
+  width: 128px; height: 128px; display: block; margin: 0 0 18px;
+  border-radius: 50%; object-fit: contain;
+  filter: drop-shadow(0 12px 26px rgba(0, 0, 0, 0.44));
 }
 .family-tab:hover { color: #fff; background: rgba(255,255,255,0.09); }
 .family-tab.active {
@@ -1710,35 +1798,15 @@ def nav_html(active_slug: str, media) -> str:
         is_active = app["slug"] == active_slug
         is_soon = app["status"] == "soon"
         cls = "family-tab active" if is_active else ("family-tab is-soon" if is_soon else "family-tab")
-        dot_color = app.get("accent", "#E6B85C")
-        dot = f'<span class="tab-dot" style="background:{dot_color}"></span>' if not is_active else '<span class="tab-live"></span>'
+        icon_html = f'<img class="tab-brand-icon" src="{app["icon"]}" width="32" height="32" alt="" aria-hidden="true">'
         title_attr = ' title="Kommer snart i Naturradar-familjen"' if is_soon else ''
         href = f'/{app["slug"]}/'
         if idx == 1:
             tabs.append('<span class="tabs-sep" aria-hidden="true"></span>')
-        tabs.append(f'<a class="{cls}" href="{href}"{title_attr}>{dot}<span>{esc(app["tab"])}</span></a>')
+        tabs.append(f'<a class="{cls}" href="{href}"{title_attr}>{icon_html}<span>{esc(app["tab"])}</span></a>')
     brand_icon = (
-        '<span class="brand-emblem" aria-hidden="true">'
-        '<svg viewBox="0 0 40 40" width="36" height="36" fill="none" xmlns="http://www.w3.org/2000/svg">'
-        '<defs>'
-        '<linearGradient id="nrPlate" x1="2" y1="2" x2="38" y2="38" gradientUnits="userSpaceOnUse">'
-        '<stop offset="0%" stop-color="#193325"/><stop offset="100%" stop-color="#0B1610"/>'
-        '</linearGradient>'
-        '<linearGradient id="nrBrass" x1="8" y1="6" x2="32" y2="34" gradientUnits="userSpaceOnUse">'
-        '<stop offset="0%" stop-color="#F6D88F"/><stop offset="100%" stop-color="#C68E28"/>'
-        '</linearGradient>'
-        '</defs>'
-        '<rect x="1" y="1" width="38" height="38" rx="10.5" fill="url(#nrPlate)" stroke="url(#nrBrass)" stroke-opacity="0.52" stroke-width="1.2"/>'
-        '<circle cx="20" cy="20" r="13" stroke="#E6B85C" stroke-opacity="0.22" stroke-width="0.9"/>'
-        '<circle cx="20" cy="20" r="8.2" stroke="#E6B85C" stroke-opacity="0.16" stroke-width="0.8" stroke-dasharray="2 2.4"/>'
-        '<path d="M20 7.2V11.2M20 28.8V32.8M7.2 20H11.2M28.8 20H32.8" stroke="#E6B85C" stroke-opacity="0.34" stroke-width="1" stroke-linecap="round"/>'
-        '<path d="M20 11.2C22.4 14.3 22.4 17.6 20 19.7C17.6 17.6 17.6 14.3 20 11.2Z" fill="url(#nrBrass)"/>'
-        '<path d="M28.8 20C25.7 22.4 22.4 22.4 20.3 20C22.4 17.6 25.7 17.6 28.8 20Z" fill="#5DB882" fill-opacity="0.92"/>'
-        '<path d="M20 28.8C17.6 25.7 17.6 22.4 20 20.3C22.4 22.4 22.4 25.7 20 28.8Z" fill="#74A9E2" fill-opacity="0.88"/>'
-        '<path d="M11.2 20C14.3 17.6 17.6 17.6 19.7 20C17.6 22.4 14.3 22.4 11.2 20Z" fill="#EFE4C8" fill-opacity="0.92"/>'
-        '<circle cx="20" cy="20" r="2.2" fill="#0E1E15" stroke="#F4D078" stroke-width="1.2"/>'
-        '</svg>'
-        '</span>'
+        '<img class="brand-medallion" src="/assets/brand/icon-naturradar.png" '
+        'width="38" height="38" alt="" aria-hidden="true">'
     )
     return f"""
 <header class="site-nav">
@@ -1757,10 +1825,11 @@ def nav_html(active_slug: str, media) -> str:
 </header>"""
 
 
-def footer_html(today_iso: str, sp_count: int) -> str:
+def footer_html(today_iso: str, sp_count: int, active_slug: str = "svamp") -> str:
     app_links = " · ".join(
         f'<a href="/{a["slug"]}/">{esc(a["name"])}</a>' for a in FAMILY_APPS
     )
+    active_app = next((a for a in FAMILY_APPS if a["slug"] == active_slug), FAMILY_APPS[0])
     return f"""
 <footer class="site-footer">
   <div class="wrap">
@@ -1776,8 +1845,7 @@ def footer_html(today_iso: str, sp_count: int) -> str:
           <li><a href="/svamp/">Om Svampradar</a></li>
           <li><a href="/svamp/arter/">Alla {sp_count} svamparter</a></li>
           <li><a href="/svamp/korgar/">Svampkorgar per län</a></li>
-          <li><a href="/r/appstore?src=footer">Ladda ner på App Store</a></li>
-          <li><a href="https://apps.apple.com/se/app/svampradar/id6843344740?action=write-review" target="_blank" rel="noopener">Betygsätt på App Store</a></li>
+          {render_footer_app_links()}
           <li><a href="/bjud-in/">Bjud in vänner</a></li>
         </ul>
       </div>
@@ -1805,7 +1873,13 @@ def footer_html(today_iso: str, sp_count: int) -> str:
       </div>
     </div>
     <div class="footer-bottom">
-      <span>© {today_iso[:4]} Naturradar · Ät aldrig en svamp du inte med säkerhet kan identifiera. Vid förgiftning ring 112.</span>
+      <div class="footer-bottom-brand">
+        <span class="footer-medallions">
+          <a href="/" title="Naturradar"><img class="footer-medallion" src="/assets/brand/icon-naturradar.png" width="30" height="30" loading="lazy" alt="Naturradar"></a>
+          <a href="/{active_app['slug']}/" title="{esc(active_app['tab'])}"><img class="footer-medallion" src="{active_app['icon']}" width="30" height="30" loading="lazy" alt="{esc(active_app['tab'])}"></a>
+        </span>
+        <span>© {today_iso[:4]} Naturradar · Ät aldrig en svamp du inte med säkerhet kan identifiera. Vid förgiftning ring 112.</span>
+      </div>
       <span>Senast uppdaterad: {today_iso}</span>
     </div>
   </div>
@@ -1827,16 +1901,16 @@ def layout_html(*, title: str, desc: str, canonical: str, active_slug: str, body
     icon_tags = ""
     if media["hasAppIcon"]:
         icon_tags = (
-            '\n<link rel="icon" type="image/png" href="/assets/brand/favicon.png">'
-            '\n<link rel="apple-touch-icon" sizes="180x180" href="/assets/brand/apple-touch-icon.png">'
+            '\n<link rel="icon" type="image/png" href="/assets/brand/favicon.png?v=3">'
+            '\n<link rel="apple-touch-icon" sizes="180x180" href="/assets/brand/apple-touch-icon.png?v=3">'
         )
     og_img_tags = ""
     if media["hasOgImage"]:
         og_img_tags = (
-            f'\n<meta property="og:image" content="{DOMAIN}/assets/brand/og-svampradar.jpg">'
+            f'\n<meta property="og:image" content="{DOMAIN}/assets/brand/og-svampradar.jpg?v=4">'
             '\n<meta property="og:image:width" content="1200">'
             '\n<meta property="og:image:height" content="630">'
-            f'\n<meta name="twitter:image" content="{DOMAIN}/assets/brand/og-svampradar.jpg">'
+            f'\n<meta name="twitter:image" content="{DOMAIN}/assets/brand/og-svampradar.jpg?v=4">'
         )
     reveal_js = """
 <script>
@@ -1873,10 +1947,10 @@ def layout_html(*, title: str, desc: str, canonical: str, active_slug: str, body
 <body>
 {nav_html(active_slug, media)}
 <main>{body}</main>
-{footer_html(today_iso, sp_count)}
+{footer_html(today_iso, sp_count, active_slug)}
 {reveal_js}
 {extra_script}
-<script defer src="/assets/mosquitoes.js?v=22"></script>
+<script defer src="/assets/mosquitoes.js?v=32"></script>
 <script>
 (function(){{
   try {{
@@ -2495,8 +2569,8 @@ def build_phone_mockup(media) -> str:
   const FREE_IDS = __FREE_IDS_JSON__;
   const TOTAL_SP = __TOTAL_SP__;
   const LOCKED_ZOOM = 11.5;
-  const MIN_PX_GAP = 72;
-  const MAX_DEMO_PINS = 12;
+  const MIN_PX_GAP = 38;
+  const MAX_DEMO_PINS = 42;
   const SESSION_LIMIT_MS = 5 * 60 * 1000;
   const WORLD_PX = 512 * Math.pow(2, LOCKED_ZOOM);
 
@@ -2783,7 +2857,7 @@ def build_phone_mockup(media) -> str:
     modeBtn.classList.add('is-loading');
     try {
       const url = API + '/api/v1/web-preview/hotspots?species=' + encodeURIComponent(spParam)
-        + '&bbox=' + encodeURIComponent(bbox) + '&static=' + (staticOnly ? '1' : '0') + '&maxP=18';
+        + '&bbox=' + encodeURIComponent(bbox) + '&static=' + (staticOnly ? '1' : '0') + '&maxP=40';
       const res = await fetch(url);
       if (mySeq !== reqSeq || sessionExpired) return;
       if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -2836,8 +2910,8 @@ def build_phone_mockup(media) -> str:
 
   document.getElementById('nrCapPill').addEventListener('click', () => {
     openSheet(
-      'Hälften av zonerna dolda i webbversionen',
-      'I webbversionen döljs hälften av zonerna. Ladda ner iPhone-appen med 7 dagars gratisversion för full karta, skogs-GPS och fler träffar.',
+      'Toppzoner låsta i webbdemon',
+      'I webbdemon visas ett urval av 5 gratisarter medan de hetaste toppzonerna är reserverade för iPhone-appen. Ladda ner appen med 7 dagars gratisversion för full karta, skogs-GPS och alla 55 arter.',
       ICONS[activeSpecies] || ICONS['brunsopp'] || ''
     );
   });
@@ -2967,9 +3041,9 @@ def build_phone_mockup(media) -> str:
             <span class="nr-mode-left"><span class="nr-dot"></span><span id="nrModeLabel">HABITAT-LÄGE</span></span>
             <span id="nrModeSub" class="nr-mode-sub">Laddar…</span>
           </button>
-          <button type="button" id="nrCapPill" class="nr-cap-pill" title="Hälften av zonerna dolda i webbversionen">
+          <button type="button" id="nrCapPill" class="nr-cap-pill" title="Toppzoner låsta i webbdemon">
             <svg viewBox="0 0 16 16" width="10" height="10" fill="currentColor" aria-hidden="true"><path d="M11 7V5a3 3 0 0 0-6 0v2H4v6h8V7h-1zm-4.5-2a1.5 1.5 0 0 1 3 0v2h-3V5z"/></svg>
-            <span>50%</span>
+            <span>Demo</span>
           </button>
         </div>
         <div class="nr-rail" aria-label="Kartlager och appfunktioner">
@@ -3105,22 +3179,22 @@ section.sec.sec-organic-bg,.sec-organic-bg{position:relative;overflow:hidden;bac
 .bk-card{padding-top:22px;background:linear-gradient(180deg,rgba(14,25,18,0.88),rgba(10,18,13,0.94));border:1px solid rgba(243,196,107,0.22);overflow:visible;}
 .bk-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:46px;}
 .bk-top{display:flex;flex-direction:column;align-items:center;gap:6px;}.bk-art{display:flex;justify-content:center;align-items:center;margin:6px 0 4px;}.bk-art img{width:146px;height:146px;object-fit:contain;filter:drop-shadow(0 10px 18px rgba(0,0,0,0.48));transition:transform 0.22s ease;}.bk-card:hover .bk-art img{transform:translateY(-3px) scale(1.03);}.bk-hero-row{display:flex;align-items:center;justify-content:center;gap:14px;width:100%;margin:4px 0 2px;}.bk-hero-row .bk-art{margin:0;}.bk-hero-row .bk-art img{width:130px;height:130px;}.bk-rec-layout{display:flex;align-items:center;gap:20px;flex-wrap:wrap;margin-top:8px;}.bk-rec-art{flex:0 0 136px;display:flex;justify-content:center;}.bk-rec-art img{width:136px;height:136px;object-fit:contain;filter:drop-shadow(0 10px 18px rgba(0,0,0,0.5));}.bk-rec-body{flex:1 1 260px;min-width:0;}
-html body .bk-card .card-kicker,html body .bk-rec-card .card-kicker{width:100% !important;min-height:62px !important;background:transparent url('/assets/badges/badge-season.png?v=17') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;box-shadow:none !important;padding:14px 44px !important;color:#F7DA96 !important;font-size:.68rem !important;font-weight:700 !important;letter-spacing:.05em;text-shadow:0 1px 3px rgba(0,0,0,0.95);display:flex !important;align-items:center !important;justify-content:center !important;text-align:center;line-height:1.2;}
-html body .bk-save-pill{background:transparent url('/assets/badges/badge-save.png?v=17') center/contain no-repeat !important;border:none !important;border-radius:0 !important;width:144px;height:96px;padding:10px 14px;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;text-align:center;line-height:1.05;flex:0 0 auto;overflow:visible;filter:drop-shadow(0 6px 14px rgba(0,0,0,0.5));}
+html body .bk-card .card-kicker,html body .bk-rec-card .card-kicker{width:100% !important;min-height:62px !important;border:none !important;border-radius:0 !important;box-shadow:none !important;padding:14px 44px !important;color:#F7DA96 !important;font-size:.68rem !important;font-weight:700 !important;letter-spacing:.05em;text-shadow:0 1px 3px rgba(0,0,0,0.95);display:flex !important;align-items:center !important;justify-content:center !important;text-align:center;line-height:1.2;}
+html body .bk-save-pill{border:none !important;border-radius:0 !important;width:144px;height:96px;padding:10px 14px;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;text-align:center;line-height:1.05;flex:0 0 auto;overflow:visible;filter:drop-shadow(0 6px 14px rgba(0,0,0,0.5));}
 .bk-save-lbl{font-size:.62rem;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:rgba(255,253,248,0.88);text-shadow:0 1px 2px rgba(0,0,0,0.9);}
 .bk-save-amt{font-size:1.08rem;font-weight:800;color:#F3C46B;text-shadow:0 1px 3px rgba(0,0,0,0.95);letter-spacing:-.02em;}
 .bk-price-row{display:flex;align-items:center;gap:12px;margin:6px 0 8px;}
-.bk-price-now{background-color:transparent !important;background-image:url('/assets/badges/badge-price.png?v=17') !important;background-position:center !important;background-size:100% 100% !important;background-repeat:no-repeat !important;padding:12px 30px;font-size:1.28rem;font-weight:800;color:#141C16 !important;text-shadow:0 1px 0 rgba(255,244,205,0.5);display:inline-flex;align-items:center;justify-content:center;filter:drop-shadow(0 4px 10px rgba(0,0,0,0.4));}
+.bk-price-now{background-color:transparent !important;background-position:center !important;background-size:100% 100% !important;background-repeat:no-repeat !important;padding:12px 30px;font-size:1.28rem;font-weight:800;color:#141C16 !important;text-shadow:0 1px 0 rgba(255,244,205,0.5);display:inline-flex;align-items:center;justify-content:center;filter:drop-shadow(0 4px 10px rgba(0,0,0,0.4));}
 .sp-opt .bk-save-pill{width:112px;height:75px;padding:6px 10px;font-size:.78rem;}
 
 /* === Globala organiska PNG-knappar, rubrikplaketter & status-pills === */
-html body .btn.btn-primary{background:transparent url('/assets/badges/btn-primary.png?v=17') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;box-shadow:none !important;color:#141C16 !important;font-weight:800 !important;text-shadow:0 1px 0 rgba(255,244,205,0.45);padding:14px 30px !important;min-height:52px;filter:drop-shadow(0 6px 14px rgba(0,0,0,0.42));transition:transform .16s ease,filter .16s ease !important;}
+html body .btn.btn-primary{border:none !important;border-radius:0 !important;box-shadow:none !important;color:#141C16 !important;font-weight:800 !important;text-shadow:0 1px 0 rgba(255,244,205,0.45);padding:14px 30px !important;min-height:52px;filter:drop-shadow(0 6px 14px rgba(0,0,0,0.42));transition:transform .16s ease,filter .16s ease !important;}
 html body .btn.btn-primary:hover{transform:translateY(-1.5px);filter:brightness(1.06) drop-shadow(0 9px 18px rgba(0,0,0,0.52));}
-html body .btn.btn-ghost{background:transparent url('/assets/badges/btn-ghost.png?v=17') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;box-shadow:none !important;color:#F7DA96 !important;font-weight:700 !important;text-shadow:0 1px 2px rgba(0,0,0,0.9);padding:14px 32px !important;min-height:52px;filter:drop-shadow(0 5px 12px rgba(0,0,0,0.38));transition:transform .16s ease,filter .16s ease !important;}
+html body .btn.btn-ghost{border:none !important;border-radius:0 !important;box-shadow:none !important;color:#F7DA96 !important;font-weight:700 !important;text-shadow:0 1px 2px rgba(0,0,0,0.9);padding:14px 32px !important;min-height:52px;filter:drop-shadow(0 5px 12px rgba(0,0,0,0.38));transition:transform .16s ease,filter .16s ease !important;}
 html body .btn.btn-ghost:hover{transform:translateY(-1.5px);color:#FFFDF8 !important;filter:brightness(1.1) drop-shadow(0 8px 16px rgba(0,0,0,0.5));}
-html body .card-kicker{background:transparent url('/assets/badges/badge-kicker.png?v=17') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;box-shadow:none !important;padding:9px 26px !important;color:#F7DA96 !important;text-shadow:0 1px 2px rgba(0,0,0,0.9);display:inline-flex !important;align-items:center;justify-content:center;letter-spacing:.06em;}
-html body .wx-status-pill,html body .live-proof-pill{background:transparent url('/assets/badges/badge-pill.png?v=17') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;padding:8px 22px !important;color:#FFFDF8 !important;font-size:.78rem;font-weight:700;text-shadow:0 1px 2px rgba(0,0,0,0.9);display:inline-flex;align-items:center;justify-content:center;filter:drop-shadow(0 4px 8px rgba(0,0,0,0.38));}
-html body .sp-tags .tag.free{background:transparent url('/assets/badges/badge-pill.png?v=17') center/100% 100% no-repeat !important;border:none !important;border-radius:0 !important;padding:6px 16px !important;color:#FFFDF8 !important;text-shadow:0 1px 2px rgba(0,0,0,0.9);}
+html body .card-kicker{border:none !important;border-radius:0 !important;box-shadow:none !important;padding:9px 26px !important;color:#F7DA96 !important;text-shadow:0 1px 2px rgba(0,0,0,0.9);display:inline-flex !important;align-items:center;justify-content:center;letter-spacing:.06em;}
+html body .wx-status-pill,html body .live-proof-pill{border:none !important;border-radius:0 !important;padding:8px 22px !important;color:#FFFDF8 !important;font-size:.78rem;font-weight:700;text-shadow:0 1px 2px rgba(0,0,0,0.9);display:inline-flex;align-items:center;justify-content:center;filter:drop-shadow(0 4px 8px rgba(0,0,0,0.38));}
+html body .sp-tags .tag.free{border:none !important;border-radius:0 !important;padding:6px 16px !important;color:#FFFDF8 !important;text-shadow:0 1px 2px rgba(0,0,0,0.9);}
 
 
 
@@ -3197,7 +3271,7 @@ html body .sec .btn-secondary,
 html body a.btn-ghost,
 html body button.btn-ghost,
 html body .btn-ghost {
-  background: transparent url('/assets/badges/btn-ghost.png?v=17') center/100% 100% no-repeat !important;
+
   border: none !important;
   outline: none !important;
   border-radius: 0 !important;
@@ -3227,7 +3301,7 @@ html body .sec .btn-secondary:hover,
 html body a.btn-ghost:hover,
 html body button.btn-ghost:hover,
 html body .btn-ghost:hover {
-  background: transparent url('/assets/badges/btn-ghost.png?v=17') center/100% 100% no-repeat !important;
+
   border: none !important;
   transform: translateY(-1.5px);
   color: #FFFDF8 !important;
@@ -3238,7 +3312,7 @@ html body #familjen .card-kicker,
 html body .sec .card-kicker,
 html body .card .card-kicker,
 html body .card-kicker {
-  background: transparent url('/assets/badges/badge-kicker.png?v=17') center/100% 100% no-repeat !important;
+
   border: none !important;
   outline: none !important;
   border-radius: 0 !important;
@@ -3269,7 +3343,7 @@ html body .sec .card .lan-card-badge {
 }
 
 html body .family-tabs a.active {
-  background: transparent url('/assets/badges/btn-primary.png?v=17') center/100% 100% no-repeat !important;
+
   border: none !important;
   border-radius: 0 !important;
   box-shadow: none !important;
@@ -3278,7 +3352,7 @@ html body .family-tabs a.active {
   filter: drop-shadow(0 4px 10px rgba(0,0,0,0.45));
 }
 html body .price-card.featured .card-kicker {
-  background: transparent url('/assets/badges/btn-primary.png?v=17') center/100% 100% no-repeat !important;
+
   color: #141C16 !important;
   text-shadow: 0 1px 0 rgba(255,244,205,0.45);
 }
@@ -3400,6 +3474,77 @@ html body .family-tabs a.active {
   line-height: 1.25 !important;
   box-sizing: border-box !important;
 }
+/* === Enhetliga medaljonger & subtil aktiv flik (utan guldplatta) === */
+html body .site-nav .brand {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+html body .site-nav .brand-text {
+  margin-left: 0 !important;
+  padding-left: 0 !important;
+}
+html body .brand-medallion {
+  margin: 0 !important;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  display: block;
+  border-radius: 50%;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35));
+  transition: transform 0.18s ease;
+}
+html body .brand:hover .brand-medallion {
+  transform: scale(1.04);
+}
+html body .family-tabs {
+  gap: 4px !important;
+  align-items: center !important;
+}
+html body .family-tab {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 7px !important;
+  padding: 3px 11px 3px 4px !important;
+  min-height: 38px !important;
+  border-radius: 999px !important;
+  font-size: 0.85rem !important;
+  font-weight: 600 !important;
+  color: rgba(255, 253, 248, 0.80) !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease !important;
+}
+html body .family-tab:hover {
+  color: #FFFDF8 !important;
+  background: rgba(255, 253, 248, 0.07) !important;
+}
+html body .tab-brand-icon {
+  width: 32px !important;
+  height: 32px !important;
+  flex: 0 0 32px !important;
+  border-radius: 50% !important;
+  object-fit: contain !important;
+  display: block !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35) !important;
+}
+html body .family-tabs a.active {
+  background: rgba(255, 253, 248, 0.11) !important;
+  background-image: none !important;
+  border: 1px solid color-mix(in srgb, var(--accent-hi, #E6B85C) 52%, rgba(255, 253, 248, 0.22)) !important;
+  border-radius: 999px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 253, 248, 0.12) !important;
+  filter: none !important;
+  color: #FFFDF8 !important;
+  padding: 3px 12px 3px 4px !important;
+  min-height: 38px !important;
+  height: auto !important;
+  line-height: 1.2 !important;
+}
+html body .family-tabs a.active .tab-brand-icon {
+  box-shadow: 0 0 0 1.5px var(--accent-hi, #E6B85C), 0 2px 8px rgba(0, 0, 0, 0.35) !important;
+}
 @media (max-width: 640px) {
   html body .btn.btn-ghost,
   html body .btn-ghost {
@@ -3466,6 +3611,522 @@ html body .site-footer .footer-bottom {
   font-size: .82rem !important;
   color: rgba(236,240,234,0.52) !important;
 }
+
+/* === NATURRADAR UI SYSTEM: SET 1 (TOPOGRAFI) + SET 3 (SKOGSGLAS) === */
+:root {
+  --btn-primary-ink: #131F18;
+  --topo-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='140' viewBox='0 0 260 140'%3E%3Cg fill='none' stroke='%23E6B85C' stroke-opacity='0.14' stroke-width='1'%3E%3Cpath d='M-20 30 Q 45 5, 110 34 T 280 28'/%3E%3Cpath d='M-20 58 Q 55 32, 125 64 T 280 54'/%3E%3Cpath d='M-20 92 Q 70 68, 140 98 T 280 88'/%3E%3Cpath d='M-20 124 Q 65 104, 150 128 T 280 118'/%3E%3C/g%3E%3C/svg%3E");
+  --topo-brass: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='100' viewBox='0 0 220 100'%3E%3Cg fill='none' stroke='%23112018' stroke-opacity='0.10' stroke-width='1'%3E%3Cpath d='M-10 22 Q 45 4, 105 26 T 230 20'/%3E%3Cpath d='M-10 54 Q 60 34, 120 58 T 230 50'/%3E%3Cpath d='M-10 84 Q 55 68, 130 88 T 230 80'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* --- SET 1: Hero-eyebrow & topografiska banners --- */
+html body .hero .eyebrow,
+html body .eyebrow {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding: 6px 15px !important;
+  border-radius: 999px !important;
+  background-color: color-mix(in srgb, var(--forest, #112018) 84%, transparent) !important;
+  background-image: var(--topo-dark), linear-gradient(135deg, color-mix(in srgb, var(--moss, #2B593D) 44%, transparent), color-mix(in srgb, var(--forest, #112018) 90%, transparent)) !important;
+  background-size: 240px 120px, 100% 100% !important;
+  background-repeat: repeat, no-repeat !important;
+  border: 1px solid color-mix(in srgb, var(--accent-hi, #E6B85C) 52%, transparent) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 253, 248, 0.12), 0 4px 14px rgba(0, 0, 0, 0.24) !important;
+  color: color-mix(in srgb, var(--accent-hi, #E6B85C) 82%, #FFFDF8) !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.015em !important;
+  backdrop-filter: blur(8px) !important;
+  -webkit-backdrop-filter: blur(8px) !important;
+}
+html body .hero .eyebrow::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 7px;
+  background: var(--accent-hi, #E6B85C);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-hi, #E6B85C) 24%, transparent);
+}
+
+html body .hero-launch-notice,
+html body .launch-notice,
+html body .status-banner,
+html body .sec .card .lan-card-badge {
+  background-color: color-mix(in srgb, var(--forest, #112018) 92%, transparent) !important;
+  background-image: var(--topo-dark), linear-gradient(120deg, color-mix(in srgb, var(--forest, #112018) 94%, transparent) 0%, color-mix(in srgb, var(--moss, #2B593D) 62%, var(--forest, #112018)) 100%) !important;
+  background-size: 260px 140px, 100% 100% !important;
+  background-repeat: repeat, no-repeat !important;
+  border: 1px solid color-mix(in srgb, var(--accent-hi, #E6B85C) 38%, rgba(255, 253, 248, 0.14)) !important;
+  border-left: 3.5px solid var(--accent-hi, #E6B85C) !important;
+  border-radius: 14px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 253, 248, 0.10), 0 8px 22px rgba(0, 0, 0, 0.24) !important;
+  color: #FFFDF8 !important;
+  filter: none !important;
+}
+
+/* --- SET 1: Primär- & sekundärknappar (skalbara i alla bredder, noll stretching) --- */
+html body .btn,
+html body a.btn,
+html body button.btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 8px !important;
+  border-radius: 999px !important;
+  min-height: 46px !important;
+  height: auto !important;
+  padding: 12px 24px !important;
+  line-height: 1.25 !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.005em !important;
+  text-decoration: none !important;
+  box-sizing: border-box !important;
+  filter: none !important;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease, background-color 0.16s ease !important;
+}
+
+html body .btn.btn-primary,
+html body a.btn-primary,
+html body button.btn-primary {
+  background-color: var(--accent, #C8922A) !important;
+  background-image: var(--topo-brass), linear-gradient(180deg, color-mix(in srgb, var(--accent-hi, #E6B85C) 92%, #FFFDF8 8%) 0%, var(--accent, #C8922A) 100%) !important;
+  background-size: 220px 100px, 100% 100% !important;
+  background-repeat: repeat, no-repeat !important;
+  color: var(--btn-primary-ink, #131F18) !important;
+  border: 1px solid color-mix(in srgb, var(--accent-hi, #E6B85C) 82%, #FFFDF8 18%) !important;
+  box-shadow: inset 0 0 0 2px rgba(17, 32, 24, 0.14), inset 0 1px 0 rgba(255, 253, 248, 0.42), 0 8px 22px rgba(0, 0, 0, 0.28) !important;
+}
+html body .btn.btn-primary:hover,
+html body a.btn-primary:hover,
+html body button.btn-primary:hover {
+  transform: translateY(-1px) !important;
+  box-shadow: inset 0 0 0 2px rgba(17, 32, 24, 0.12), inset 0 1px 0 rgba(255, 253, 248, 0.55), 0 12px 26px rgba(0, 0, 0, 0.34) !important;
+}
+
+html body .btn.btn-ghost,
+html body a.btn-ghost,
+html body .btn.btn-secondary,
+html body a.btn-secondary {
+  background-color: color-mix(in srgb, var(--moss, #2B593D) 80%, var(--forest, #112018)) !important;
+  background-image: var(--topo-dark), linear-gradient(180deg, color-mix(in srgb, var(--moss, #2B593D) 86%, transparent) 0%, color-mix(in srgb, var(--forest, #112018) 92%, transparent) 100%) !important;
+  background-size: 240px 120px, 100% 100% !important;
+  background-repeat: repeat, no-repeat !important;
+  color: #FFFDF8 !important;
+  border: 1.5px solid color-mix(in srgb, var(--accent-hi, #E6B85C) 62%, transparent) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 253, 248, 0.14), 0 6px 18px rgba(0, 0, 0, 0.22) !important;
+  backdrop-filter: blur(8px) !important;
+  -webkit-backdrop-filter: blur(8px) !important;
+}
+html body .btn.btn-ghost:hover,
+html body a.btn-ghost:hover,
+html body .btn.btn-secondary:hover,
+html body a.btn-secondary:hover {
+  transform: translateY(-1px) !important;
+  border-color: var(--accent-hi, #E6B85C) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 253, 248, 0.22), 0 10px 22px rgba(0, 0, 0, 0.30) !important;
+}
+
+/* --- SET 1/3 brygga: Kort-kickers & utvald priskorts-badge --- */
+html body .card-kicker {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  padding: 4px 12px !important;
+  border-radius: 999px !important;
+  background-image: none !important;
+  background-color: var(--accent-soft, #F4E7CC) !important;
+  color: var(--forest, #112018) !important;
+  border: 1px solid color-mix(in srgb, var(--accent, #C8922A) 38%, transparent) !important;
+  box-shadow: none !important;
+  filter: none !important;
+  font-size: 0.76rem !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.03em !important;
+}
+html body .price-card.featured .card-kicker {
+  background-color: var(--accent, #C8922A) !important;
+  background-image: var(--topo-brass), linear-gradient(180deg, var(--accent-hi, #E6B85C), var(--accent, #C8922A)) !important;
+  background-size: 180px 80px, 100% 100% !important;
+  color: var(--btn-primary-ink, #131F18) !important;
+  border: 1px solid color-mix(in srgb, var(--accent-hi, #E6B85C) 85%, #FFFDF8 15%) !important;
+  box-shadow: inset 0 0 0 1.5px rgba(17, 32, 24, 0.14), 0 4px 12px rgba(0, 0, 0, 0.18) !important;
+  padding: 5px 14px !important;
+}
+
+/* --- SET 3 (Skogsglas & Precision): Rena, luftiga kapsel-badges i täta artkort & listor --- */
+html body .sp-tags {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 5px !important;
+}
+html body .tag {
+  display: inline-flex !important;
+  align-items: center !important;
+  padding: 3px 10px !important;
+  border-radius: 999px !important;
+  font-size: 0.74rem !important;
+  font-weight: 600 !important;
+  line-height: 1.3 !important;
+  letter-spacing: 0.01em !important;
+  background: rgba(43, 89, 61, 0.10) !important;
+  border: 1px solid rgba(43, 89, 61, 0.26) !important;
+  color: #15261D !important;
+  box-shadow: none !important;
+  filter: none !important;
+}
+html body .tag.safe {
+  background: rgba(43, 89, 61, 0.14) !important;
+  border-color: rgba(43, 89, 61, 0.36) !important;
+  color: #19422A !important;
+}
+html body .tag.free {
+  background: rgba(230, 184, 92, 0.24) !important;
+  border-color: rgba(200, 146, 42, 0.54) !important;
+  color: #6B4709 !important;
+}
+html body .tag.warn {
+  background: rgba(212, 107, 67, 0.15) !important;
+  border-color: rgba(212, 107, 67, 0.44) !important;
+  color: #843418 !important;
+}
+html body .tag.rare {
+  background: #172A20 !important;
+  border-color: rgba(230, 184, 92, 0.45) !important;
+  color: #F5F0E6 !important;
+}
+
+/* Frostade skogsglas-kapslar ovanpå mörka biotopfoton i artkort (.sp-card) */
+html body .sp-card .tag {
+  background: rgba(17, 32, 24, 0.68) !important;
+  border: 1px solid rgba(255, 253, 248, 0.22) !important;
+  color: #F5F0E6 !important;
+  backdrop-filter: blur(8px) !important;
+  -webkit-backdrop-filter: blur(8px) !important;
+}
+html body .sp-card .tag.safe {
+  background: rgba(31, 68, 46, 0.78) !important;
+  border-color: rgba(132, 206, 160, 0.46) !important;
+  color: #E3F6EA !important;
+}
+html body .sp-card .tag.free {
+  background: rgba(164, 114, 24, 0.76) !important;
+  border-color: rgba(230, 184, 92, 0.72) !important;
+  color: #FFFDF8 !important;
+}
+html body .sp-card .tag.warn {
+  background: rgba(138, 56, 28, 0.78) !important;
+  border-color: rgba(236, 142, 104, 0.56) !important;
+  color: #FFE9DF !important;
+}
+html body .sp-card .tag.rare {
+  background: rgba(17, 32, 24, 0.88) !important;
+  border-color: rgba(230, 184, 92, 0.62) !important;
+  color: #F4DFA8 !important;
+}
+
+/* Rena Set 3-kapslar för länkpiller, betygspiller & hero-mikrochecklista */
+html body .link-pill,
+html body .rating-pill {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  padding: 6px 14px !important;
+  border-radius: 999px !important;
+  background-image: none !important;
+  background-color: rgba(17, 32, 24, 0.62) !important;
+  border: 1px solid color-mix(in srgb, var(--accent-hi, #E6B85C) 34%, rgba(255, 253, 248, 0.18)) !important;
+  color: #FFFDF8 !important;
+  backdrop-filter: blur(8px) !important;
+  -webkit-backdrop-filter: blur(8px) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 253, 248, 0.10) !important;
+  filter: none !important;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s ease !important;
+}
+html body .link-pill:hover,
+html body .rating-pill:hover {
+  background-color: rgba(43, 89, 61, 0.74) !important;
+  border-color: var(--accent-hi, #E6B85C) !important;
+  transform: translateY(-1px) !important;
+}
+html body .hero-micro {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 8px !important;
+}
+html body .hero-micro > span {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  padding: 5px 12px !important;
+  border-radius: 999px !important;
+  background: rgba(17, 32, 24, 0.52) !important;
+  border: 1px solid rgba(255, 253, 248, 0.15) !important;
+  backdrop-filter: blur(8px) !important;
+  -webkit-backdrop-filter: blur(8px) !important;
+  font-size: 0.82rem !important;
+}
+html body .hero-micro .chk {
+  color: var(--accent-hi, #E6B85C) !important;
+  font-weight: 800 !important;
+}
+
+@media (max-width: 640px) {
+  html body .btn,
+  html body a.btn,
+  html body button.btn,
+  html body .btn.btn-primary,
+  html body a.btn-primary,
+  html body .btn.btn-ghost,
+  html body a.btn-ghost {
+    padding: 12px 20px !important;
+    min-height: 44px !important;
+    font-size: 0.92rem !important;
+  }
+}
+
+/* --- Sidfot: Naturradar + aktiv underapps medaljong vid copyright --- */
+html body .footer-bottom {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 12px 18px !important;
+}
+html body .footer-bottom-brand {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 12px !important;
+  flex-wrap: wrap !important;
+}
+html body .footer-medallions {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  flex: 0 0 auto !important;
+}
+html body .footer-medallions a {
+  display: inline-flex !important;
+  border-radius: 50% !important;
+  line-height: 0 !important;
+}
+html body .footer-medallion {
+  width: 30px !important;
+  height: 30px !important;
+  display: block !important;
+  border-radius: 50% !important;
+  object-fit: contain !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35) !important;
+  transition: transform 0.16s ease !important;
+}
+html body .footer-medallions a:hover .footer-medallion {
+  transform: scale(1.06) !important;
+}
+
+/* --- Set 1/Set 3 för korgkort, pris-/sparpiller, statuspiller & gratis-taggar --- */
+html body .bk-card,
+html body .bk-rec-card {
+  border: 1px solid rgba(230, 184, 92, 0.22) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 253, 248, 0.08), 0 12px 28px rgba(0, 0, 0, 0.28) !important;
+}
+html body .bk-card:hover,
+html body .bk-rec-card:hover {
+  border-color: rgba(230, 184, 92, 0.46) !important;
+}
+html body .bk-card p,
+html body .bk-rec-card p {
+  color: rgba(245, 240, 230, 0.86) !important;
+}
+
+/* Diskret säsongskicker i skogsglas istället för ljus klisterlapp */
+html body .bk-card .card-kicker,
+html body .bk-rec-card .card-kicker {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 7px !important;
+  align-self: flex-start !important;
+  width: fit-content !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  height: auto !important;
+  margin: 0 0 16px 0 !important;
+  padding: 5px 12px !important;
+  border-radius: 999px !important;
+  background-color: rgba(43, 89, 61, 0.34) !important;
+  background-image: linear-gradient(135deg, rgba(43, 89, 61, 0.42), rgba(17, 32, 24, 0.72)) !important;
+  border: 1px solid rgba(230, 184, 92, 0.34) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 253, 248, 0.10) !important;
+  color: #EFE4C8 !important;
+  font-size: 0.71rem !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.055em !important;
+  line-height: 1.25 !important;
+  text-transform: uppercase !important;
+  text-shadow: none !important;
+  filter: none !important;
+}
+html body .bk-card .card-kicker::before,
+html body .bk-rec-card .card-kicker::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 6px;
+  background: var(--accent-hi, #E6B85C);
+  box-shadow: 0 0 0 3px rgba(230, 184, 92, 0.18);
+}
+
+/* Kompakt, skarp SPARA-kapsel – rensar alla gamla PNG-mått och suddig vit text-shadow */
+html body .bk-save-pill {
+  display: inline-flex !important;
+  flex-direction: row !important;
+  align-items: baseline !important;
+  justify-content: center !important;
+  gap: 5px !important;
+  align-self: center !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: fit-content !important;
+  height: auto !important;
+  min-height: 0 !important;
+  padding: 7px 14px !important;
+  border-radius: 999px !important;
+  background: linear-gradient(135deg, rgba(230, 184, 92, 0.22), rgba(200, 146, 42, 0.10)) !important;
+  background-image: linear-gradient(135deg, rgba(230, 184, 92, 0.22), rgba(200, 146, 42, 0.10)) !important;
+  border: 1px solid rgba(230, 184, 92, 0.62) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 253, 248, 0.16), 0 4px 14px rgba(0, 0, 0, 0.24) !important;
+  color: #F6DA92 !important;
+  font-size: 0.78rem !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.04em !important;
+  line-height: 1.2 !important;
+  white-space: nowrap !important;
+  text-shadow: none !important;
+  filter: none !important;
+  transform: none !important;
+}
+html body .bk-save-pill *,
+html body .bk-save-pill span,
+html body .bk-save-pill small,
+html body .bk-save-pill strong,
+html body .bk-save-pill b {
+  display: inline !important;
+  position: static !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  color: #F6DA92 !important;
+  text-shadow: none !important;
+  filter: none !important;
+  opacity: 1 !important;
+  font-size: 0.76rem !important;
+  line-height: 1.2 !important;
+  letter-spacing: 0.04em !important;
+}
+html body .bk-save-pill strong,
+html body .bk-save-pill b,
+html body .bk-save-pill span:last-child {
+  color: #FFFDF8 !important;
+  font-size: 0.88rem !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.01em !important;
+}
+
+/* Skarp prisbadge utan ärvda fasta mått */
+html body .bk-price-now {
+  display: inline-flex !important;
+  align-items: baseline !important;
+  justify-content: center !important;
+  width: auto !important;
+  min-width: 0 !important;
+  height: auto !important;
+  min-height: 0 !important;
+  padding: 5px 13px !important;
+  border-radius: 999px !important;
+  background: rgba(255, 253, 248, 0.08) !important;
+  background-image: none !important;
+  border: 1px solid rgba(230, 184, 92, 0.44) !important;
+  color: #FFFDF8 !important;
+  font-weight: 700 !important;
+  text-shadow: none !important;
+  filter: none !important;
+}
+html body .bk-price-now * {
+  color: inherit !important;
+  text-shadow: none !important;
+}
+
+html body .wx-status-pill,
+html body .live-proof-pill {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  padding: 5px 13px !important;
+  border-radius: 999px !important;
+  background: rgba(17, 32, 24, 0.74) !important;
+  border: 1px solid color-mix(in srgb, var(--accent-hi, #E6B85C) 44%, rgba(255, 253, 248, 0.18)) !important;
+  color: #FFFDF8 !important;
+  backdrop-filter: blur(8px) !important;
+  -webkit-backdrop-filter: blur(8px) !important;
+  text-shadow: none !important;
+}
+html body .sp-tags .tag.free {
+  background: rgba(230, 184, 92, 0.24) !important;
+  border: 1px solid rgba(200, 146, 42, 0.56) !important;
+  color: #6B4709 !important;
+  border-radius: 999px !important;
+  text-shadow: none !important;
+}
+html body .sp-card .sp-tags .tag.free {
+  background: rgba(164, 114, 24, 0.78) !important;
+  border: 1px solid rgba(230, 184, 92, 0.74) !important;
+  color: #FFFDF8 !important;
+  text-shadow: none !important;
+}
+
+/* --- Helsides topografiskt overlay (diskret) --- */
+:root {
+  --topo-overlay-opacity: 0.18;
+  --topo-overlay-size: 960px 960px;
+  --topo-page-bg-svamp: url("/assets/brand/topo-svamp.svg?v=4");
+  --topo-page-bg-bar: url("/assets/brand/topo-bar.svg?v=4");
+  --topo-page-bg-blommor: url("/assets/brand/topo-blommor.svg?v=4");
+  --topo-page-bg-pollen: url("/assets/brand/topo-pollen.svg?v=4");
+  --topo-page-bg-naturapoteket: url("/assets/brand/topo-naturapoteket.svg?v=4");
+  --topo-page-bg: var(--topo-page-bg-svamp);
+}
+
+html {
+  position: relative;
+  min-height: 100%;
+}
+
+html::after {
+  content: "";
+  display: block;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 40;
+  background-image: var(--topo-page-bg);
+  background-size: var(--topo-overlay-size);
+  background-repeat: repeat;
+  opacity: var(--topo-overlay-opacity);
+}
+
+@media print {
+  html::after {
+    display: none !important;
+  }
+}
+/* --- Slut helsides topografiskt overlay --- */
+/* === END NATURRADAR UI SYSTEM === */
+
 """
 
 LIVE_ACTIVITY_SECTION_HTML = """
@@ -3820,7 +4481,10 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media, pac
     )
     coming_cards = "".join(
         f"""<a class="card reveal" href="/{a['slug']}/" style="text-decoration:none;color:inherit;">
-          <span class="card-kicker" style="background:{a['accent_soft']};color:{a['accent']};">Kommer snart</span>
+          <div class="family-card-head">
+            <img class="family-card-logo" src="{a['logo']}" width="76" height="76" loading="lazy" alt="{esc(a['tab'])} logotyp">
+            <span class="card-kicker" style="margin:0;background:{a['accent_soft']};color:{a['accent']};">Kommer snart</span>
+          </div>
           <h3>{esc(a['name'])}</h3>
           <p>{esc(a['desc'])}</p>
         </a>"""
@@ -3831,22 +4495,21 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media, pac
     body = f"""
 <section class="hero" id="heroSection">
   {hero_bg_img}
-  <video id="heroVideo" class="hero-backdrop" src="/assets/videos/backdrop-plock.mp4?v=2" autoplay muted loop playsinline preload="auto" aria-hidden="true"></video>
+  <video id="heroVideo" class="hero-backdrop" src="/assets/videos/backdrop-plock.mp4?v=3" autoplay muted loop playsinline preload="auto" aria-hidden="true"></video>
   <div class="hero-raster" aria-hidden="true"></div>
   <div class="hero-scrim" aria-hidden="true"></div>
   <div class="hero-canvas-wrap"><canvas id="heatmapCanvas" aria-hidden="true"></canvas></div>
   <div class="wrap hero-grid">
     <div>
+      <img class="family-hero-logo" src="/assets/brand/logo-svampradar.png?v=3" width="128" height="128" alt="Svampradar logotyp">
       <div class="eyebrow">Svenska geodata · {sp_count} arter · iPhone</div>
       <h1>Hitta svamp – direkt i skogen</h1>
       <p class="hero-lead"><strong>Svampradar</strong> är en svensk iOS-app som förutsäger var {sp_count} svamparter växer utifrån mark-, skogs- och väderdata från SLU, NMD, SGU, Skogsstyrelsen och SMHI.</p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="/r/appstore?src={'home' if canonical.rstrip('/') == DOMAIN.rstrip('/') else 'svamp'}">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.69-.84 1.16-2 1.03-3.17-.99.04-2.19.66-2.9 1.5-.63.73-1.19 1.92-1.04 3.06 1.11.09 2.22-.56 2.91-1.39z"/></svg>
-          Ladda ner på App Store
-        </a>
+        {render_hero_app_cta('home' if canonical.rstrip('/') == DOMAIN.rstrip('/') else 'svamp')}
         <a class="btn btn-ghost" href="/svamp/arter/">Utforska {sp_count} arter</a>
       </div>
+      {render_hero_launch_notice()}
       <div class="rating-bar">
         <a id="appStoreRatingPill" class="rating-pill" href="https://apps.apple.com/se/app/svampradar/id6843344740" target="_blank" rel="noopener" hidden></a>
       </div>
@@ -4148,7 +4811,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media, pac
             "@type": "Organization",
             "name": "Naturradar",
             "url": DOMAIN,
-            "logo": f"{DOMAIN}/assets/brand/apple-touch-icon.png",
+            "logo": f"{DOMAIN}/assets/brand/apple-touch-icon.png?v=3",
             "email": SUPPORT_EMAIL,
             "description": "Svensk familj av naturappar byggda på öppna myndighetsdata från SLU, NMD, SGU, Skogsstyrelsen och SMHI.",
         },
@@ -4161,7 +4824,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media, pac
             "inLanguage": "sv",
             "url": f"{DOMAIN}/svamp/",
             "downloadUrl": f"{DOMAIN}/r/appstore",
-            "image": f"{DOMAIN}/assets/brand/og-svampradar.jpg",
+            "image": f"{DOMAIN}/assets/brand/og-svampradar.jpg?v=4",
             "description": f"Svampradar är en svensk iOS-app som förutsäger var {sp_count} svenska svamparter växer utifrån mark-, skogs- och väderdata från SLU, NMD, SGU, Skogsstyrelsen och SMHI.",
             "offers": {
                 "@type": "AggregateOffer",
@@ -4988,7 +5651,7 @@ def build_species_page(sp, all_species, today_iso: str, media):
             for ph in sp_photos
         ]
         if sp_photos
-        else (f"{DOMAIN}{icon_url}" if icon_url else f"{DOMAIN}/assets/brand/og-svampradar.jpg")
+        else (f"{DOMAIN}{icon_url}" if icon_url else f"{DOMAIN}/assets/brand/og-svampradar.jpg?v=4")
     )
     sv_syns, sci_syns = get_species_synonyms(sp)
     about_obj = {
@@ -5058,10 +5721,51 @@ def build_coming_soon_page(app, today_iso: str, media, sp_count: int):
         if bg_key in media["backdrops"] else ""
     )
     body = f"""
+<style>
+  :root {{
+    --forest: {app['forest']};
+    --moss: {app['moss']};
+    --accent: {app['accent']};
+    --accent-hi: {app['accent_hi']};
+    --accent-soft: {app['accent_soft']};
+    --topo-page-bg: var(--topo-page-bg-{app['slug']}, var(--topo-page-bg-svamp));
+  }}
+  html body .site-nav {{
+    background: color-mix(in srgb, {app['forest']} 94%, transparent) !important;
+    border-bottom-color: color-mix(in srgb, {app['accent_hi']} 22%, rgba(255,253,248,0.08)) !important;
+  }}
+  html body .hero {{
+    background-color: {app['forest']} !important;
+  }}
+  html body .hero-scrim {{
+    background: linear-gradient(125deg, color-mix(in srgb, {app['forest']} 90%, transparent) 0%, color-mix(in srgb, {app['moss']} 72%, transparent) 100%) !important;
+  }}
+  html body .hero .eyebrow {{
+    color: {app['accent_hi']} !important;
+    border-color: color-mix(in srgb, {app['accent_hi']} 42%, transparent) !important;
+  }}
+  :root {{
+    --btn-primary-ink: {'#12263A' if app['slug'] == 'pollen' else '#FFFDF8'};
+  }}
+  html body .btn.btn-primary,
+  html body a.btn-primary {{
+    background-color: {app['accent']} !important;
+    background-image: var(--topo-brass), linear-gradient(180deg, color-mix(in srgb, {app['accent']} 92%, #FFFDF8 8%) 0%, color-mix(in srgb, {app['accent']} 82%, {app['forest']}) 100%) !important;
+    background-size: 220px 100px, 100% 100% !important;
+    color: var(--btn-primary-ink) !important;
+    border: 1px solid color-mix(in srgb, {app['accent_hi']} 65%, transparent) !important;
+  }}
+  html body .sec .card-kicker {{
+    background: {app['accent_soft']} !important;
+    color: {app['forest']} !important;
+    border: 1px solid color-mix(in srgb, {app['accent']} 28%, transparent) !important;
+  }}
+</style>
 <section class="hero" style="padding:62px 0;">
   {bg_img}
   <div class="hero-scrim" aria-hidden="true"></div>
   <div class="wrap" style="max-width:780px;position:relative;z-index:2;">
+    <img class="family-hero-logo" src="{app['logo']}" width="128" height="128" alt="{esc(app['tab'])} logotyp">
     <div class="eyebrow">Naturradar-familjen · Kommer snart</div>
     <h1>{esc(app['name'])} – {esc(app['tagline'])}</h1>
     <p class="hero-lead">{esc(app['desc'])}</p>
@@ -5229,6 +5933,7 @@ def build_invite_page(today_iso: str, media, sp_count: int):
   <div class="wrap" style="max-width:740px;">
     <div class="crumb"><a href="/">Naturradar</a> / Bjud in</div>
     <div class="card" style="padding:30px;">
+      <img src="/assets/brand/logo-svampradar.png?v=3" width="76" height="76" alt="Svampradar" style="border-radius:18px;display:block;margin-bottom:14px;box-shadow:0 6px 20px rgba(0,0,0,.35);">
       <span class="card-kicker">Inbjudan till Svampradar</span>
       <h1 style="margin:0 0 10px;">Du har blivit inbjuden till Svampradar</h1>
       <p style="margin-bottom:10px;">Utforska {sp_count} svenska svamparter med nationella skogs-, mark- och väderdata – 5 gratisarter ingår alltid från start.</p>
@@ -6495,7 +7200,10 @@ def _render_ai_prompts_html(sp_count: int = 55) -> str:
     )
     coming_cards = "".join(
         f"""<a class="card reveal" href="/{a['slug']}/" style="text-decoration:none;color:inherit;">
-          <span class="card-kicker" style="background:{a['accent_soft']};color:{a['accent']};">Kommer snart</span>
+          <div class="family-card-head">
+            <img class="family-card-logo" src="{a['logo']}" width="76" height="76" loading="lazy" alt="{esc(a['tab'])} logotyp">
+            <span class="card-kicker" style="margin:0;background:{a['accent_soft']};color:{a['accent']};">Kommer snart</span>
+          </div>
           <h3>{esc(a['name'])}</h3>
           <p>{esc(a['desc'])}</p>
         </a>"""
@@ -7135,8 +7843,8 @@ def main():
 </section>
 """,
     ))
-    write_file("_redirects", f"""/r/appstore      {APP_STORE_URL} 302
-/r/appstore/*    {APP_STORE_URL} 302
+    write_file("_redirects", f"""/r/appstore      {APP_STORE_URL if APP_LIVE else "/#app-status"} 302
+/r/appstore/*    {APP_STORE_URL if APP_LIVE else "/#app-status"} 302
 /r/support       /support/ 302
 /r/privacy       /privacy/ 302
 /svamp/stensopp      /svamp/karljohan/ 301
