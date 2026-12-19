@@ -130,3 +130,80 @@ export async function handleBerriesRoute(request: Request, env: Env, p: string):
 
   return null;
 }
+
+const BERRY_R2_PREFIX = "domains/berries/r1/hotspots";
+
+type BerryHotspotPin = { lon: number; lat: number; s: number };
+type BerryBlockPayload = { block?: string; species?: string; rev?: string; pins?: BerryHotspotPin[] };
+
+function deriveBerryBlockKeys(url: URL): string[] {
+  const explicit = (url.searchParams.get("blocks") || url.searchParams.get("block") || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (explicit.length > 0) return explicit.slice(0, 16);
+
+  const bboxRaw = url.searchParams.get("bbox");
+  if (!bboxRaw) return [];
+  const parts = bboxRaw.split(",").map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) return [];
+  const [minLon, minLat, maxLon, maxLat] = parts;
+  const blockM = 10000;
+  // Snabb SWEREF-approximation för 10 km-nycklar (E_N) om proj4 inte används i Workern
+  const toApproxE = (lon: number, lat: number) =>
+    500000 + (lon - 15) * 111320 * Math.cos((lat * Math.PI) / 180);
+  const toApproxN = (lat: number) => lat * 110574;
+
+  const e0 = Math.floor(toApproxE(minLon, minLat) / blockM) * blockM;
+  const e1 = Math.floor(toApproxE(maxLon, maxLat) / blockM) * blockM;
+  const n0 = Math.floor(toApproxN(minLat) / blockM) * blockM;
+  const n1 = Math.floor(toApproxN(maxLat) / blockM) * blockM;
+
+  const keys: string[] = [];
+  for (let n = n0; n <= n1 && keys.length < 16; n += blockM) {
+    for (let e = e0; e <= e1 && keys.length < 16; e += blockM) {
+      keys.push(`${e}_${n}`);
+    }
+  }
+  return keys;
+}
+
+async function loadBerryHotspotBlocksR2(
+  env: Record<string, unknown>,
+  speciesList: string[],
+  url: URL,
+): Promise<{ ready: boolean; blocks: Record<string, Record<string, BerryHotspotPin[]>> }> {
+  const bucket = (env.R2 ?? env.TILES_BUCKET ?? env.BUCKET) as
+    | { get?: (key: string) => Promise<{ json?: () => Promise<BerryBlockPayload> } | null> }
+    | undefined;
+  if (!bucket || typeof bucket.get !== "function") {
+    return { ready: false, blocks: {} };
+  }
+
+  const keys = deriveBerryBlockKeys(url);
+  if (keys.length === 0) return { ready: false, blocks: {} };
+
+  const blocks: Record<string, Record<string, BerryHotspotPin[]>> = {};
+  let hits = 0;
+
+  for (const sp of speciesList.slice(0, 17)) {
+    const byBlock: Record<string, BerryHotspotPin[]> = {};
+    for (const k of keys) {
+      const r2Key = `${BERRY_R2_PREFIX}/${sp}/${k}.json`;
+      try {
+        const obj = await bucket.get(r2Key);
+        if (!obj || typeof obj.json !== "function") continue;
+        const data = await obj.json();
+        if (Array.isArray(data?.pins) && data.pins.length > 0) {
+          byBlock[k] = data.pins;
+          hits++;
+        }
+      } catch {
+        // Ignorera enskilt saknat/ogiltigt block och behåll fallback för övriga
+      }
+    }
+    if (Object.keys(byBlock).length > 0) blocks[sp] = byBlock;
+  }
+
+  return { ready: hits > 0, blocks };
+}
