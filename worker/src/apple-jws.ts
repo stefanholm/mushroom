@@ -25,6 +25,23 @@ const KNOWN_PRODUCTS = new Set<string>([
   "single.species",
 ]);
 
+const KNOWN_BERRY_PRODUCTS = new Set<string>([
+  "barradar.arskort.2027",
+  "barradar.arskort.2026",
+  "barradar.alla_arter",
+  "barradar.korg.skogens_klassiker",
+  "barradar.korg.myr_nordiskt_guld",
+  "barradar.korg.kust_sodra_snar",
+  "barradar.korg.bryn_backe_hostskord",
+  "barradar.enskild_art",
+]);
+
+const VALID_BERRY_SPECIES = new Set<string>([
+  "blabar", "nypon", "krakbar", "lingon", "hallon", "smultron",
+  "hjortron", "akerbar", "tranbar", "odon", "bjornbar", "blahallon",
+  "havtorn", "fladerbar", "slanbar", "ronnbar", "stenbar",
+]);
+
 interface DerTlv {
   tag: number;
   headerLen: number;
@@ -264,11 +281,15 @@ export async function verifyAppleStoreKitJws(
 
   if (header.alg !== "ES256") throw new Error(`Otillåten JWS-algoritm: ${header.alg ?? "saknas"}`);
 
-  const expectedBundle = (env.APP_BUNDLE_ID || "se.naturradar.svampradar").trim();
+  const isBerriesApp = (env.APP_ID || "").trim() === "barradar";
+  const expectedBundle = (
+    env.APP_BUNDLE_ID || (isBerriesApp ? "se.naturradar.barradar" : "se.naturradar.svampradar")
+  ).trim();
   if (payload.bundleId !== expectedBundle) {
     throw new Error(`Fel bundleId: ${payload.bundleId ?? "saknas"}`);
   }
-  if (!payload.productId || !KNOWN_PRODUCTS.has(payload.productId)) {
+  const allowedProducts = isBerriesApp ? KNOWN_BERRY_PRODUCTS : KNOWN_PRODUCTS;
+  if (!payload.productId || !allowedProducts.has(payload.productId)) {
     throw new Error(`Okänt productId: ${payload.productId ?? "saknas"}`);
   }
   if (!payload.transactionId || !payload.originalTransactionId) {
@@ -341,6 +362,70 @@ export async function verifyAppleStoreKitJws(
   return payload;
 }
 
+const CATALOG_PRICE_SEK: Record<string, number> = {
+  "single.species": 39,
+  "goliatmusseron_solo": 79,
+  "blandad_korg_1": 129,
+  "blandad_korg_2": 129,
+  "blandad_korg_3": 129,
+  "blandad_korg_4": 129,
+  "blandad_korg_5": 129,
+  "blandad_korg_6": 129,
+  "blandad_korg_7": 129,
+  "blandad_korg_8": 129,
+  "syd_adellov_kalk": 129,
+  "nordlig_fuktig_profil": 129,
+  "topspots.2026": 249,
+  "topspots.2027": 249,
+  "all": 399,
+  "barradar.enskild_art": 39,
+  "barradar.korg.skogens_klassiker": 79,
+  "barradar.korg.bryn_backe_hostskord": 69,
+  "barradar.korg.kust_sodra_snar": 89,
+  "barradar.korg.myr_nordiskt_guld": 99,
+  "barradar.arskort.2026": 179,
+  "barradar.arskort.2027": 179,
+  "barradar.alla_arter": 249,
+  "blomradar.enskild_art": 29,
+  "blomradar.arskort.2027": 179,
+  "ortradar.enskild_art": 39,
+  "ortradar.arskort.2027": 199,
+  "pollenradar.arskort.2027": 199,
+};
+
+interface RawJwsTxMeta {
+  bundleId: string | null;
+  purchaseDate: number | null;
+  priceMilli: number | null;
+  currency: string | null;
+  storefront: string | null;
+  txType: string | null;
+  ownershipType: string | null;
+}
+
+function decodeVerifiedJwsMeta(jws: string): RawJwsTxMeta {
+  try {
+    const parts = jws.split(".");
+    if (parts.length !== 3) {
+      return { bundleId: null, purchaseDate: null, priceMilli: null, currency: null, storefront: null, txType: null, ownershipType: null };
+    }
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const pad = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+    const raw = JSON.parse(atob(pad)) as Record<string, unknown>;
+    return {
+      bundleId: typeof raw.bundleId === "string" ? raw.bundleId : null,
+      purchaseDate: typeof raw.purchaseDate === "number" && Number.isFinite(raw.purchaseDate) ? raw.purchaseDate : null,
+      priceMilli: typeof raw.price === "number" && Number.isFinite(raw.price) ? raw.price : null,
+      currency: typeof raw.currency === "string" ? raw.currency : null,
+      storefront: typeof raw.storefront === "string" ? raw.storefront : null,
+      txType: typeof raw.type === "string" ? raw.type : null,
+      ownershipType: typeof raw.inAppOwnershipType === "string" ? raw.inAppOwnershipType : null,
+    };
+  } catch {
+    return { bundleId: null, purchaseDate: null, priceMilli: null, currency: null, storefront: null, txType: null, ownershipType: null };
+  }
+}
+
 let txSchemaReady = false;
 async function ensureVerifiedTxSchema(env: Env): Promise<void> {
   if (txSchemaReady || !env.DB) return;
@@ -355,6 +440,30 @@ async function ensureVerifiedTxSchema(env: Env): Promise<void> {
       environment TEXT NOT NULL,
       expires_at INTEGER,
       verified_at INTEGER NOT NULL,
+      PRIMARY KEY (app_id, transaction_id)
+    )`
+  ).run();
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS purchase_log (
+      app_id TEXT NOT NULL,
+      bundle_id TEXT NOT NULL,
+      transaction_id TEXT NOT NULL,
+      original_transaction_id TEXT NOT NULL,
+      device TEXT NOT NULL,
+      product_id TEXT NOT NULL,
+      entitlement TEXT NOT NULL,
+      catalog_price_sek INTEGER,
+      apple_price_milli INTEGER,
+      currency TEXT,
+      storefront TEXT,
+      tx_type TEXT,
+      ownership_type TEXT,
+      environment TEXT NOT NULL,
+      purchased_at INTEGER,
+      expires_at INTEGER,
+      first_logged_at INTEGER NOT NULL,
+      last_verified_at INTEGER NOT NULL,
+      verify_count INTEGER NOT NULL DEFAULT 1,
       PRIMARY KEY (app_id, transaction_id)
     )`
   ).run();
@@ -426,7 +535,7 @@ export async function handleVerifyReceipt(
     const isExpired = typeof tx.expiresDate === "number" && Number.isFinite(tx.expiresDate) && tx.expiresDate <= nowMs;
     let entitlement = tx.productId;
 
-    if (tx.productId === "single.species") {
+    if (tx.productId === "single.species" || (appId === "barradar" && tx.productId === "barradar.enskild_art")) {
       // Kontrollera om denna transactionId redan är bunden till en art i D1
       const existing = await env.DB.prepare(
         "SELECT entitlement FROM verified_transactions WHERE app_id = ?1 AND (transaction_id = ?2 OR original_transaction_id = ?3) LIMIT 1"
@@ -436,6 +545,18 @@ export async function handleVerifyReceipt(
 
       if (existing?.entitlement) {
         entitlement = existing.entitlement;
+      } else if (appId === "barradar") {
+        const cleanBerry = String(item.species || "")
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9-]/g, "");
+        if (!cleanBerry || !VALID_BERRY_SPECIES.has(cleanBerry)) {
+          return Response.json(
+            { ok: false, error: "invalid_single_species", message: "Giltig bärart krävs för barradar.enskild_art." },
+            { status: 400, headers: securityHeaders },
+          );
+        }
+        entitlement = `species:${cleanBerry}`;
       } else {
         const cleanSpecies = String(item.species || "")
           .trim()
@@ -469,6 +590,98 @@ export async function handleVerifyReceipt(
         nowMs,
       )
       .run();
+
+    const rawMeta = decodeVerifiedJwsMeta(item.jws);
+    const resolvedBundleId = rawMeta.bundleId || env.APP_BUNDLE_ID || `se.naturradar.${appId}`;
+    const catalogPriceSek = (() => {
+      if (rawMeta.currency === "SEK" && typeof rawMeta.priceMilli === "number" && Number.isFinite(rawMeta.priceMilli) && rawMeta.priceMilli >= 0) {
+        return Math.round(rawMeta.priceMilli / 1000);
+      }
+      const tsMs = rawMeta.purchaseDate ?? nowMs;
+      const mParts = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm", month: "2-digit" }).formatToParts(new Date(tsMs));
+      const svMonth = Number(mParts.find((p) => p.type === "month")?.value ?? (new Date(tsMs).getUTCMonth() + 1));
+      const berryEb = svMonth === 12 || svMonth <= 5;
+      if (tx.productId === "barradar.arskort.2027" || tx.productId === "barradar.arskort.2026") return berryEb ? 139 : 179;
+      if (tx.productId === "barradar.alla_arter") return berryEb ? 199 : 249;
+      if (tx.productId === "topspots.2027") return tsMs < Date.parse("2027-04-01T00:00:00+02:00") ? 199 : 249;
+      return CATALOG_PRICE_SEK[tx.productId] ?? null;
+    })();
+    const envName = tx.environment || "Production";
+    if (envName === "Production") {
+      const staleSandbox = await env.DB.prepare(
+        "SELECT entitlement FROM verified_transactions WHERE app_id = ?1 AND device = ?2 AND environment != 'Production'"
+      ).bind(appId, device).all<{ entitlement: string }>();
+      if (staleSandbox.results && staleSandbox.results.length > 0) {
+        const prodRows = await env.DB.prepare(
+          "SELECT entitlement FROM verified_transactions WHERE app_id = ?1 AND device = ?2 AND environment = 'Production'"
+        ).bind(appId, device).all<{ entitlement: string }>();
+        const prodSet = new Set((prodRows.results || []).map((r) => r.entitlement));
+        prodSet.add(entitlement);
+        for (const sRow of staleSandbox.results) {
+          if (!prodSet.has(sRow.entitlement)) {
+            currentEnts.delete(sRow.entitlement);
+          }
+        }
+        await env.DB.prepare(
+          "DELETE FROM verified_transactions WHERE app_id = ?1 AND device = ?2 AND environment != 'Production'"
+        ).bind(appId, device).run();
+      }
+
+      await env.DB.prepare(
+        `INSERT INTO purchase_log (
+           app_id, bundle_id, transaction_id, original_transaction_id, device,
+           product_id, entitlement, catalog_price_sek, apple_price_milli, currency,
+           storefront, tx_type, ownership_type, environment, purchased_at,
+           expires_at, first_logged_at, last_verified_at, verify_count
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17, 1)
+         ON CONFLICT(app_id, transaction_id) DO UPDATE SET
+           device = excluded.device,
+           catalog_price_sek = COALESCE(purchase_log.catalog_price_sek, excluded.catalog_price_sek),
+           apple_price_milli = COALESCE(purchase_log.apple_price_milli, excluded.apple_price_milli),
+           currency = COALESCE(purchase_log.currency, excluded.currency),
+           storefront = COALESCE(purchase_log.storefront, excluded.storefront),
+           tx_type = COALESCE(purchase_log.tx_type, excluded.tx_type),
+           ownership_type = COALESCE(purchase_log.ownership_type, excluded.ownership_type),
+           purchased_at = COALESCE(purchase_log.purchased_at, excluded.purchased_at),
+           expires_at = excluded.expires_at,
+           last_verified_at = excluded.last_verified_at,
+           verify_count = purchase_log.verify_count + 1`
+      )
+        .bind(
+          appId,
+          resolvedBundleId,
+          tx.transactionId,
+          tx.originalTransactionId,
+          device,
+          tx.productId,
+          entitlement,
+          catalogPriceSek,
+          rawMeta.priceMilli,
+          rawMeta.currency,
+          rawMeta.storefront,
+          rawMeta.txType,
+          rawMeta.ownershipType,
+          envName,
+          rawMeta.purchaseDate ?? nowMs,
+          tx.expiresDate ?? null,
+          nowMs,
+        )
+        .run();
+    }
+
+    console.log(JSON.stringify({
+      event: "PURCHASE_VERIFIED",
+      appId,
+      bundleId: resolvedBundleId,
+      transactionId: tx.transactionId,
+      productId: tx.productId,
+      entitlement,
+      catalogPriceSek,
+      applePriceMilli: rawMeta.priceMilli,
+      currency: rawMeta.currency,
+      environment: envName,
+      purchasedAt: rawMeta.purchaseDate ?? nowMs,
+    }));
 
     if (isExpired) {
       currentEnts.delete(entitlement);

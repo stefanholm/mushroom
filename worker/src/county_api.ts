@@ -383,25 +383,32 @@ async function sendResendEmail(
   const from = (env.RESEND_FROM || "Naturradar <noreply@naturradar.se>").trim();
   const replyTo = (env.SUPPORT_EMAIL || "support@naturradar.se").trim();
 
-  const res = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      from,
-      to: [params.to],
-      reply_to: replyTo,
-      subject: params.subject,
-      html: params.html,
-      text: params.text,
+  let res: Response;
+  try {
+    res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
       headers: {
-        "List-Unsubscribe": `<${params.unsubUrl}>`,
-        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
       },
-    }),
-  });
+      body: JSON.stringify({
+        from,
+        to: [params.to],
+        reply_to: replyTo,
+        subject: params.subject,
+        html: params.html,
+        text: params.text,
+        headers: {
+          "List-Unsubscribe": `<${params.unsubUrl}>`,
+          "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+        },
+      }),
+    });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    console.error(`Resend-fetch kastade fel: ${msg}`);
+    return { sent: false, error: msg.slice(0, 300) };
+  }
 
   if (!res.ok) {
     const errTxt = await res.text().catch(() => "");
@@ -1689,10 +1696,18 @@ export async function runSeoVisibilityCheck(env: WorkerEnv): Promise<SeoRunSumma
   // Kör sekventiellt med kort paus för att undvika hastighetsbegränsning
   for (let i = 0; i < SEO_BASELINE_QUESTIONS.length; i++) {
     const q = SEO_BASELINE_QUESTIONS[i];
-    const [searchRes, aiCited] = await Promise.all([
-      querySearchRank(env, q.query),
-      queryGeminiAiCitation(env, q.query),
-    ]);
+    let searchRes: { rank: number | null; matchedUrl: string | null; engine: string } = { rank: null, matchedUrl: null, engine: "skipped" };
+    let aiCited: boolean | null = null;
+    try {
+      [searchRes, aiCited] = await Promise.all([
+        querySearchRank(env, q.query),
+        queryGeminiAiCitation(env, q.query),
+      ]);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.warn(`SEO-fråga ${q.id} avbröts: ${msg}`);
+      if (msg.toLowerCase().includes("subrequest")) break;
+    }
     enginesUsed.add(searchRes.engine);
     if (aiCited !== null) enginesUsed.add("Gemini AI (gratisnivå)");
 
@@ -1921,7 +1936,19 @@ export async function runAdminDailyReport(
 
   const nowMs = typeof opts?.scheduledTime === "number" ? opts.scheduledTime : Date.now();
   const { dateSv, hourSv, timeSv } = stockholmParts(nowMs);
-  if (!opts?.force && hourSv !== "17") return { sent: false, skipped: true, reason: `hour_sv_${hourSv}_not_17` };
+  if (!opts?.force && hourSv !== "17") {
+    try {
+      await ensureSeasonSubscriptionSchema(env.DB);
+      const lastSeo = await env.DB.prepare("SELECT run_at FROM seo_visibility_runs ORDER BY run_at DESC LIMIT 1").first<{ run_at: number }>();
+      if (!lastSeo || nowMs - lastSeo.run_at >= 3 * 86_400_000) {
+        await runSeoVisibilityCheck(env);
+        return { sent: false, skipped: true, reason: `seo_refreshed_at_hour_sv_${hourSv}` };
+      }
+    } catch (e) {
+      console.error("Bakgrunds-SEO misslyckades:", e);
+    }
+    return { sent: false, skipped: true, reason: `hour_sv_${hourSv}_not_17` };
+  }
 
   await ensureSeasonSubscriptionSchema(env.DB);
   if (!opts?.force) {
@@ -1967,22 +1994,62 @@ export async function runAdminDailyReport(
      ) GROUP BY device)`
   ).bind(appId, cut24h, cut48h, cut7d, cut14d, cut30d, cut60d).first<{ total: number; active24h: number; prev24h: number; active7d: number; prev7d: number; active30d: number; prev30d: number }>();
 
-  const paidDevRes = await env.DB.prepare("SELECT ents, updated_at FROM devices WHERE app_id = ?1 AND ents IS NOT NULL AND ents != '[]' AND ents != ''").bind(appId).all<{ ents: string; updated_at: number }>();
-  const packCounts = new Map<string, number>();
-  let payingDevices = 0, newPaid24h = 0, newPaid7d = 0, newPaid30d = 0;
-  for (const row of paidDevRes.results || []) {
-    try {
-      const arr = JSON.parse(row.ents);
-      if (Array.isArray(arr) && arr.length > 0) {
-        payingDevices++;
-        if (row.updated_at >= cut24h) newPaid24h++;
-        if (row.updated_at >= cut7d) newPaid7d++;
-        if (row.updated_at >= cut30d) newPaid30d++;
-        for (const item of arr) { const k = String(item || "").trim(); if (k) packCounts.set(k, (packCounts.get(k) || 0) + 1); }
-      }
-    } catch {}
-  }
-  const sortedPacks = [...packCounts.entries()].sort((a, b) => b[1] - a[1]);
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS purchase_log (app_id TEXT NOT NULL, bundle_id TEXT NOT NULL, transaction_id TEXT NOT NULL, original_transaction_id TEXT NOT NULL, device TEXT NOT NULL, product_id TEXT NOT NULL, entitlement TEXT NOT NULL, catalog_price_sek INTEGER, apple_price_milli INTEGER, currency TEXT, storefront TEXT, tx_type TEXT, ownership_type TEXT, environment TEXT NOT NULL, purchased_at INTEGER, expires_at INTEGER, first_logged_at INTEGER NOT NULL, last_verified_at INTEGER NOT NULL, verify_count INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (app_id, transaction_id))").run();
+
+  const purchAgg = await env.DB.prepare(
+    "SELECT COUNT(*) AS txTotal, COALESCE(SUM(COALESCE(catalog_price_sek, 0)), 0) AS sekTotal, COUNT(DISTINCT app_id || '|' || device) AS payingDevicesAll, COUNT(DISTINCT CASE WHEN app_id = ?1 THEN device END) AS payingDevicesApp, COALESCE(SUM(CASE WHEN COALESCE(purchased_at, first_logged_at) >= ?2 THEN 1 ELSE 0 END), 0) AS tx24h, COALESCE(SUM(CASE WHEN COALESCE(purchased_at, first_logged_at) >= ?2 THEN COALESCE(catalog_price_sek, 0) ELSE 0 END), 0) AS sek24h, COALESCE(SUM(CASE WHEN COALESCE(purchased_at, first_logged_at) >= ?3 THEN 1 ELSE 0 END), 0) AS tx7d, COALESCE(SUM(CASE WHEN COALESCE(purchased_at, first_logged_at) >= ?3 THEN COALESCE(catalog_price_sek, 0) ELSE 0 END), 0) AS sek7d, COALESCE(SUM(CASE WHEN COALESCE(purchased_at, first_logged_at) >= ?4 THEN 1 ELSE 0 END), 0) AS tx30d, COALESCE(SUM(CASE WHEN COALESCE(purchased_at, first_logged_at) >= ?4 THEN COALESCE(catalog_price_sek, 0) ELSE 0 END), 0) AS sek30d FROM purchase_log WHERE environment = 'Production'"
+  ).bind(appId, cut24h, cut7d, cut30d).first<{
+    txTotal: number; sekTotal: number; payingDevicesAll: number; payingDevicesApp: number;
+    tx24h: number; sek24h: number; tx7d: number; sek7d: number; tx30d: number; sek30d: number;
+  }>();
+
+  const purchByApp = (await env.DB.prepare(
+    "SELECT app_id, COUNT(*) AS txCount, COALESCE(SUM(COALESCE(catalog_price_sek, 0)), 0) AS sekSum, COALESCE(SUM(CASE WHEN COALESCE(purchased_at, first_logged_at) >= ?1 THEN 1 ELSE 0 END), 0) AS tx24h, COALESCE(SUM(CASE WHEN COALESCE(purchased_at, first_logged_at) >= ?1 THEN COALESCE(catalog_price_sek, 0) ELSE 0 END), 0) AS sek24h FROM purchase_log WHERE environment = 'Production' GROUP BY app_id ORDER BY sekSum DESC"
+  ).bind(cut24h).all<{ app_id: string; txCount: number; sekSum: number; tx24h: number; sek24h: number }>()).results || [];
+
+  const purchByItem = (await env.DB.prepare(
+    "SELECT app_id, product_id, entitlement, COUNT(*) AS cnt, COALESCE(SUM(COALESCE(catalog_price_sek, 0)), 0) AS sekSum FROM purchase_log WHERE environment = 'Production' GROUP BY app_id, product_id, entitlement ORDER BY sekSum DESC, cnt DESC LIMIT 20"
+  ).all<{ app_id: string; product_id: string; entitlement: string; cnt: number; sekSum: number }>()).results || [];
+
+  const recentPurchases = (await env.DB.prepare(
+    "SELECT app_id, transaction_id, device, product_id, entitlement, COALESCE(catalog_price_sek, 0) AS sek, COALESCE(currency, 'SEK') AS currency, COALESCE(purchased_at, first_logged_at) AS ts FROM purchase_log WHERE environment = 'Production' ORDER BY COALESCE(purchased_at, first_logged_at) DESC LIMIT 15"
+  ).all<{ app_id: string; transaction_id: string; device: string; product_id: string; entitlement: string; sek: number; currency: string; ts: number }>()).results || [];
+
+  const APP_DISPLAY_NAMES: Record<string, string> = {
+    svampradar: "Svampradar",
+    barradar: "Bärradar",
+    blomradar: "Blomradar",
+    ortradar: "Örtradar",
+    pollenradar: "Pollenradar",
+  };
+  const BAR_PRODUCT_NAMES: Record<string, string> = {
+    "barradar.arskort.2027": "Årskort Pro 2027",
+    "barradar.arskort.2026": "Årskort Pro 2026",
+    "barradar.alla_arter": "Alla 17 bärarter",
+    "barradar.korg.skogens_klassiker": "Skogens klassiker",
+    "barradar.korg.myr_nordiskt_guld": "Myr & nordiskt guld",
+    "barradar.korg.kust_sodra_snar": "Kust & södra snår",
+    "barradar.korg.bryn_backe_hostskord": "Bryn, backe & höstskörd",
+    "barradar.enskild_art": "Enskild bärart",
+  };
+  const formatPurchaseApp = (id: string): string => APP_DISPLAY_NAMES[id] || id;
+  const formatPurchaseEntitlement = (ent: string, prodId: string): string => {
+    if (ent.startsWith("species:")) {
+      const spSlug = ent.slice(8);
+      return `Enskild art: ${formatSpeciesName(spSlug)}`;
+    }
+    if (BAR_PRODUCT_NAMES[ent]) return BAR_PRODUCT_NAMES[ent];
+    if (BAR_PRODUCT_NAMES[prodId]) return BAR_PRODUCT_NAMES[prodId];
+    return formatPackName(ent);
+  };
+
+  const payingDevices = purchAgg?.payingDevicesApp ?? 0;
+  const newPaid24h = purchAgg?.tx24h ?? 0, newPaid7d = purchAgg?.tx7d ?? 0, newPaid30d = purchAgg?.tx30d ?? 0;
+  const sortedPacks: [string, number][] = purchByItem.map((it) => [it.entitlement, it.cnt]);
+  const pTx24h = purchAgg?.tx24h ?? 0, pSek24h = purchAgg?.sek24h ?? 0;
+  const pTx7d = purchAgg?.tx7d ?? 0, pSek7d = purchAgg?.sek7d ?? 0;
+  const pTx30d = purchAgg?.tx30d ?? 0, pSek30d = purchAgg?.sek30d ?? 0;
+  const pTxTot = purchAgg?.txTotal ?? 0, pSekTot = purchAgg?.sekTotal ?? 0;
 
   let referralsTotal = 0, rewardsTotal = 0, rewards7d = 0;
   try { referralsTotal = (await env.DB.prepare("SELECT COUNT(*) AS c FROM referral_claims WHERE app_id = ?1").bind(appId).first<{ c: number }>())?.c ?? 0; } catch {}
@@ -2030,13 +2097,7 @@ export async function runAdminDailyReport(
   const secTotals = await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN date_sv = ?1 AND kind = 'api_guard' THEN hits ELSE 0 END), 0) AS guardToday, COALESCE(SUM(CASE WHEN date_sv >= ?2 AND kind = 'api_guard' THEN hits ELSE 0 END), 0) AS guard7d, COALESCE(SUM(CASE WHEN date_sv = ?1 AND kind = 'admin_401' THEN hits ELSE 0 END), 0) AS auth401Today, COALESCE(SUM(CASE WHEN date_sv >= ?2 AND kind = 'admin_401' THEN hits ELSE 0 END), 0) AS auth4017d, COUNT(DISTINCT CASE WHEN date_sv = ?1 THEN ip_hash END) AS uniqueAttackersToday FROM security_events").bind(dateSv, date7dStartSv).first<{ guardToday: number; guard7d: number; auth401Today: number; auth4017d: number; uniqueAttackersToday: number }>();
   const secTopPaths = (await env.DB.prepare("SELECT kind, path, country, SUM(hits) AS hits FROM security_events WHERE date_sv >= ?1 GROUP BY kind, path, country ORDER BY hits DESC LIMIT 5").bind(date7dStartSv).all<{ kind: string; path: string; country: string; hits: number }>()).results || [];
 
-  let latestSeo = await env.DB.prepare("SELECT date_sv, run_at, total_score, max_score, top3_count, top10_count, ai_mentions, engines, details_json FROM seo_visibility_runs ORDER BY run_at DESC LIMIT 1").first<any>();
-  if (!latestSeo || nowMs - latestSeo.run_at >= 3 * dayMs) {
-    try {
-      const f = await runSeoVisibilityCheck(env);
-      latestSeo = { date_sv: f.dateSv, run_at: nowMs, total_score: f.totalScore, max_score: f.maxScore, top3_count: f.top3Count, top10_count: f.top10Count, ai_mentions: f.aiMentionCount, engines: f.engines.join(", "), details_json: JSON.stringify(f.questions.map((r) => ({ id: r.id, q: r.query, s: r.score, r: r.rank, ai: r.aiCited }))) };
-    } catch {}
-  }
+  const latestSeo = await env.DB.prepare("SELECT date_sv, run_at, total_score, max_score, top3_count, top10_count, ai_mentions, engines, details_json FROM seo_visibility_runs ORDER BY run_at DESC LIMIT 1").first<any>();
   const seoHistoryRaw = (await env.DB.prepare("SELECT date_sv, MAX(total_score) AS total_score, MAX(max_score) AS max_score, MAX(top3_count) AS top3_count, MAX(top10_count) AS top10_count, MAX(ai_mentions) AS ai_mentions FROM seo_visibility_runs GROUP BY date_sv ORDER BY date_sv DESC LIMIT 6").all<any>()).results || [];
   const seenSeoDates = new Set<string>();
   const seoHistory = seoHistoryRaw.filter((h: any) => {
@@ -2117,23 +2178,21 @@ export async function runAdminDailyReport(
     }
   };
 
-  // Canary-test av länsprognos ("Bäst just nu")
+  // Canary-test av länsprognos ("Bäst just nu") – 1 R2-läsning utan sidoeffekter i usage_daily_stats
   const computeBestCountyNow = async (): Promise<string> => {
     try {
+      const cells = await loadLiveWeatherCells(env);
+      const month = new Date(nowMs).getUTCMonth() + 1;
       const sampleSlugs = ["skane", "stockholm", "vastra-gotaland", "dalarna", "vasterbotten"];
       let bestLabel = "";
       let bestScore = -1;
       for (const slug of sampleSlugs) {
-        const r = await handleCountyForecast(new URL(`https://api.naturradar.se/api/v1/county-forecast?county=${slug}`), env, {});
-        if (!r.ok) continue;
-        const j = (await r.json()) as any;
-        const sc = Number(j?.score ?? 0);
-        if (sc > bestScore) {
-          bestScore = sc;
-          const topSp = Array.isArray(j?.topSpecies) && j.topSpecies.length
-            ? j.topSpecies.slice(0, 2).map((x: any) => x.name || x.id).join(", ")
-            : "vintersvampar";
-          bestLabel = `${j?.county?.name || slug} ${sc}/10 · ${topSp}`;
+        const c = findCounty(slug);
+        const snap = computeCountyWeatherSnap(c, month, cells);
+        if (snap.score > bestScore) {
+          bestScore = snap.score;
+          const wxInfo = snap.tempMean7d !== null ? `${snap.tempMean7d} °C snitt` : "vintersvampar";
+          bestLabel = `${c.name} ${snap.score}/10 · ${wxInfo}`;
         }
       }
       return bestLabel || "Skåne län (canary OK)";
@@ -2269,7 +2328,7 @@ export async function runAdminDailyReport(
       : "Allt grönt – sajt, API, SMHI-väder, Artportalen och intrångsskydd är i fas.";
   const bannerBg = hasUrgentAlert ? "rgba(214,69,69,0.20)" : "rgba(217,164,65,0.12)", bannerBorder = hasUrgentAlert ? "rgba(235,107,107,0.65)" : "rgba(217,164,65,0.35)";
   const appStoreText = appStore ? (appStore.count > 0 ? `${appStore.rating.toFixed(1)} ★ (${appStore.count} omdömen)` : "Publicerad (0 omdömen ännu)") : "Inväntar App Store-publicering (v1.0)";
-  const subject = `Naturradar & Svampradar${hasUrgentAlert ? " [VARNING]" : ""} · ${isFullReport ? "Veckorapport" : "Daglig puls"} ${dateSv} (${wTodayU} besök, ${appStoreClicks?.cToday ?? 0} App Store-klick, ${subs.length} bevakare)`;
+  const subject = `Naturradar${hasUrgentAlert ? " [VARNING]" : ""} · ${isFullReport ? "Veckorapport" : "Daglig puls"} ${dateSv} (Köp 24h: ${pTx24h} st / ${pSek24h} kr · Tot: ${pSekTot} kr · ${wTodayU} besök)`;
 
   const subsRowsHtml = subs.length ? subs.map((s) => `<tr><td style="padding:6px 8px;border-bottom:1px solid rgba(255,255,255,0.08);">${escapeHtml(s.email)}</td><td style="padding:6px 8px;border-bottom:1px solid rgba(255,255,255,0.08);">${escapeHtml(s.county_name)}</td><td style="padding:6px 8px;border-bottom:1px solid rgba(255,255,255,0.08);">${escapeHtml(!s.species || s.species === "all" ? "Alla arter" : formatSpeciesSelection(s.species))}</td><td style="padding:6px 8px;border-bottom:1px solid rgba(255,255,255,0.08);">${escapeHtml(FREQUENCY_META[normalizeFrequency(s.frequency)].shortLabel)}</td><td style="padding:6px 8px;border-bottom:1px solid rgba(255,255,255,0.08);">${s.verified_at ? "Verifierad" : "Väntar"} (${escapeHtml((s.created_at || "").slice(0, 10))})</td></tr>`).join("") : `<tr><td colspan="5" style="padding:8px;color:#9fb09c;">Inga registrerade prenumeranter ännu.</td></tr>`;
   const trend14RowsHtml = trend14Days.map((day) => {
@@ -2296,6 +2355,33 @@ export async function runAdminDailyReport(
   const gscStatusLine = (env as Env).GSC_SERVICE_ACCOUNT_JSON
     ? "Ansluten (Search Analytics & URL Inspection aktiv)"
     : "Redo – lägg in <code>GSC_SERVICE_ACCOUNT_JSON</code> efter domänverifiering i Google Search Console";
+
+  const purchByAppLine = purchByApp.length
+    ? purchByApp.map((a) => `<strong>${escapeHtml(formatPurchaseApp(a.app_id))}</strong>: ${a.txCount} köp (${a.sekSum} kr${a.tx24h > 0 ? `, <span style="color:#8fd694;">+${a.tx24h} / +${a.sek24h} kr senaste 24 h</span>` : ""})`).join(" · ")
+    : "Inga skarpa köp registrerade ännu";
+  const purchByItemLine = purchByItem.length
+    ? purchByItem.slice(0, 8).map((it) => `${escapeHtml(formatPurchaseApp(it.app_id))} – ${escapeHtml(formatPurchaseEntitlement(it.entitlement, it.product_id))}: <strong>${it.cnt} st</strong> (${it.sekSum} kr)`).join(" · ")
+    : "–";
+  const recentPurchaseRowsHtml = recentPurchases.length
+    ? recentPurchases.map((r) => {
+        const sv = stockholmParts(r.ts);
+        const isNew24 = r.ts >= cut24h;
+        const badge = isNew24 ? ` <span style="background:rgba(143,214,148,0.22);color:#8fd694;padding:1px 6px;border-radius:6px;font-size:10px;font-weight:700;">NY 24H</span>` : "";
+        return `<tr><td style="padding:5px 8px;border-bottom:1px solid rgba(255,255,255,0.07);">${escapeHtml(sv.dateSv)} ${escapeHtml(sv.timeSv)}${badge}</td><td style="padding:5px 8px;border-bottom:1px solid rgba(255,255,255,0.07);">${escapeHtml(formatPurchaseApp(r.app_id))}</td><td style="padding:5px 8px;border-bottom:1px solid rgba(255,255,255,0.07);">${escapeHtml(formatPurchaseEntitlement(r.entitlement, r.product_id))}</td><td style="padding:5px 8px;border-bottom:1px solid rgba(255,255,255,0.07);font-weight:700;color:#f3c46b;">${r.sek} kr</td><td style="padding:5px 8px;border-bottom:1px solid rgba(255,255,255,0.07);color:#9fb09c;font-family:monospace;font-size:11px;">${escapeHtml(r.transaction_id)}</td></tr>`;
+      }).join("")
+    : `<tr><td colspan="5" style="padding:8px;color:#9fb09c;">Inga skarpa Production-köp loggade ännu.</td></tr>`;
+
+  const dailyPurchasesHtml = `
+  <h2 style="margin:0 0 8px;font-size:16px;color:#f3c46b;">💰 Skarpa appköp – alla appar (Production)</h2>
+  <table style="width:100%;border-collapse:collapse;font-size:14px;background:rgba(16,27,20,0.62);border:1px solid rgba(243,196,107,0.28);border-radius:10px;overflow:hidden;margin-bottom:10px;">
+    <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);"><strong>Intäkter (katalogpris)</strong></td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">24 h: <strong style="color:#8fd694;">${pTx24h} st (${pSek24h} kr)</strong> · 7 d: <strong>${pTx7d} st (${pSek7d} kr)</strong> · 30 d: <strong>${pTx30d} st (${pSek30d} kr)</strong> · Totalt: <strong style="color:#f3c46b;">${pTxTot} st (${pSekTot} kr)</strong></td></tr>
+    <tr><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);"><strong>Fördelning per app</strong></td><td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);">${purchByAppLine}</td></tr>
+    <tr><td style="padding:8px 10px;"><strong>Sålda arter &amp; korgar</strong></td><td style="padding:8px 10px;">${purchByItemLine}</td></tr>
+  </table>
+  <table style="width:100%;border-collapse:collapse;font-size:12px;background:rgba(16,27,20,0.55);border-radius:10px;overflow:hidden;margin-bottom:18px;">
+    <thead><tr style="text-align:left;color:#f3c46b;border-bottom:1px solid rgba(255,255,255,0.14);"><th style="padding:6px 8px;">Tid (SV)</th><th style="padding:6px 8px;">App</th><th style="padding:6px 8px;">Produkt / Art</th><th style="padding:6px 8px;">Pris</th><th style="padding:6px 8px;">Transaktions-ID</th></tr></thead>
+    <tbody>${recentPurchaseRowsHtml}</tbody>
+  </table>`;
 
   const compactSummaryHtml = `
   <table style="width:100%;border-collapse:collapse;font-size:14px;background:rgba(16,27,20,0.55);border-radius:10px;overflow:hidden;">
@@ -2382,12 +2468,13 @@ export async function runAdminDailyReport(
   <h1 style="margin:0 0 12px;font-size:22px;color:#f5efe0;">Kvällsrapport, säkerhet &amp; utveckling</h1>
   <div style="background:${bannerBg};border:1px solid ${bannerBorder};border-radius:10px;padding:12px 14px;margin:0 0 10px;font-size:14px;"><strong>${hasUrgentAlert ? "Varning / åtgärd:" : "Status just nu:"}</strong> ${escapeHtml(statusHeadline)}</div>
   <div style="background:rgba(143,214,148,0.10);border:1px solid rgba(143,214,148,0.32);border-radius:10px;padding:10px 14px;margin:0 0 18px;font-size:13px;"><strong>🍄 Bäst just nu (prognos-canary):</strong> ${escapeHtml(bestCountyNow)}</div>
+  ${dailyPurchasesHtml}
   ${isFullReport ? fullSectionsHtml : compactSummaryHtml}
   <div style="background:rgba(217,164,65,0.12);border:1px solid rgba(217,164,65,0.35);border-radius:10px;padding:11px 14px;margin:20px 0 12px;font-size:13px;"><strong>🎯 Dagens en sak:</strong> ${escapeHtml(todayOneThing)}</div>
   <p style="margin:12px 0 0;font-size:11px;color:#8fa18c;border-top:1px solid rgba(255,255,255,0.08);padding-top:10px;">Worker <code>api.naturradar.se</code> · Commit <code>${escapeHtml(gitSha)}</code>${deployedAt ? ` · Deployad ${escapeHtml(deployedAt)}` : ""} · Tiles <code>${escapeHtml(smhiStatus.rev)}</code></p>
 </div></body></html>`;
 
-  const textBody = `${subject}\n${statusHeadline}\nBäst just nu: ${bestCountyNow}\nWebb 24h/7d/30d: ${wTodayU}/${w7U}/${w30U} unika | App Store-klick 7d: ${appStoreClicks?.c7d ?? 0} | App DAU/WAU/MAU: ${d24}/${d7}/${d30}\nDagens en sak: ${todayOneThing}\nCommit: ${gitSha}`;
+  const textBody = `${subject}\n${statusHeadline}\nKöp (Production, alla appar): 24h ${pTx24h} st (${pSek24h} kr) | 7d ${pTx7d} st (${pSek7d} kr) | 30d ${pTx30d} st (${pSek30d} kr) | Totalt ${pTxTot} st (${pSekTot} kr)\nBäst just nu: ${bestCountyNow}\nWebb 24h/7d/30d: ${wTodayU}/${w7U}/${w30U} unika | App Store-klick 7d: ${appStoreClicks?.c7d ?? 0} | App DAU/WAU/MAU: ${d24}/${d7}/${d30}\nDagens en sak: ${todayOneThing}\nCommit: ${gitSha}`;
   const res = await sendResendEmail(env, { to: recipient, subject, html: htmlBody, text: textBody, unsubUrl: "https://naturradar.se/" });
   await logEmailSend(env, { kind: opts?.force ? "admin-daily-test" : "admin-daily", recipient, subject, sent: res.sent, error: res.error });
   return { sent: res.sent, error: res.error };

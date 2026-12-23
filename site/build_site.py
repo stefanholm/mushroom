@@ -35,6 +35,8 @@ WEB_SLUG_OVERRIDES = {
 PHOTO_ROLE_LABELS = {
     "hero": "Helhet i biotop",
     "undersida": "Undersida & fot",
+    "detalj": "Bär & blad i närbild",
+    "biotop": "Växtmiljö & bestånd",
     "variation": "Variation / snittyta",
     "forvaxling": "Förväxlingskontrast",
 }
@@ -169,7 +171,7 @@ DIST_DIR = os.path.join(SITE_DIR, "dist")
 DOMAIN = "https://naturradar.se"
 APP_STORE_URL = "https://apps.apple.com/se/app/svampradar/id6843344740"
 APP_STORE_ID = "6843344740"
-APP_LIVE = False  # Ändra till True när Svampradar v1.0 är publicerad på App Store
+APP_LIVE = True  # Svampradar är publicerad på App Store
 APP_LAUNCH_ETA = "Beräknas klar december 2026"
 APPLE_SVG_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.69-.84 1.16-2 1.03-3.17-.99.04-2.19.66-2.9 1.5-.63.73-1.19 1.92-1.04 3.06 1.11.09 2.22-.56 2.91-1.39z"/></svg>'
 
@@ -189,7 +191,13 @@ def render_hero_app_cta(src: str) -> str:
 
 def render_hero_launch_notice() -> str:
     if APP_LIVE:
-        return ""
+        return (
+            '<p id="app-status" style="margin:10px 0 0;font-size:0.9rem;color:var(--muted);">'
+            '<strong style="color:#8fe3ad;">● Ute nu på App Store:</strong> '
+            'Svampradar är släppt för iPhone &amp; Apple Watch (5 gratisarter ingår). '
+            '<a href="/bar/" style="color:inherit;text-decoration:underline;">Bärradar</a> är under utveckling och '
+            '<a href="/blommor/" style="color:inherit;text-decoration:underline;">Blomradar</a> står näst på tur.</p>'
+        )
     return (
         f'<p style="margin:10px 0 0;font-size:0.9rem;color:var(--muted);">'
         f'<strong>Status:</strong> Svampradar v1.0 granskas just nu av Apple ({APP_LAUNCH_ETA}). '
@@ -313,7 +321,7 @@ FAMILY_APPS = [
     },
     {
         "slug": "naturapoteket",
-        "name": "Svenska Naturapoteket",
+        "name": "Örtradar",
         "tab": "Örtradar",
         "status": "soon",
         "icon": "/assets/brand/icon-ortradar.png?v=3",
@@ -411,7 +419,7 @@ def build_media_assets(species_list):
     brand_src_dir = os.path.join(ASSETS_DIR, "brand")
     if os.path.isdir(brand_src_dir):
         for bf in sorted(os.listdir(brand_src_dir)):
-            if (bf.lower().endswith(".png") and bf.startswith(("icon-", "logo-"))) or (bf.lower().endswith(".svg") and bf.startswith("topo-")):
+            if (bf.lower().endswith(".png") and bf.startswith(("icon-", "logo-"))) or (bf.lower().endswith(".svg") and bf.startswith("topo-")) or (bf.lower().endswith(".jpg") and bf.startswith("og-")):
                 shutil.copy2(os.path.join(brand_src_dir, bf), os.path.join(out_brand, bf))
 
     # 3. Genererade backdrops (valfria drop-ins i assets/backdrops/)
@@ -475,6 +483,7 @@ def build_media_assets(species_list):
         "screens": screen_urls,
         "hasAppIcon": bool(app_icon_src),
         "hasOgImage": os.path.isfile(og_dst),
+        "hasBarOgImage": os.path.isfile(os.path.join(out_brand, "og-barradar.jpg")),
     }
 
 
@@ -489,7 +498,7 @@ def build_cc_photos(species_list):
     dist_photos_dir = os.path.join(DIST_DIR, "assets", "photos")
     os.makedirs(dist_photos_dir, exist_ok=True)
 
-    valid_ids = {sp["id"] for sp in species_list}
+    valid_ids = {sp["id"] for sp in species_list} | {b["slug"] for b in globals().get("BARRADAR_BERRIES", [])}
     headers = {"User-Agent": "Naturradar-CC-Builder/1.0 (https://naturradar.se; support@naturradar.se)"}
     result = {}
 
@@ -563,6 +572,28 @@ def get_storekit_pricing(path: str = STOREKIT_PATH, today: datetime.date = None)
         "basket": basket_price,
         "basketCount": basket_count,
         "all": by_id["all"],
+        "passEb": pass_eb,
+        "passReg": pass_reg,
+        "passCurrent": pass_eb if eb_active else pass_reg,
+        "earlyBirdActive": eb_active,
+    }
+
+
+def get_barradar_pricing(today: datetime.date = None):
+    today = today or datetime.date.today()
+    eb_active = (today.month == 12) or (today.month <= 5)
+    pass_eb, pass_reg = 139, 179
+    all_eb, all_reg = 249, 249
+    return {
+        "single": 39,
+        "brynBacke": 69,
+        "klassiker": 79,
+        "kust": 89,
+        "myr": 99,
+        "basketRange": "69–99",
+        "allEb": all_eb,
+        "allReg": all_reg,
+        "allCurrent": all_eb if eb_active else all_reg,
         "passEb": pass_eb,
         "passReg": pass_reg,
         "passCurrent": pass_eb if eb_active else pass_reg,
@@ -1830,6 +1861,61 @@ def footer_html(today_iso: str, sp_count: int, active_slug: str = "svamp") -> st
         f'<a href="/{a["slug"]}/">{esc(a["name"])}</a>' for a in FAMILY_APPS
     )
     active_app = next((a for a in FAMILY_APPS if a["slug"] == active_slug), FAMILY_APPS[0])
+    if active_slug == "bar":
+        return f"""
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="footer-grid">
+      <div>
+        <strong style="color:#FFFDF8;font-size:1.08rem;">Naturradar</strong>
+        <p style="margin:8px 0 12px;">Svenska naturappar byggda på öppna geodata från SLU, Naturvårdsverket (NMD), SGU, Skogsstyrelsen, SMHI, Artportalen, Lantmäteriet och OpenStreetMap.</p>
+        <p style="font-size:0.86rem;margin:0;">App-familjen: {app_links}</p>
+      </div>
+      <div>
+        <strong style="color:#FFFDF8;">Bärradar</strong>
+        <ul style="list-style:none;padding:0;margin:8px 0 0;display:grid;gap:6px;">
+          <li><a href="/bar/">Om Bärradar</a></li>
+          <li><a href="/bar/arter/">Alla {len(BARRADAR_BERRIES)} bärarter</a></li>
+          <li><a href="/bar/korgar/">Bärkorgar per län</a></li>
+          <li><a href="/bar/#barvader">Bevaka lansering &amp; mognad</a></li>
+          <li><a href="/bar/bjud-in/">Bjud in vänner</a></li>
+        </ul>
+      </div>
+      <div>
+        <strong style="color:#FFFDF8;">Kunskap &amp; Guider</strong>
+        <ul style="list-style:none;padding:0;margin:8px 0 0;display:grid;gap:6px;">
+          <li><a href="/bar/guider/">Guider om bär &amp; ekologi</a></li>
+          <li><a href="/bar/ordlista/">Bärordlista</a></li>
+          <li><a href="/bar/lan/">Bär per län (21 län)</a></li>
+          <li><a href="/bar/forvaxling/">Förväxlingspar</a></li>
+          <li><a href="/bar/sasongskalender/">Säsongskalender (utskrift/PDF)</a></li>
+          <li><a href="/bar/faq/">Vanliga frågor (FAQ)</a></li>
+        </ul>
+      </div>
+      <div>
+        <strong style="color:#FFFDF8;">Trygghet &amp; Kontakt</strong>
+        <ul style="list-style:none;padding:0;margin:8px 0 0;display:grid;gap:6px;">
+          <li><a href="/support/">Support &amp; hjälp</a></li>
+          <li><a href="/bar/jamforelse/">Jämför bärappar</a></li>
+          <li><a href="/metod/">Metod &amp; källor</a></li>
+          <li><a href="/privacy/">Integritetspolicy</a></li>
+          <li><a href="mailto:{SUPPORT_EMAIL}">{SUPPORT_EMAIL}</a></li>
+          <li><a href="/llms.txt">llms.txt (AI-sammanfattning)</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <div class="footer-bottom-brand">
+        <span class="footer-medallions">
+          <a href="/" title="Naturradar"><img class="footer-medallion" src="/assets/brand/icon-naturradar.png" width="30" height="30" loading="lazy" alt="Naturradar"></a>
+          <a href="/{active_app['slug']}/" title="{esc(active_app['tab'])}"><img class="footer-medallion" src="{active_app['icon']}" width="30" height="30" loading="lazy" alt="{esc(active_app['tab'])}"></a>
+        </span>
+        <span>© {today_iso[:4]} Naturradar · Ät aldrig bär du inte med säkerhet kan identifiera. Vid förgiftning ring 112.</span>
+      </div>
+      <span>Senast uppdaterad: {today_iso}</span>
+    </div>
+  </div>
+</footer>"""
     return f"""
 <footer class="site-footer">
   <div class="wrap">
@@ -1855,6 +1941,8 @@ def footer_html(today_iso: str, sp_count: int, active_slug: str = "svamp") -> st
           <li><a href="/guider/">Guider om svamp &amp; ekologi</a></li>
           <li><a href="/ordlista/">Svampordlista</a></li>
           <li><a href="/lan/">Svamp per län (21 län)</a></li>
+          <li><a href="/bar/arter/">Alla 17 bärarter (Bärradar)</a></li>
+          <li><a href="/bar/korgar/">Bärkorgar per län</a></li>
           <li><a href="/forvaxling/">Förväxlingspar</a></li>
           <li><a href="/sasongskalender/">Säsongskalender (utskrift/PDF)</a></li>
           <li><a href="/faq/">Vanliga frågor (FAQ)</a></li>
@@ -1906,11 +1994,12 @@ def layout_html(*, title: str, desc: str, canonical: str, active_slug: str, body
         )
     og_img_tags = ""
     if media["hasOgImage"]:
+        _og_fn = "og-barradar.jpg?v=4" if (active_slug == "bar" and media.get("hasBarOgImage")) else "og-svampradar.jpg?v=4"
         og_img_tags = (
-            f'\n<meta property="og:image" content="{DOMAIN}/assets/brand/og-svampradar.jpg?v=4">'
+            f'\n<meta property="og:image" content="{DOMAIN}/assets/brand/{_og_fn}">'
             '\n<meta property="og:image:width" content="1200">'
             '\n<meta property="og:image:height" content="630">'
-            f'\n<meta name="twitter:image" content="{DOMAIN}/assets/brand/og-svampradar.jpg?v=4">'
+            f'\n<meta name="twitter:image" content="{DOMAIN}/assets/brand/{_og_fn}">'
         )
     reveal_js = """
 <script>
@@ -1938,7 +2027,7 @@ def layout_html(*, title: str, desc: str, canonical: str, active_slug: str, body
 <meta property="og:description" content="{esc(desc)}">
 <meta property="og:url" content="{esc(canonical)}">{og_img_tags}
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#112018">{smart_banner}
+<meta name="theme-color" content="{"#171B2E" if active_slug == "bar" else "#112018"}">{smart_banner}
 <style>{CSS}
 :root {{ --accent: {accent}; --accent-soft: {accent_soft}; }}
 {LIVE_ACTIVITY_CSS}
@@ -1985,6 +2074,15 @@ HABITAT_BGS = {
     "bjork":      ("hab-bjork-bland.jpg", "/assets/bg/bg-features.jpg"),
     "ang":        ("hab-ang-bryn.jpg",    "/assets/bg/bg-community.jpg"),
     "ved":        ("hab-ved-stubbe.jpg",  "/assets/bg/bg-watch.jpg"),
+}
+
+SVAMP_HABITAT_LABELS = {
+    "gran": ("Frisk granskog & barrskog", "Mossrik gran- och barrblandskog på frisk morän (SLU Skogskarta & NMD)."),
+    "tallhed": ("Torr tallhed & sandmark", "Gles tallskog, lavhed och sandig mark med god dränering (SLU & SGU)."),
+    "adellov": ("Ädellövskog & kalkmark", "Bok-, ek- och hassellundar på näringsrik eller kalkpåverkad jord (NMD & SGU)."),
+    "bjork": ("Björk- & blandskog", "Björk, asp och blandskog i övergångsmarker och fuktigare stråk (SLU & NMD)."),
+    "ang": ("Äng, hage & skogsbryn", "Öppna hagmarker, betesmark och solbelysta bryn (NMD & Lantmäteriet)."),
+    "ved": ("Död ved, stubbar & lågor", "Löv- och barrved, murkna stubbar och fallna stammar (SLU & NMD)."),
 }
 
 def species_habitat_key(sp) -> str:
@@ -2463,19 +2561,60 @@ LANDING_JS = """
 """
 
 
-def build_phone_mockup(media) -> str:
-    free_chips_spec = [
-        ("brunsopp", "Brunsopp", "Äldre tall- och granskog nära mossa och blåbärsris."),
-        ("blek-taggsvamp", "Blek taggsvamp", "Mossig barr- och blandskog på frisk, gärna kalkrik mark."),
-        ("sandsopp", "Sandsopp", "Sandig tallhed och gles tallskog med lavar."),
-        ("frostvaxing", "Frostvaxing", "Sen höst i mossig tallskog efter de första frostnätterna."),
-        ("stolt-fjallskivling", "Stolt fjällskivling", "Skogsbryn, gläntor och ljusa bryn intill löv- och blandskog."),
-    ]
-    free_ids = [s for s, _, _ in free_chips_spec]
-    icon_map = {slug: media["icons"].get(slug, "") for slug in free_ids}
+def build_phone_mockup(media, domain: str = "fungi") -> str:
+    is_berries = (domain == "berries")
+    if is_berries:
+        free_chips_spec = [
+            ("blabar", "Blåbär", "Frisk barrskog och blåbärsris över stora delar av landet."),
+            ("nypon", "Nypon", "Soliga skogsbryn, kuststränder och beteshagar."),
+            ("krakbar", "Kråkbär", "Torr tallhed, myrkanter och nordlig hedmark."),
+            ("lingon", "Lingon", "Gles tallskog, ljunghed och torrare barrskogsmark."),
+            ("hallon", "Hallon", "Soliga hyggen, skogsbryn och stenrösen."),
+        ]
+        free_ids = [s for s, _, _ in free_chips_spec]
+        icon_map = {slug: f"/assets/berries/pin-{slug}.png" for slug in free_ids}
+        total_sp = 17
+        hotspots_path = "/api/v1/berries/hotspots"
+        default_icon_key = "blabar"
+        all5_label = "Alla 5 bärarter"
+        app_label = "Bärradar"
+        sp_noun = "bärart"
+        cta_href_sheet = "#korgar"
+        cta_text_sheet = "Se korgar & bevaka lansering"
+        cta_href_lock = "#korgar"
+        cta_text_lock = "Se bärkorgar & priser"
+        rain_title = "Säsong & mognad (i appen)"
+        rain_body = "Följ mognadsfönster från söder till norr, torka och frost direkt i Bärradar på iPhone."
+        cap_body = "I webbdemon visas ett urval av 5 bärarter medan detaljzoom, sökzoner och alla 17 arter finns i Bärradar för iPhone & Apple Watch."
+        caption_html = 'Begränsad webbkarta med bärdata (SLU, NMD, SGU &amp; SMHI). <strong>Bärradar för iPhone</strong> ger 10 m skogszoom, offlinekartor &amp; alla 17 bärarter.'
+        lock_body = 'Webbkartan visar ett smakprov. I <strong>Bärradar för iPhone &amp; Apple Watch</strong> får du 10-meterszoner, offlinekarta, guldbär och alla 17 bärarter.'
+    else:
+        free_chips_spec = [
+            ("brunsopp", "Brunsopp", "Äldre tall- och granskog nära mossa och blåbärsris."),
+            ("blek-taggsvamp", "Blek taggsvamp", "Mossig barr- och blandskog på frisk, gärna kalkrik mark."),
+            ("sandsopp", "Sandsopp", "Sandig tallhed och gles tallskog med lavar."),
+            ("frostvaxing", "Frostvaxing", "Sen höst i mossig tallskog efter de första frostnätterna."),
+            ("stolt-fjallskivling", "Stolt fjällskivling", "Skogsbryn, gläntor och ljusa bryn intill löv- och blandskog."),
+        ]
+        free_ids = [s for s, _, _ in free_chips_spec]
+        icon_map = {slug: media["icons"].get(slug, "") for slug in free_ids}
+        total_sp = len(media.get("icons", {})) or 55
+        hotspots_path = "/api/v1/web-preview/hotspots"
+        default_icon_key = "brunsopp"
+        all5_label = "Alla 5 gratisarter"
+        app_label = "Svampradar"
+        sp_noun = "svampart"
+        cta_href_sheet = "/r/appstore?src=demo-sheet"
+        cta_text_sheet = "Testa 7 dagar gratis i appen"
+        cta_href_lock = "/r/appstore?src=demo-lock"
+        cta_text_lock = "Öppna 7 dagar gratis i appen"
+        rain_title = "SMHI Regnhistorik (i appen)"
+        rain_body = "Följ ackumulerat regn (14–42 dagar) och väderläge direkt i Svampradar på iPhone."
+        cap_body = "I webbdemon visas ett urval av 5 gratisarter medan de hetaste toppzonerna är reserverade för iPhone-appen. Ladda ner appen med 7 dagars gratisversion för full karta, skogs-GPS och alla 55 arter."
+        caption_html = 'Begränsad webbkarta i skogsregion (hälften av zonerna dolda i webbversionen). <strong>Gratisversionen av appen</strong> ger tydligare bild med 10 m skogszoom &amp; skogs-GPS — testa 7 dagar gratis.'
+        lock_body = 'Webbkartan visar ett smakprov. I <strong>Svampradar för iPhone &amp; Apple Watch</strong> får du alla dolda 10-meterszoner, offlinekarta och skogs-GPS – <strong>testa 7 dagar gratis</strong>.'
     bio_map = {slug: bio for slug, _, bio in free_chips_spec}
     label_map = {slug: lbl for slug, lbl, _ in free_chips_spec}
-    total_sp = len(media.get("icons", {})) or 55
 
     dock_html = (
         '<button type="button" class="nr-dock-btn is-active" data-sp="all5" '
@@ -2856,7 +2995,7 @@ def build_phone_mockup(media) -> str:
     const spParam = activeSpecies === 'all5' ? FREE_IDS.join(',') : activeSpecies;
     modeBtn.classList.add('is-loading');
     try {
-      const url = API + '/api/v1/web-preview/hotspots?species=' + encodeURIComponent(spParam)
+      const url = API + '__HOTSPOTS_PATH__?species=' + encodeURIComponent(spParam)
         + '&bbox=' + encodeURIComponent(bbox) + '&static=' + (staticOnly ? '1' : '0') + '&maxP=40';
       const res = await fetch(url);
       if (mySeq !== reqSeq || sessionExpired) return;
@@ -2911,13 +3050,13 @@ def build_phone_mockup(media) -> str:
   document.getElementById('nrCapPill').addEventListener('click', () => {
     openSheet(
       'Toppzoner låsta i webbdemon',
-      'I webbdemon visas ett urval av 5 gratisarter medan de hetaste toppzonerna är reserverade för iPhone-appen. Ladda ner appen med 7 dagars gratisversion för full karta, skogs-GPS och alla 55 arter.',
-      ICONS[activeSpecies] || ICONS['brunsopp'] || ''
+      __CAP_BODY_JSON__,
+      ICONS[activeSpecies] || ICONS['__DEFAULT_ICON__'] || ''
     );
   });
 
   document.getElementById('nrProZoom').addEventListener('click', () => openSheet('10 m skogszoom i appen', 'Webb-demon visar en begränsad regionvy. I iPhone-appen (7 dagars gratisversion) kan du zooma in till 10 m skogsbestånd med skogs-GPS.'));
-  document.getElementById('nrProRain').addEventListener('click', () => openSheet('SMHI Regnhistorik (i appen)', 'Följ ackumulerat regn (14–42 dagar) och väderläge direkt i Svampradar på iPhone.'));
+  document.getElementById('nrProRain').addEventListener('click', () => openSheet(__RAIN_TITLE_JSON__, __RAIN_BODY_JSON__));
   document.getElementById('nrProOffline').addEventListener('click', () => openSheet('Offlinekarta i flygplansläge', 'Spara din hemmaskog (5×5 km) direkt på iPhone så kartan och svampställena fungerar även i flygplansläge.'));
   document.getElementById('nrProGold').addEventListener('click', () => openSheet('Alla zoner & Guldglitter', 'Hälften av zonerna döljs i webbversionen. Testa 7 dagars gratisversion i iPhone-appen för full träffbild.'));
   document.getElementById('nrMoreSpecies').addEventListener('click', () => openSheet(
@@ -3026,11 +3165,11 @@ def build_phone_mockup(media) -> str:
   }
 })();
 </script>
-""".replace("__ICONS_JSON__", icons_json).replace("__BIO_JSON__", bio_json).replace("__LABELS_JSON__", labels_json).replace("__FREE_IDS_JSON__", free_ids_json).replace("__TOTAL_SP__", str(total_sp))
+""".replace("__ICONS_JSON__", icons_json).replace("__BIO_JSON__", bio_json).replace("__LABELS_JSON__", labels_json).replace("__FREE_IDS_JSON__", free_ids_json).replace("__TOTAL_SP__", str(total_sp)).replace("__HOTSPOTS_PATH__", hotspots_path).replace("__DEFAULT_ICON__", default_icon_key).replace("__CAP_BODY_JSON__", json.dumps(cap_body, ensure_ascii=False)).replace("__RAIN_TITLE_JSON__", json.dumps(rain_title, ensure_ascii=False)).replace("__RAIN_BODY_JSON__", json.dumps(rain_body, ensure_ascii=False))
 
     return f"""<div class="phone-col">
   {demo_css}
-  <div class="phone-frame" aria-label="Interaktiv demo av Svampradar i iPhone">
+  <div class="phone-frame" aria-label="Interaktiv demo av {app_label} i iPhone">
     <div class="phone-screen" style="padding:0;">
       <div id="ph-live-demo" class="nr-demo-wrap">
         <div class="nr-top-edge" aria-hidden="true"></div>
@@ -3047,7 +3186,7 @@ def build_phone_mockup(media) -> str:
           </button>
         </div>
         <div class="nr-rail" aria-label="Kartlager och appfunktioner">
-          <button type="button" id="nrProRain" class="nr-rail-btn is-pro" title="SMHI Regnhistorik (i appen)" aria-label="SMHI Regnhistorik">
+          <button type="button" id="nrProRain" class="nr-rail-btn is-pro" title="{esc(rain_title)}" aria-label="{esc(rain_title)}">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 14a4 4 0 0 0-.6-7.95A5.5 5.5 0 0 0 6.7 7.6 3.5 3.5 0 0 0 7.5 14H18z"/><path d="M9 17.5l-1 2.5M13 17.5l-1 2.5M17 17.5l-1 2.5"/></svg>
           </button>
           <button type="button" id="nrProZoom" class="nr-rail-btn is-pro" title="10 m skogszoom (i appen)" aria-label="Detaljzoom i appen">
@@ -3061,23 +3200,23 @@ def build_phone_mockup(media) -> str:
           </button>
         </div>
         <div class="nr-bottom">
-          <div id="nrActiveSp" class="nr-active-sp">Alla 5 gratisarter</div>
-          <div class="nr-dock" aria-label="Välj svampart">{dock_html}</div>
+          <div id="nrActiveSp" class="nr-active-sp">{esc(all5_label)}</div>
+          <div class="nr-dock" aria-label="Välj {sp_noun}">{dock_html}</div>
         </div>
         <div id="nrDemoSheet" class="nr-sheet" role="dialog" aria-modal="true">
           <div class="nr-sheet-card">
             <img id="nrSheetIcon" class="nr-sheet-icon" src="" alt="">
-            <h4 id="nrSheetTitle">Lås upp i Svampradar</h4>
+            <h4 id="nrSheetTitle">Lås upp i {app_label}</h4>
             <p id="nrSheetBody"></p>
-            <a class="nr-sheet-cta" href="/r/appstore?src=demo-sheet">Testa 7 dagar gratis i appen</a>
+            <a class="nr-sheet-cta" href="{cta_href_sheet}">{esc(cta_text_sheet)}</a>
             <button type="button" id="nrSheetClose" class="nr-sheet-close">Fortsätt testa</button>
           </div>
         </div>
         <div id="nrLockGate" class="nr-lock-gate" role="dialog" aria-modal="true">
           <div class="nr-lock-card">
             <h4>Redo för hela skogen i fickan?</h4>
-            <p>Webbkartan visar ett smakprov. I <strong>Svampradar för iPhone &amp; Apple Watch</strong> får du alla dolda 10-meterszoner, offlinekarta och skogs-GPS – <strong>testa 7 dagar gratis</strong>.</p>
-            <a class="nr-sheet-cta" href="/r/appstore?src=demo-lock">Öppna 7 dagar gratis i appen</a>
+            <p>{lock_body}</p>
+            <a class="nr-sheet-cta" href="{cta_href_lock}">{esc(cta_text_lock)}</a>
             <button type="button" id="nrLockRefresh" class="nr-lock-refresh">Fortsätt i webbkartan</button>
           </div>
         </div>
@@ -3085,7 +3224,7 @@ def build_phone_mockup(media) -> str:
     </div>
   </div>
   <div id="nrLocTabs" class="nr-loc-tabs" aria-label="Hoppa till skogsregion i Sverige"></div>
-  <div class="nr-demo-caption">Begränsad webbkarta i skogsregion (hälften av zonerna dolda i webbversionen). <strong>Gratisversionen av appen</strong> ger tydligare bild med 10 m skogszoom &amp; skogs-GPS — testa 7 dagar gratis.</div>
+  <div class="nr-demo-caption">{caption_html}</div>
   {demo_js}
 </div>"""
 
@@ -4666,7 +4805,7 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media, pac
   </div>
 </section>
 
-<section class="sec" id="apple-watch" aria-labelledby="apple-watch-heading">
+<section class="sec sec-organic-bg" id="apple-watch" aria-labelledby="apple-watch-heading" style="--sec-bg:url('/assets/bg/bg-watch-svamp.jpg')">
   <div class="wrap">
     <div class="grid-2" style="align-items:center;gap:32px;">
       <div class="reveal">
@@ -4681,9 +4820,67 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media, pac
         </ul>
         <p style="color:var(--muted);font-size:0.86rem;margin:14px 0 0;">Kräver Apple Watch med inbyggd kompass (Series 5 eller senare, SE samt Ultra).</p>
       </div>
-      <figure class="reveal" style="margin:0;">
-        <img src="{media['screens'].get('watch-close', '/assets/screens/watch-close.webp')}" alt="Svampradar på Apple Watch i svensk mossig skog med riktning och 12 meter till kantarellbiotop" loading="lazy" decoding="async" style="width:100%;height:auto;display:block;border-radius:18px;border:1px solid rgba(255,255,255,.12);box-shadow:0 20px 44px rgba(0,0,0,.42);">
-      </figure>
+      {build_watch_mockup(domain="fungi", icon_src="/assets/icons/pin-kantarell.png", label="Kantarell", dist="12 m", dir_text="NO · 38°", deg=38, prefix="svamp")}
+
+<script>
+(() => {{
+  const svampWatchSamples = [
+    {{ label: "Kantarell",           dist: "12 m", dir: "NO · 38°",   deg: 38,  icon: "/assets/icons/pin-kantarell.png" }},
+    {{ label: "Karljohan",           dist: "28 m", dir: "NV · 312°",  deg: 312, icon: "/assets/icons/pin-karljohan.png" }},
+    {{ label: "Trattkantarell",      dist: "19 m", dir: "OSO · 115°", deg: 115, icon: "/assets/icons/pin-trattkantarell.png" }},
+    {{ label: "Svart trumpetsvamp",  dist: "34 m", dir: "NNO · 22°",  deg: 22,  icon: "/assets/icons/pin-svart-trumpetsvamp.png" }},
+    {{ label: "Stolt fjällskivling", dist: "41 m", dir: "VSV · 246°", deg: 246, icon: "/assets/icons/pin-stolt-fjallskivling.png" }}
+  ];
+  let wIdx = 0;
+  setInterval(() => {{
+    const ring = document.getElementById("svampWatchRing");
+    const img  = document.getElementById("svampWatchIcon");
+    const sp   = document.getElementById("svampWatchSp");
+    const dist = document.getElementById("svampWatchDist");
+    const dir  = document.getElementById("svampWatchDir");
+    if (!ring || !img || !sp || !dist || !dir) return;
+    wIdx = (wIdx + 1) % svampWatchSamples.length;
+    const it = svampWatchSamples[wIdx];
+    img.src = it.icon;
+    img.alt = it.label + " ikon";
+    img.style.transform = `rotate(-${{it.deg}}deg)`;
+    sp.textContent = it.label;
+    dist.textContent = it.dist;
+    dir.textContent = it.dir;
+    ring.style.transform = `rotate(${{it.deg}}deg)`;
+  }}, 2600);
+}})();
+</script>
+
+<script>
+(() => {{
+  const samples = [
+    {{ label: "Kantarell",           dist: "12 m", dir: "NO · 38°",   deg: 38,  icon: "/assets/icons/pin-kantarell.png" }},
+    {{ label: "Karljohan",           dist: "28 m", dir: "NV · 312°",  deg: 312, icon: "/assets/icons/pin-karljohan.png" }},
+    {{ label: "Trattkantarell",      dist: "19 m", dir: "OSO · 115°", deg: 115, icon: "/assets/icons/pin-trattkantarell.png" }},
+    {{ label: "Svart trumpetsvamp",  dist: "34 m", dir: "NNO · 22°",  deg: 22,  icon: "/assets/icons/pin-svart-trumpetsvamp.png" }},
+    {{ label: "Stolt fjällskivling", dist: "41 m", dir: "VSV · 246°", deg: 246, icon: "/assets/icons/pin-stolt-fjallskivling.png" }}
+  ];
+  let idx = 0;
+  setInterval(() => {{
+    const ring = document.getElementById("svampWatchRing");
+    const img  = document.getElementById("svampWatchIcon");
+    const sp   = document.getElementById("svampWatchSp");
+    const dist = document.getElementById("svampWatchDist");
+    const dir  = document.getElementById("svampWatchDir");
+    if (!ring || !img || !sp || !dist || !dir) return;
+    idx = (idx + 1) % samples.length;
+    const it = samples[idx];
+    img.src = it.icon;
+    img.alt = it.label + " ikon";
+    img.style.transform = `rotate(-${{it.deg}}deg)`;
+    sp.textContent = it.label;
+    dist.textContent = it.dist;
+    dir.textContent = it.dir;
+    ring.style.transform = `rotate(${{it.deg}}deg)`;
+  }}, 2800);
+}})();
+</script>
     </div>
   </div>
 </section>
@@ -5553,7 +5750,14 @@ def build_species_page(sp, all_species, today_iso: str, media):
         {build_species_synonyms_html(sp)}
 
         <div class="card" style="margin-bottom:16px;">
-          <h2>Var växer {esc(disp_lower)}?</h2>
+          <span class="card-kicker">Biotop &amp; geodata</span>
+          <h2 style="margin:6px 0 10px;">Var växer {esc(disp_lower)}?</h2>
+          <figure style="margin:0 0 12px;border-radius:14px;overflow:hidden;border:1px solid rgba(230,184,92,0.28);">
+            <img src="{esc(card_bg)}" alt="Typisk svensk växtmiljö för {esc(disp_lower)}: {esc(SVAMP_HABITAT_LABELS.get(species_habitat_key(sp), ('Skogsbiotop', ''))[0])}" loading="lazy" decoding="async" style="width:100%;height:190px;object-fit:cover;object-position:center 65%;display:block;">
+            <figcaption style="padding:8px 12px;background:rgba(15,26,20,0.88);font-size:0.82rem;line-height:1.45;color:var(--muted);">
+              <strong style="color:#F7DA96;">Typbiotop – {esc(SVAMP_HABITAT_LABELS.get(species_habitat_key(sp), ('Skogsbiotop', ''))[0])}:</strong> {esc(SVAMP_HABITAT_LABELS.get(species_habitat_key(sp), ('', sp['habitatSummary']))[1])}
+            </figcaption>
+          </figure>
           <p style="margin:0 0 10px;"><strong>Växtmiljö:</strong> {esc(sp['habitatSummary'])}</p>
           {build_species_ecology_table(sp)}
           {build_species_county_html(sp)}
@@ -5766,13 +5970,46 @@ def build_coming_soon_page(app, today_iso: str, media, sp_count: int):
   <div class="hero-scrim" aria-hidden="true"></div>
   <div class="wrap" style="max-width:780px;position:relative;z-index:2;">
     <img class="family-hero-logo" src="{app['logo']}" width="128" height="128" alt="{esc(app['tab'])} logotyp">
-    <div class="eyebrow">Naturradar-familjen · Kommer snart</div>
+    <div class="eyebrow">Naturradar-familjen · {"Näst på tur" if app["slug"] == "blommor" else "Planerad app"}</div>
     <h1>{esc(app['name'])} – {esc(app['tagline'])}</h1>
     <p class="hero-lead">{esc(app['desc'])}</p>
-    <div class="cta-row">
-      <a class="btn btn-primary" href="{mailto}">Bevaka lansering via e-post</a>
-      <a class="btn btn-ghost" href="/svamp/">Testa Svampradar redan nu</a>
+    <p style="margin:10px 0 0;font-size:0.92rem;color:rgba(255,253,248,0.88);line-height:1.5;">
+      {"<strong>Status: Näst på tur</strong> – Blomradar står näst i tur efter <a href='/bar/' style='color:#FFFDF8;text-decoration:underline;'>Bärradar</a> (under utveckling), medan <a href='https://apps.apple.com/se/app/svampradar/id6843344740' target='_blank' rel='noopener' style='color:#FFFDF8;text-decoration:underline;'>Svampradar nu är släppt på App Store</a>." if app["slug"] == "blommor" else "<strong>Status: Planerad</strong> – följer efter <a href='/bar/' style='color:#FFFDF8;text-decoration:underline;'>Bärradar</a> (under utveckling) och <a href='/blommor/' style='color:#FFFDF8;text-decoration:underline;'>Blomradar</a> (näst på tur)."}
+    </p>
+    <form id="appFollowForm" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:18px;max-width:560px;">
+      <input type="email" id="appFollowEmail" required placeholder="din@epost.se" aria-label="Din e-postadress" style="flex:1 1 230px;padding:12px 14px;border-radius:10px;border:1px solid rgba(255,253,248,0.28);background:rgba(12,18,24,0.62);color:#FFFDF8;font-size:0.98rem;">
+      <button type="submit" class="btn btn-primary">Bevaka {esc(app['name'])}</button>
+    </form>
+    <p id="appFollowStatus" role="status" aria-live="polite" style="margin:10px 0 0;font-size:0.92rem;color:#FFFDF8;min-height:1.2em;"></p>
+    <div class="cta-row" style="margin-top:12px;">
+      <a class="btn btn-ghost" href="https://apps.apple.com/se/app/svampradar/id6843344740" target="_blank" rel="noopener">Hämta Svampradar på App Store</a>
+      <a class="btn btn-ghost" href="/bar/">Utforska Bärradar (under utveckling)</a>
     </div>
+    <script>
+    (() => {{
+      const f = document.getElementById("appFollowForm");
+      const inp = document.getElementById("appFollowEmail");
+      const st = document.getElementById("appFollowStatus");
+      if (!f || !inp) return;
+      f.addEventListener("submit", (ev) => {{
+        ev.preventDefault();
+        const email = inp.value.trim();
+        if (!email) return;
+        if (st) st.textContent = "Sparar bevakning…";
+        fetch("https://api.naturradar.se/api/v1/app-subscribe", {{
+          method: "POST",
+          headers: {{ "content-type": "application/json" }},
+          body: JSON.stringify({{ app: "{app['slug']}", email }})
+        }}).then(r => {{
+          if (!r.ok) throw new Error("status " + r.status);
+          if (st) st.textContent = "Nästan klart! Vi har skickat ett bekräftelsemejl till " + email + " – klicka på knappen i mejlet för att aktivera bevakningen.";
+          inp.value = "";
+        }}).catch(() => {{
+          if (st) st.innerHTML = 'Aktivera direkt via mejl: <a href="{mailto}" style="color:#FFFDF8;text-decoration:underline;">Skicka bevakningsmejl →</a>';
+        }});
+      }});
+    }})();
+    </script>
   </div>
 </section>
 <section class="sec">
@@ -5816,6 +6053,2650 @@ def build_coming_soon_page(app, today_iso: str, media, sp_count: int):
         sp_count=sp_count,
         json_ld=json_ld,
     )
+
+
+BARRADAR_BERRIES = [
+    {
+        "slug": "blabar", "name": "Blåbär", "latin": "Vaccinium myrtillus",
+        "family": "Ljungväxter (Ericaceae)", "growthForm": "Flerårigt, lövfällande grönkvistigt dvärgris (15–45 cm)",
+        "synonymsSv": ["Skogsblåbär", "Slinnon", "Blåbärsris"],
+        "basket": "Gratis startkorg", "basketId": "gratis", "free": True, "price": "0 kr (Gratis)",
+        "start": 7, "end": 9, "season": "Juli–sept", "zone": "Hela Sverige", "regionTag": "all",
+        "habitat": "Frisk barrskog & blåbärsris", "frost": "Skadas av hård frost", "frostKey": "skadas",
+        "soilAndPh": "Måttligt sur morän och podsoljord (pH 4,0–5,5) med välutvecklat råhumustäcke och husmossa/väggmossa.",
+        "moistureLight": "Frisk till fuktig skogsmark i vandrande halvskugga (40–70 % krontäckning); torkar lätt ut på öppna sydhyggen.",
+        "gdd": "Mognar från ca 550–700 värmesumma (juli i söder, augusti i norr)",
+        "safety": "Ätligt · Låg förväxlingsrisk", "cookRequired": False,
+        "features": "Lågt, grönkvistigt ris med skarpkantiga grenar, tunna sågade blad och mörkblå, ofta blådaggiga bär med djupt blåröd saft som färgar fingrar och tunga.",
+        "lookalike": "Odon (ätligt men rundare, gråbruna vedartade grenar och ljust grönvitt fruktkött som inte färgar) samt giftigt ormbär (ett enda bär mitt över fyra korsställda blad på örtstjälk) och trolldruva (blanksvarta bär i klase på hög lundört).",
+        "tip": "Sök i äldre, halvskuggig granskog och barrblandskog där marken är frisk men inte stående blöt – under torra somrar håller nordsluttningar och svackor betydligt större och saftigare bär.",
+        "ecologyDeep": "Blåbär täcker omkring sjutton procent av Sveriges skogsmarksareal och är basen i den nordiska blåbärsgranskogen. I Bärradars R3-modell premieras medelålders till äldre gran- och blandskog i SLU Skogskarta på frisk morän (NMD och SGU), medan nyavverkade kalhyggen från Skogsstyrelsen nedviktas eftersom exponeringen ofta bränner riset första åren.",
+        "ripeningDeep": "Blomningen sker i maj–juni med humlor som viktigaste pollinatörer. En hård frostnatt under blomningen eller långvarig försommartorka kan slå ut kartbildningen lokalt, medan jämn juni- och julifukt följt av 550–700 GDD5 ger tunga bär från början av juli i Götaland till mitten av augusti i inre Norrland.",
+        "culinaryPrep": "Äts färska, fryses hela utan socker eller kokas till sylt, paj och saft. Rensa bort blad och barr torrt före infrysning så behåller bären sitt skyddande vaxskikt.",
+    },
+    {
+        "slug": "nypon", "name": "Nypon", "latin": "Rosa canina m.fl.",
+        "family": "Rosväxter (Rosaceae)", "growthForm": "Flerårig, taggig lövfällande buske (1,5–3,5 m)",
+        "synonymsSv": ["Stenros", "Vildros", "Hundros", "Törnros"],
+        "basket": "Gratis startkorg", "basketId": "gratis", "free": True, "price": "0 kr (Gratis)",
+        "start": 8, "end": 10, "season": "Aug–okt", "zone": "Södra & mellersta Sverige + kust", "regionTag": "coast",
+        "habitat": "Soliga skogsbryn, kuststränder & beteshagar", "frost": "Tål frost väl (mjuknar efter frost)", "frostKey": "tål",
+        "soilAndPh": "Väldränerad, gärna stenig eller kalkpåverkad morän-, grus- och lerjord i öppna kultur- och kustmiljöer.",
+        "moistureLight": "Kräver fullt solljus för rik blomning och fruktsättning; tål vind och sommartorka mycket väl.",
+        "gdd": "Mognar från ca 850–1050 värmesumma (augusti–oktober)",
+        "safety": "Ätligt · Ta bort kärnor & småhår", "cookRequired": False,
+        "features": "Bågböjda grenar med bakåtböjda klotaggar, parbladiga sågade blad och klarröda till orangeröda, ovala eller runda skenfrukter fyllda med håriga nötter.",
+        "lookalike": "Alla vilda svenska rosor (stenros, hartsros, daggros och vresros längs kusten) har ätliga nypon. Undvik däremot röda bär på tagglösa buskar som tibast, skogstry och druvfläder samt hagtorn som har trubbiga grentornar och flikiga blad.",
+        "tip": "Plocka när skalet är djuprött men fortfarande spänstigt för torkning, eller vänta in första nattfrosten i oktober när fruktköttet mjuknar och sötman stiger inför nyponsoppa och marmelad.",
+        "ecologyDeep": "Vildrosor är utpräglade kant- och ljusarter som trivs längs stengärdsgårdar, naturbetesmarker, vägslänter och kustnära strandvallar. I Bärradar kombineras öppna gräs- och buskmarker ur NMD med kust- och brynbuffertar samt SGU-jordarter för att ringa in solbelysta lägen.",
+        "ripeningDeep": "Rosorna blommar runt midsommar och juli, och skenfrukterna bygger upp höga halter av C-vitamin och karotenoider under sensommaren vid 850–1050 GDD5. Nyponen sitter kvar långt efter lövfällningen och klarar flera minusgrader utan att tappa arom.",
+        "culinaryPrep": "Dela nyponen och skrapa ur de håriga kärnorna (kliande ”klihår”), eller koka hela rensade nypon mjuka och passera genom finmaskig sil till slät nyponpuré.",
+    },
+    {
+        "slug": "krakbar", "name": "Kråkbär", "latin": "Empetrum nigrum",
+        "family": "Ljungväxter (Ericaceae)", "growthForm": "Vintergrönt, tätt mattbildande dvärgris (10–25 cm)",
+        "synonymsSv": ["Nordkråkbär", "Kråkris", "Loppbär"],
+        "basket": "Gratis startkorg", "basketId": "gratis", "free": True, "price": "0 kr (Gratis)",
+        "start": 7, "end": 9, "season": "Juli–sept", "zone": "Hela Sverige (särskilt norr & hed)", "regionTag": "north",
+        "habitat": "Torr tallhed, myrkanter & fjällhed", "frost": "Tål frost väl (sitter kvar under snön)", "frostKey": "tål",
+        "soilAndPh": "Näringsfattig, sur sand-, grus-, torv- och hällmark (pH 3,5–5,0) från kustklippor upp på kalfjället.",
+        "moistureLight": "Trivs i fullt ljus på vindpinade hedar, myrtuvor och glesa tallskogar; tål både torka och kyla.",
+        "gdd": "Mognar från ca 450–650 värmesumma (juli–september)",
+        "safety": "Ätligt · Låg förväxlingsrisk", "cookRequired": False,
+        "features": "Krypande, tätt förgrenat ris med korta, barrlika vintergröna blad med vit strimma på undersidan och ärtstora, blanksvarta saftiga stenfrukter.",
+        "lookalike": "Mjölon har bredare spatellika blad och röda mjöliga bär. Giftigt ormbär och trolldruva växer aldrig på barrlikt vedartat ris utan på mjuka örtstjälkar.",
+        "tip": "I Norrland och fjällkedjan dominerar underarten nordkråkbär (Empetrum nigrum ssp. hermaphroditum) som sätter betydligt större och mer smakrika bär än sydsvenska kråkbär – utmärkta till kallpressad saft, gelé eller blandade med blåbär.",
+        "ecologyDeep": "Kråkbär är en nyckelart på nordsvenska tallhedar, mossetuvor och subalpina rishedar men finns även på magra kusthedar i Halland, Bohuslän och längs Östersjökusten. R3-modellen identifierar gles tallskog, hällmarkskog, kalfjällshed och torrare myrkanter via NMD och höjddata.",
+        "ripeningDeep": "Tack vare mycket tidig blomning direkt efter snösmältningen mognar kråkbär redan vid 450–650 GDD5. Bären klarar hårda höstfroster och kan till och med plockas fram under vårsnön i april–maj med bibehållen saftighet.",
+        "culinaryPrep": "Rika på antocyaniner och frisk syra. Koka med lite citron och socker till djuplila saft eller blanda 50/50 med blåbär och hallon i sylt.",
+    },
+    {
+        "slug": "lingon", "name": "Lingon", "latin": "Vaccinium vitis-idaea",
+        "family": "Ljungväxter (Ericaceae)", "growthForm": "Flerårigt, vintergrönt dvärgris med läderartade blad (10–30 cm)",
+        "synonymsSv": ["Kröson", "Tysling", "Linnbär", "Rödbär"],
+        "basket": "Skogens klassiker", "basketId": "klassiker", "free": False, "price": "39 kr · korg 79 kr",
+        "start": 8, "end": 10, "season": "Aug–okt", "zone": "Hela Sverige", "regionTag": "all",
+        "habitat": "Torr tallhed, ljunghed & gles barrskog", "frost": "Tål frost väl", "frostKey": "tål",
+        "soilAndPh": "Torr till frisk, mager sand-, grus- och moränmark (pH 3,8–5,2), ofta tillsammans med renlav, ljung och tall.",
+        "moistureLight": "Behöver mer solljus än blåbär för rik fruktsättning; ger störst klasar i gles tallskog, äldre hyggen och kraftledningsgator.",
+        "gdd": "Mognar från ca 750–950 värmesumma (mitten av aug–okt)",
+        "safety": "Ätligt · Låg förväxlingsrisk", "cookRequired": False,
+        "features": "Vintergrönt ris med ovala, blanka läderartade blad som har tydliga mörkbruna körtelprickar på den ljusa undersidan, samt toppställda klasar av klarröda, syrliga bär.",
+        "lookalike": "Mjölon (Arctostaphylos uva-ursi, ofarligt men torrt och mjöligt) saknar helt de bruna prickarna på bladundersidan och har ett finmaskigt ådernät. Giftig liljekonvalj har röda bär på kal örtstjälk mellan två stora breda blad – aldrig på vedartat ris.",
+        "tip": "Satsa på 4–12 år gamla tallföryngringar, sandiga åsar och ljusa hällmarkstallskogar från slutet av augusti. Plocka först när bären är helt genomröda ända in mot skaftet så undviker du sträv eftersmak.",
+        "ecologyDeep": "Lingon är vid sidan av blåbär Sveriges viktigaste skogsbär. Medan blåbär viker på öppna hyggen svarar lingonets tjocka vintergröna blad ofta med kraftig blomning när ljustillgången ökar 3–10 år efter gallring eller slutavverkning. Bärradars modell kombinerar tallandel ur SLU Skogskarta, sandig/grusig jordart ur SGU och krontäckning ur NMD.",
+        "ripeningDeep": "Blommar sent i juni, vilket gör lingon mindre utsatt för vårfrost än blåbär och hjortron. Skörden startar normalt vid 750–950 GDD5 i slutet av augusti och sträcker sig genom hela september och oktober.",
+        "culinaryPrep": "Innehåller naturlig bensoesyra som ger lång hållbarhet i rårörda lingon, lingonsylt, dricka och infrysning utan tillsatser.",
+    },
+    {
+        "slug": "hallon", "name": "Hallon", "latin": "Rubus idaeus",
+        "family": "Rosväxter (Rosaceae)", "growthForm": "Flerårig halvbuske med tvååriga vedartade skott (0,8–1,8 m)",
+        "synonymsSv": ["Vildhallon", "Skogshallon", "Brännhallon"],
+        "basket": "Skogens klassiker", "basketId": "klassiker", "free": False, "price": "39 kr · korg 79 kr",
+        "start": 7, "end": 8, "season": "Juli–aug", "zone": "Hela Sverige upp till fjällnära skog", "regionTag": "all",
+        "habitat": "Soliga hyggen, skogsbryn & stenrösen", "frost": "Skadas av frost", "frostKey": "skadas",
+        "soilAndPh": "Kväverik, lucker och frisk skogsmark, rasbranter, bäckdalar och hyggen där markomrörning frigjort näring.",
+        "moistureLight": "Fullt solljus i vindskyddade lägen med god markfukt under juli ger störst och sötast frukter.",
+        "gdd": "Mognar från ca 600–750 värmesumma (juli–augusti)",
+        "safety": "Ätligt · Mycket säker", "cookRequired": False,
+        "features": "Upprätta skott med fina borsttaggar, parbladiga blad som är karakteristiskt silvervita och filtade på undersidan, samt sammetsröda sammansatta bär som släpper ihåliga som en fingerborg från det vita fruktfästet.",
+        "lookalike": "Stenbär och åkerbär är låga örter med färre delfrukter; björnbär och blåhallon är mörka och behåller fruktfästet inuti bäret. Ingen giftig växt i Sverige har hallonets ihåliga sammansatta bär.",
+        "tip": "Fokusera på 3–8 år gamla avverkningar på bördig granmark och soliga skogsbilvägskanter. Där skogsbrukets hyggen pausar mykorrhizasvampen levererar de tvärtom toppår för vildhallon.",
+        "ecologyDeep": "Hallonfrön kan ligga vilande i skogens fröbank i decennier tills en stormfällning eller avverkning släpper ner ljus och frigör nitrat i marken. I Bärradar korsas Skogsstyrelsens daterade avverkningsytor (3–9 år gamla) med bördig mark i NMD och SLU Skogskarta.",
+        "ripeningDeep": "Blommar på fjolårsskotten i juni och mognar ojämnt på samma buske från 600–750 GDD5 under juli och augusti, så samma hallonbränna kan plockas flera gånger med en veckas mellanrum.",
+        "culinaryPrep": "Känsliga för tryck – plocka i grunda kärl och frys in eller koka sylt samma dag. Vildhallon har betydligt mer koncentrerad arom än odlade trädgårdshallon.",
+    },
+    {
+        "slug": "smultron", "name": "Smultron", "latin": "Fragaria vesca",
+        "family": "Rosväxter (Rosaceae)", "growthForm": "Flerårig låg ört med långa ovanjordiska utlöpare (5–20 cm)",
+        "synonymsSv": ["Skogssmultron", " Rödsmultron", "Marksmultron"],
+        "basket": "Skogens klassiker", "basketId": "klassiker", "free": False, "price": "39 kr · korg 79 kr",
+        "start": 6, "end": 7, "season": "Juni–juli", "zone": "Södra & mellersta Sverige + kust/dalgångar", "regionTag": "south",
+        "habitat": "Soliga gläntor, skogsbryn & dikeskanter", "frost": "Skadas av vårfrost i blom", "frostKey": "skadas",
+        "soilAndPh": "Frisk till måttligt torr, gärna mineralrik eller kalkpåverkad mull- och moränjord längs stigar, hagar och bryn.",
+        "moistureLight": "Sydexponerade, varma och solöppna slänter och gläntor där grässvålen inte är för tät.",
+        "gdd": "Mognar tidigt från ca 380–520 värmesumma (juni–juli)",
+        "safety": "Ätligt · Mycket säker", "cookRequired": False,
+        "features": "Rosettställda trefingrade, grovt sågade blad, vita femtaliga blommor och små hängande klarröda skenfrukter med intensiv doft och utstående små nötter på ytan.",
+        "lookalike": "Backsmultron (Fragaria viridis, ätligt men fruktfodret sluter runt basen och det knäpper när det plockas) samt förvildat indiskt skensmultron (Potentilla indica, ofarligt men smaklöst, har gula blommor och uppåtriktade bär). Inga giftiga förväxlingsarter.",
+        "tip": "Sök längs sydvända grusvägsslänter, kraftledningsgator, kalkhällar och betade hagmarksbryn redan runt midsommar – smultron är först ut i den svenska bärsäsongen.",
+        "ecologyDeep": "Smultron gynnas av måttlig markstörning, betesdrift och kalk- eller basrik berggrund. Bärradars modell viktar upp öppna bryn, gräsmarker på mineraljord, unga föryngringsytor och sydlägen i NMD och SGU.",
+        "ripeningDeep": "Som vårblommande fältskiktsört når smultron mognad redan vid 380–520 GDD5 – ofta i slutet av juni i Götaland och Svealand samt under juli längs Norrlandskusten och i älvdalarna.",
+        "culinaryPrep": "Avnjuts bäst färska direkt på strå, med mjölk eller styckfrysta till sommarens desserter eftersom upphettning dämpar de flyktiga aromämnena.",
+    },
+    {
+        "slug": "bjornbar", "name": "Björnbär", "latin": "Rubus fruticosus",
+        "family": "Rosväxter (Rosaceae)", "growthForm": "Flerårig, kraftigt taggig buske med bågböjda rankor (1–3 m)",
+        "synonymsSv": ["Svarthallon", "Björnhallon", "Kustbjörnbär"],
+        "basket": "Kust & södra snår", "basketId": "bryn", "free": False, "price": "39 kr · korg 89 kr",
+        "start": 8, "end": 10, "season": "Aug–okt", "zone": "Södra Sverige & milda kuster", "regionTag": "south",
+        "habitat": "Milda kustbryn, stengärdsgårdar & snår", "frost": "Skadas av frost", "frostKey": "skadas",
+        "soilAndPh": "Varm, väldränerad morän-, grus- och kustjord längs klippor, vägbankar, bryn och stenmurar.",
+        "moistureLight": "Full sol i varma, vindskyddade syd- och västlägen; kräver milda vintrar för att fjolårsrankorna inte ska frysa tillbaka.",
+        "gdd": "Kräver hög värmesumma, ca 900–1150 värmesumma (aug–okt)",
+        "safety": "Ätligt · Mycket säker", "cookRequired": False,
+        "features": "Kantiga, bågböjda rankor med kraftiga taggar, 3–5-fingrade blad och blanksvarta sammansatta stenfrukter där den vita blomaxeln följer med inuti bäret vid plockning.",
+        "lookalike": "Blåhallon (Rubus caesius, också ätligt men har tunna krypande rankor, färre och större delfrukter samt en tydligt matt, blådaggig hinna). Inga giftiga svenska bär har björnbärets sammansatta fruktform.",
+        "tip": "De rikaste vilda snåren finns i Skåne, Blekinge, Halland, Bohuslän, Öland, Gotland och längs Östkusten upp mot Roslagen. Plocka först när bären skiftat från rött och hårt svart till fjädrande mjuka och glansiga.",
+        "ecologyDeep": "Björnbär (ett komplex av närstående krypbjörnbär och äkta björnbär) begränsas i Sverige tydligt av vinterklimat och vegetationsperiodens längd. R3-modellen kombinerar klimatzon, kustnärhet och öppna brynmiljöer ur NMD.",
+        "ripeningDeep": "Blommar i juli och kräver en lång, varm sensommar på 900–1150 GDD5 för att utveckla full sötma. Skörden pågår ofta från mitten av augusti ända tills första hårda höstfrosten i oktober.",
+        "culinaryPrep": "Utsökta färska, i marmelad med hög naturlig pektinhalt i halv- till fullmogna bär, eller frysta till paj och saft.",
+    },
+    {
+        "slug": "blahallon", "name": "Blåhallon", "latin": "Rubus caesius",
+        "family": "Rosväxter (Rosaceae)", "growthForm": "Flerårig halvbuske med blådaggiga, krypande rankor (0,3–1 m)",
+        "synonymsSv": ["Salmbär", "Åkerbjörnbär", "Daggbjörnbär"],
+        "basket": "Kust & södra snår", "basketId": "bryn", "free": False, "price": "39 kr · korg 89 kr",
+        "start": 8, "end": 9, "season": "Aug–sept", "zone": "Södra & östra Sverige (kalkrik mark)", "regionTag": "south",
+        "habitat": "Kalkrik strand-, lund- & brynmark", "frost": "Skadas av frost", "frostKey": "skadas",
+        "soilAndPh": "Kalkrik eller näringsrik grus-, klapper-, ler- och mulljord (pH 6,0–7,8), särskilt på Gotland, Öland, i Skåne och Mälardalen.",
+        "moistureLight": "Soliga till halvskuggiga strandvallar, vägkanter, kalkbrott, lundbryn och steniga åkerholmar.",
+        "gdd": "Mognar från ca 820–1000 värmesumma (augusti–september)",
+        "safety": "Ätligt · Mycket säker", "cookRequired": False,
+        "features": "Låga, vaxblå rankor med mjuka borsttaggar, trefingrade blad (liknar smultron/björnbär) och bär sammansatta av relativt få, stora delfrukter täckta av en matt himmelsblå vaxdagg.",
+        "lookalike": "Björnbär (blanksvart utan blå vaxdagg och med betydligt grövre, vassare taggar) samt stenbär (klarrött). Helt fritt från giftiga förväxlingsarter.",
+        "tip": "På Gotland kallas bären salmbär och är basen i klassisk salmbärssylt till saffranspannkaka. Leta längs kalkrika kuststråk, strandvallar och steniga lundkanter i augusti–september.",
+        "ecologyDeep": "Blåhallon är en utpräglad kalk- och kustindikator i östra och södra Sverige. I Bärradars R3-modell vägs SGU:s kalk- och basrika jordarter ihop med kustbuffert, ädellövs-/brynmiljöer och klimatzon.",
+        "ripeningDeep": "Mognar något tidigare än björnbär, vanligen vid 820–1000 GDD5 från början av augusti till slutet av september, och torkar sällan ut tack vare sitt djupa rotsystem i stenig mark.",
+        "culinaryPrep": "Saftiga med mild, vinlik syra. Koka till salmbärssylt eller blanda med äpple och citron för extra geléfasthet.",
+    },
+    {
+        "slug": "slanbar", "name": "Slånbär", "latin": "Prunus spinosa",
+        "family": "Rosväxter (Rosaceae)", "growthForm": "Tätt förgrenad, tornig buske som bildar ogenomträngliga snår (1–3,5 m)",
+        "synonymsSv": ["Slån", "Stärkbär", "Törnbuske"],
+        "basket": "Bryn, backe & höstskörd", "basketId": "guld", "free": False, "price": "39 kr · korg 69 kr",
+        "start": 10, "end": 11, "season": "Okt–nov", "zone": "Södra & mellersta Sverige (kust & bryn)", "regionTag": "south",
+        "habitat": "Soliga, taggiga busksnår & hagar", "frost": "Gynnas av frost (minskar strävhet)", "frostKey": "gynnas",
+        "soilAndPh": "Torr, solvärmd, ofta stenig och kalk- eller mineralrik betes-, häll- och brynmark i Götaland och Svealand.",
+        "moistureLight": "Fullt solljus i öppna hagmarker, kustbackar och åkerholmar där rotskotten får bilda bryn.",
+        "gdd": "Mognar sent (ca 1050+ värmesumma) och skördas bäst efter frost",
+        "safety": "Ätligt · Spotta ut/krossa ej kärnan (innehåller amygdalin)", "cookRequired": False,
+        "features": "Svartgrå bark med långa vassa grentornar i rät vinkel, små ovala sågade blad och klotrunda (10–15 mm), mörkblå blådaggiga stenfrukter med grönaktigt, kraftigt sammandragande fruktkött kring en hård sten.",
+        "lookalike": "Krikon (Prunus insititia, större och sötare, ätligt). Förväxla inte med giftig brakved (Frangula alnus, saknar tornar helt, har 2–3 platta stenar i litet svart bär) eller getapel (Rhamnus cathartica, har motsatta/nästan motsatta båznerviga blad och små svarta bär med 4 frön utan slånets tydliga blå vaxdagg).",
+        "tip": "Plocka efter höstens första ordentliga frostknäppar i oktober–november (eller lägg höstplockade bär 2 dygn i frysen) så bryts en stor del av garvsyran ner och ger rund, plommonlik arom till slånbärssaft.",
+        "ecologyDeep": "Slån blommar på bar kvist i april–maj som en vit sky längs hagmarker och kustbryn i södra och mellersta Sverige. Bärradar identifierar öppna betes- och buskmarker på varma, väldränerade jordar ur NMD och SGU.",
+        "ripeningDeep": "Frukterna sitter hela sommaren och når mognad först sent på hösten efter 1050+ GDD5, där nattfrost är den avgörande växeln som gör bären skördeklara.",
+        "culinaryPrep": "Slå kokande vatten över frysta/frostnupna bär och låt dra i omgångar till klassisk kallrörd slånbärssaft utan att krossa kärnorna.",
+    },
+    {
+        "slug": "havtorn", "name": "Havtorn", "latin": "Hippophae rhamnoides",
+        "family": "Havtornsväxter (Elaeagnaceae)", "growthForm": "Vindtålig, tornig och kvävefixerande buske, skildkönad (0,5–3 m)",
+        "synonymsSv": ["Havstörne", "Finnbär", "Törnbär"],
+        "basket": "Kust & södra snår", "basketId": "bryn", "free": False, "price": "39 kr · korg 89 kr",
+        "start": 8, "end": 10, "season": "Aug–okt", "zone": "Kustbandet (Uppland–Bottenviken & södra stränder)", "regionTag": "coast",
+        "habitat": "Sandiga & steniga havsstränder i kustbandet", "frost": "Tål frost väl (lättare att skaka loss)", "frostKey": "tål",
+        "soilAndPh": "Klappersten, grus och sand på landhöjningsstränder och öppna havsstränder utan skuggande trädskikt.",
+        "moistureLight": "Kräver extremt ljust, öppet kustläge ända nere vid stänkzonen; tål saltstänk och hård blåst men konkurreras ut när skogen sluter sig.",
+        "gdd": "Mognar från ca 800–980 värmesumma (slutet av aug–okt)",
+        "safety": "Ätligt · Skydda händerna mot långa tornar", "cookRequired": False,
+        "features": "Smala, linjära blad med silvergrå fjällig undersida, sylvassa grentornar och intensivt lysande gulorange, tunnskaliga saftfyllda bär som sitter tätt tryckta direkt mot kvistarna på honbuskarna.",
+        "lookalike": "Inga giftiga eller ätliga förväxlingsarter på svenska havsstränder har kombinationen av silvergrå smala blad, långa tornar och tättsittande brandgula bär.",
+        "tip": "Klipp eller bryt aldrig kvistar på vilda havtornsbuskar – det skadar honplantorna och är inte tillåtet enligt allemansrätten. Använd bärplockare med försiktighet, fiska loss bären med gaffel eller pressa saften på plats.",
+        "ecologyDeep": "Vild havtorn har sitt starkaste naturliga fäste längs Upplands-, Gävleborgs-, Västernorrlands-, Västerbottens- och Norrbottenskusten där landhöjningen ständigt skapar ny obevuxen strandmark, samt lokalt längs syd- och västkusten. I Bärradars R3-modell styrs arten av en strikt kustbuffert kombinerad med öppen strandmark i NMD.",
+        "ripeningDeep": "Mognar från slutet av augusti genom oktober (800–980 GDD5). Tidigt på säsongen är aromen passionsfruktslik och frisk; efter kraftig senhöstfrost mjuknar bären och ändrar karaktär.",
+        "culinaryPrep": "Extremt rika på C-vitamin och fruktolja. Passera till råsaft, curds, marmelad eller frys hela till smoothies.",
+    },
+    {
+        "slug": "ronnbar", "name": "Rönnbär", "latin": "Sorbus aucuparia",
+        "family": "Rosväxter (Rosaceae)", "growthForm": "Litet till medelstort lövträd med sammansatta parblad (3–15 m)",
+        "synonymsSv": ["Skogsrönn", "Vanlig rönn", "Fågelbärsrönn"],
+        "basket": "Bryn, backe & höstskörd", "basketId": "guld", "free": False, "price": "39 kr · korg 69 kr",
+        "start": 9, "end": 10, "season": "Sept–okt", "zone": "Hela Sverige", "regionTag": "all",
+        "habitat": "Skogsbryn, hyggeskanter & lövinslag", "frost": "Gynnas av frost (mildare beska)", "frostKey": "gynnas",
+        "soilAndPh": "Anspråkslös – växer på såväl mager morän och klippskrevor som frisk skogsmark och kulturmark i hela landet.",
+        "moistureLight": "Ger bara stora bärklasar där kronan får gott om ljus: i skogsbryn, på hällar, längs sjöstränder och på äldre hyggen.",
+        "gdd": "Mognar från ca 820–980 värmesumma (september–oktober)",
+        "safety": "Koka eller frys först · Råa bär i mängd ger magbesvär", "cookRequired": True,
+        "features": "Slät grå bark, parbladiga blad med 6–8 par sågade småblad och breda hängande kvastar av ärtrunda, korallröda bär (äppelfrukter) med liten femuddig fluga i spetsen.",
+        "lookalike": "Oxel (Sorbus intermedia, ätlig men hela flikiga blad med gråfiltad undersida och mjöligare bär) samt olvon (Viburnum opulus, platta motsatta trelikiga blad och blankt genomskinliga röda bär med bitter lukt – undvik råa).",
+        "tip": "Rönn har tydliga bärår vartannat eller vart tredje år. Plocka hela klasar i solbelysta bryn innan trastar och sidensvansar rensar träden, och lägg bären i frysen två dygn före kokning om höstfrosten inte hunnit före.",
+        "ecologyDeep": "Rönnen finns från Skånes lundar upp i fjällbjörkskogen. Skuggade rönnar inne i tät granskog förblir sterila, så Bärradars modell kombinerar lövinslag ur SLU Skogskarta med öppna bryn, hällar och kanter ur NMD.",
+        "ripeningDeep": "Blommar i maj–juni med gräddvita klasar och färgar bären klarröda vid 820–980 GDD5 i september. Parasorbinsyran i råa bär omvandlas till mildare sorbinsyra vid upphettning och mildras i smak efter frysning.",
+        "culinaryPrep": "Koka frysta rönnbär med syrliga höstäpplen till klar rönnbärsgelé till vilt, eller torka bären i låg ugnsvärme.",
+    },
+    {
+        "slug": "fladerbar", "name": "Fläderbär", "latin": "Sambucus nigra",
+        "family": "Desmeknoppsväxter (Adoxaceae)", "growthForm": "Stor buske eller litet träd med korkporer på barken (2–7 m)",
+        "synonymsSv": ["Äkta fläder", "Hylle", "Hyllebär"],
+        "basket": "Kust & södra snår", "basketId": "bryn", "free": False, "price": "39 kr · korg 89 kr",
+        "start": 9, "end": 10, "season": "Sept–okt", "zone": "Södra Sverige upp till Mälardalen", "regionTag": "south",
+        "habitat": "Milda lundar, bryn & kulturpåverkad mark", "frost": "Tål lätt frost", "frostKey": "tål",
+        "soilAndPh": "Näringsrik, kväverik och gärna kalkhaltig mull- och lerjord i lundar, kustbryn, gårdsmiljöer och ruderatmark.",
+        "moistureLight": "Sol till halvskugga på frisk, djup jord i klimatmässigt gynnade lägen i Götaland och södra Svealand.",
+        "gdd": "Mognar från ca 950–1120 värmesumma (september–oktober)",
+        "safety": "MÅSTE KOKAS · Råa/omogna bär och stjälkar ger illamående", "cookRequired": True,
+        "features": "Motsatta parbladiga blad (5–7 småblad), grenar fyllda med kritvit svampig märg och breda, platta hängande klasar på vinröda skaft med blanksvarta bär och mörklila saft.",
+        "lookalike": "Druvfläder (Sambucus racemosa, giftig – växer längre norrut, har gulbrun märg i kvistarna och klarröda bär i toppiga druvlika klasar) samt sommarfläder (Sambucus ebulus, sällsynt flerårig ört med upprätta klasar – giftig). Plocka enbart helt svarta bär från vedartad äkta fläder med vit märg.",
+        "tip": "Klipp hela de mogna, tungt hängande klasarna i september–oktober, repa av de svarta bären med gaffel (kasta alla gröna kart och stjälkar) och sjud alltid i minst 15–20 minuter före konsumtion.",
+        "ecologyDeep": "Äkta fläder är knuten till varmare vinterklimat och näringsrika bryn från Skåne, Halland, Blekinge, Öland och Gotland upp genom kustlandskapen och Mälardalen. I R3-modellen samverkar klimatzon, kväverika löv-/brynmiljöer och kulturpåverkad kantmark i NMD.",
+        "ripeningDeep": "Efter fläderblomningen i juni–juli tar bärutvecklingen lång tid och kräver 950–1120 GDD5 innan hela klasen skiftat från grönt och rödbrunt till jämnt glänsande svart i september–oktober.",
+        "culinaryPrep": "Måste alltid kokas (minst 15 min) för att bryta ner sambunigrin. Kokt med citron, äpple eller kryddor ger fläderbär en djup, mustig höstsaft och gelé.",
+    },
+    {
+        "slug": "tranbar", "name": "Tranbär", "latin": "Vaccinium oxycoccos",
+        "family": "Ljungväxter (Ericaceae)", "growthForm": "Trådfint, vintergrönt krypande ris på blöt vitmossa (stjälkar 10–50 cm)",
+        "synonymsSv": ["Myrtranbär", "Dvärgtranbär", "Myrbär"],
+        "basket": "Myr & nordiskt guld", "basketId": "myr", "free": False, "price": "39 kr · korg 99 kr",
+        "start": 9, "end": 11, "season": "Sept–nov", "zone": "Hela Sverige (myrlandskap)", "regionTag": "north",
+        "habitat": "Blöta vitmossmyrar & gungfly", "frost": "Gynnas av frost (kan även plockas på våren)", "frostKey": "gynnas",
+        "soilAndPh": "Blöt, sur och extremt näringsfattig vitmosstorv (Sphagnum, pH 3,5–4,8) på högmossar, fattigkärr och tjärnkanter.",
+        "moistureLight": "Fullt öppna myrplan och blöta höljor/gungflykanter där vitmossan aldrig torkar ut och inga träd skuggar.",
+        "gdd": "Mognar sent (ca 880–1050 värmesumma) och håller långt in på hösten",
+        "safety": "Ätligt · Låg förväxlingsrisk (se upp för svagt gungfly)", "cookRequired": False,
+        "features": "Hårtunna, revande vedstjälkar invävda i vitmossan med pyttesmå (5–10 mm) spetsigt äggrunda vintergröna blad med nedvikta kanter och oproportionerligt stora (8–14 mm), rödspräckliga till rubinröda bär som vilar direkt ovanpå mossan.",
+        "lookalike": "Dvärgtranbär (Vaccinium microcarpum, lika ätligt och växer på torrare myrtuvor). På öppen vitmossmyr finns inga giftiga röda bär med tranbärets trådfina krypstjälkar; den praktiska säkerhetsrisken på tranbärsmyren är blöta dyhål och svagt gungfly intill gölar.",
+        "tip": "Bästa skörden får du efter oktoberfrosten – eller som ”vårtranbär” direkt efter snösmältningen i april–maj då vintern omvandlat syrorna så bären blivit naturligt söta och mjuka.",
+        "ecologyDeep": "Tranbär saknar konkurrens i blöta vitmossmattor från Smålands och Bergslagens högmossar upp genom hela Norrlands myrkomplex. Bärradars R3-modell pekar med hög träffsäkerhet ut öppna blöta våtmarker ur NMD och hydrologiska index utan slutet trädskikt.",
+        "ripeningDeep": "De små rosa, bakåtböjda ”tranblommorna” slår ut sent i juni–juli och bären mognar långsamt fram till 880–1050 GDD5 i september–november, med hög bensoesyrahalt som konserverar dem över hela vintern.",
+        "culinaryPrep": "Friskt syrliga och pektinrika – utmärkta till tranbärssås, gelé, dricka, torkning eller rårörda efter frost.",
+    },
+    {
+        "slug": "odon", "name": "Odon", "latin": "Vaccinium uliginosum",
+        "family": "Ljungväxter (Ericaceae)", "growthForm": "Flerårigt, lövfällande rundgrenigt ris (25–75 cm)",
+        "synonymsSv": ["Blåbukar", "Utterbär", "Svalon", "Fyllbär"],
+        "basket": "Myr & nordiskt guld", "basketId": "myr", "free": False, "price": "39 kr · korg 99 kr",
+        "start": 7, "end": 9, "season": "Juli–sept", "zone": "Hela Sverige", "regionTag": "north",
+        "habitat": "Fuktig tallmosse, myrkanter & sumpskog", "frost": "Tål lätt frost", "frostKey": "tål",
+        "soilAndPh": "Fuktig till blöt, sur torv- och podsolmark (pH 3,8–5,2) i skvattram-tallmossar, myrkanter, sumpskogar och fjällhedar.",
+        "moistureLight": "Ljusöppna till halvöppna fuktmarker – tål betydligt blötare torvmark och mer direkt sol än blåbär.",
+        "gdd": "Mognar från ca 560–720 värmesumma (juli–september)",
+        "safety": "Ätligt · Mildare smak än blåbär", "cookRequired": False,
+        "features": "Knäböjt, gråbrunt vedartat ris med runda årsskott (ej gröna kantiga som blåbär), matt blågröna omvänt äggrunda helbräddade blad med tydligt ådernät, samt daggblå, ofta lätt avlånga bär med ofärgat/grönvitt fruktkött.",
+        "lookalike": "Blåbär (lägre, gröna skarpkantiga grenar, sågade blad och mörkröd saft som färgar händerna). Gamla folkliga namn som ”fyllbär” kommer sannolikt av den starka doften från pors och skvattram som växer på samma tallmosse – odon i sig är helt giftfritt och mycket C-vitaminrikt.",
+        "tip": "Sök i laggzonen runt mossar och i glesa tallmossar där tuvorna står stadigt. Eftersom odonriset är knähögt och bären stora går det betydligt snabbare att fylla hinken med odon än med skogsblåbär.",
+        "ecologyDeep": "Odon överbryggar gränsen mellan barrskog och öppen myr i hela landet och blir allt dominantare norrut och upp i fjällbjörkskogen. R3-modellen träffar trädbevuxen myr, fuktig tallskog och myrkanter i NMD och SLU Skogskarta.",
+        "ripeningDeep": "Mognar tätt inpå blåbär vid 560–720 GDD5 (slutet av juli–september), men tål öppna sol- och frostlägen på myren utan att lika lätt skrumpna.",
+        "culinaryPrep": "Mild, sötaktig smak och rikligt med pektin – koka gärna odon tillsammans med lingon, kråkbär eller blåbär för rund fyllig sylt och marmelad.",
+    },
+    {
+        "slug": "stenbar", "name": "Stenbär", "latin": "Rubus saxatilis",
+        "family": "Rosväxter (Rosaceae)", "growthForm": "Flerårig låg ört med långa krypande revor (10–30 cm)",
+        "synonymsSv": ["Stenhallon", "Glasbär", "Tågbär"],
+        "basket": "Bryn, backe & höstskörd", "basketId": "guld", "free": False, "price": "39 kr · korg 69 kr",
+        "start": 7, "end": 8, "season": "Juli–aug", "zone": "Hela Sverige", "regionTag": "all",
+        "habitat": "Steniga bryn, rasbranter & fuktig skogsmark", "frost": "Skadas av frost", "frostKey": "skadas",
+        "soilAndPh": "Frisk, stenig och mineralrik eller kalkgynnad skogsmark, lundar, bäckraviner, blockterräng och strandskogar.",
+        "moistureLight": "Halvskugga till ljus skog i örtrika gran- och blandskogar, klipphyllor och steniga skogsbryn.",
+        "gdd": "Mognar från ca 600–760 värmesumma (juli–augusti)",
+        "safety": "Ätligt · Stora kärnor i varje delfrukt", "cookRequired": False,
+        "features": "Örtartade stjälkar med glesa mjuka borst, trefingrade grovt sågade gröna blad, långa utlöpare längs marken och 2–6 stora, klarröda och glasaktigt genomskinliga delfrukter som knappt hänger ihop.",
+        "lookalike": "Åkerbär (mörkt brunrött med ojämförlig söt arom och stora rosa blommor) är nära besläktat och ätligt; sällsynta korsningen båtsmansbär (Rubus × castoreus) förekommer i norr. Skilj noga från giftig liljekonvalj och tibast vars bär alltid är helt släta, runda enkelbär – aldrig sammansatta av separata rubinröda småkulor med trefingrade hallonlika blad.",
+        "tip": "Plocka i blockrika lundbryn, kalkpåverkade barrblandskogar och längs bäckstråk i juli–augusti. Stenbär växer sällan i jättemängder på en kvadratmeter men ger en kristallklar, rubinröd gelé.",
+        "ecologyDeep": "Stenbär är en karaktärsväxt för stenig, näringsrik skogsmark från Skåne till Lappland. Bärradars modell premierar mineral- och kalkpåverkad morän (SGU), lutning/blockighet och lövblandad frisk skog i SLU och NMD.",
+        "ripeningDeep": "Blommar oansenligt med smala vita kronblad i juni och levererar mogna klarröda delfrukter vid 600–760 GDD5 mitt i högsommaren.",
+        "culinaryPrep": "Eftersom varje delfrukt har en relativt stor sten passar stenbär allra bäst till silad saft och rubinröd stenbärsgelé till ost och vilt.",
+    },
+    {
+        "slug": "hjortron", "name": "Hjortron", "latin": "Rubus chamaemorus",
+        "family": "Rosväxter (Rosaceae)", "growthForm": "Flerårig låg, skildkönad myrört med underjordisk jordstam (10–25 cm)",
+        "synonymsSv": ["Myrbär", "Multebär", "Snåtterbär", "Solbär"],
+        "basket": "Myr & nordiskt guld", "basketId": "myr", "free": False, "price": "39 kr · korg 99 kr / Årskort",
+        "start": 7, "end": 8, "season": "Juli–aug", "zone": "Norrland, Svealand & höglänta myrar i söder", "regionTag": "north",
+        "habitat": "Öppna vitmossmyrar & blöta mossekanter", "frost": "Känsligt för vårfrost vid blomning", "frostKey": "skadas",
+        "soilAndPh": "Sur, blöt till fuktig vitmosstorv (pH 3,5–4,8) på högmossar, aapamyrar, tallmossar och fjällnära myrstråk.",
+        "moistureLight": "Öppna myrytor och glesa tall-/björkmossar; vid vårfrost på öppen myr klarar sig blommorna ofta bättre inne i myrens skyddande skogskant.",
+        "gdd": "Mognar från ca 480–640 värmesumma (mitten av juli–aug)",
+        "safety": "Ätligt · Omisskännligt", "cookRequired": False,
+        "features": "Låg ört med njurlika, veckade 5–7-flikiga blad, en enda stor vit blomma per stjälk och en sammansatt frukt som först är hård och hallonröd (kart) under blomfodret och vid full mognad sväller upp, blir mjuk och bärnstensgul samt öppnar foderbladen.",
+        "lookalike": "Helt omisskännligt på svenska myrar – ingen annan växt i svensk flora kombinerar skrynkliga handflikiga blad med ett enstaka bärnstensgult sammansatt bär.",
+        "tip": "Plocka enbart mogna, mjukt guldgula bär som släpper lätt ur fodret (”blöta myrbär”); röda hårda kart mognar dåligt i efterhand om de plockas för tidigt. Under år med junifrost: leta i glesa gran- och tallkärr runt myrkanten där trädskiktet skyddat honblommorna.",
+        "ecologyDeep": "Hjortron är skildkönat – bara honblommor ger bär, och framgångsrik skörd avgörs av pollinerande blomflugor och humlor under frostfria dagar i maj–juni. I Bärradars R3-modell vägs NMD:s öppna och trädbevuxna våtmarker samman med höjd, breddgrad och NMD-fallback i Norrlands inland och Härjedalen.",
+        "ripeningDeep": "Från lyckad blomning tar mognaden cirka 40–45 dagar och inträffar vid 480–640 GDD5 – normalt andra halvan av juli i södra och mellersta Sverige samt slutet av juli till mitten av augusti i Norrland och fjällkedjan.",
+        "culinaryPrep": "Rika på C-vitamin och naturlig bensoesyra. Koka varsamt till hjortronsylt, frys med lite socker eller servera varma.",
+    },
+    {
+        "slug": "akerbar", "name": "Åkerbär", "latin": "Rubus arcticus",
+        "family": "Rosväxter (Rosaceae)", "growthForm": "Flerårig späd ört utan taggar med underjordiska utlöpare (10–25 cm)",
+        "synonymsSv": ["Brambär", "Åkerhallon", "Jungfrubär"],
+        "basket": "Myr & nordiskt guld", "basketId": "myr", "free": False, "price": "39 kr · korg 99 kr / Årskort",
+        "start": 7, "end": 8, "season": "Juli–aug", "zone": "Norra Sverige (särskilt Norrbotten–Ångermanland)", "regionTag": "north",
+        "habitat": "Fuktiga ängar, bäckkanter & norrländska bryn", "frost": "Skadas av frost", "frostKey": "skadas",
+        "soilAndPh": "Frisk till fuktig, mineralrik finjord, svämsediment, diken, älvbrinkar och äldre slåtter-/betesbryn i norra Sverige.",
+        "moistureLight": "Ljusöppna till halvöppna fuktängar, vägrenar, strandängar och bäckkanter där högvuxet gräs inte kväver plantan.",
+        "gdd": "Mognar från ca 500–660 värmesumma (juli–augusti)",
+        "safety": "Ätligt · Norrbottens landskapsblomma", "cookRequired": False,
+        "features": "Låg, helt tagglös ört med tunna trefingrade sågade blad, intensivt rosenröda stjärnlika blommor och mörkt brunröda till purpurröda sammansatta bär med en helt unik, djup ananas- och smultronlik arom.",
+        "lookalike": "Stenbär (har vita små blommor, långa ovanjordiska revor och få, klart glasröda syrliga delfrukter) samt allåkerbär i trädgårdar. Inga giftiga förväxlingsarter.",
+        "tip": "Åkerbär är självsterilt – en ensam stor klon kan blomma praktfullt i rosa utan att sätta ett enda bär om inte en annan genetisk klon växer i närheten. Leta längs äldre grusvägsdiken, kraftledningsstråk, älvstränder och fuktiga skogsbryn i Norrbotten, Västerbotten och Västernorrland i slutet av juli och augusti.",
+        "ecologyDeep": "Åkerbär är Norrbottens landskapsblomma och har minskat i takt med att traditionella slåtterängar och skogsbeten vuxit igen. R3-modellen i Bärradar ringar in nordliga fuktiga bryn, vattendragszoner och halvöppna gräs-/buskmarker på finsediment ur NMD och SGU.",
+        "ripeningDeep": "Blommar i juni–juli och mognar vid 500–660 GDD5 i slutet av juli och augusti; blomfodret omsluter bäret som behåller sitt fäste vid plockning.",
+        "culinaryPrep": "Räknas som Nordens mest exklusiva delikatessbär – frys i tätslutande burkar eller gör åkerbärssylt och likör där aromen får stå i centrum.",
+    },
+]
+
+_BAR_PRICING_INIT = get_barradar_pricing()
+BARRADAR_BASKETS = [
+    {"id": "gratis", "img": "basket_gratis_startkorg.png", "title": "Gratis startkorg", "price": "0 kr", "save": "Ingår alltid", "months": [7, 8, 9, 10], "regions": ["all", "north", "south", "coast"], "species": ["blabar", "nypon", "krakbar"], "desc": "Blåbär, nypon & kråkbär ingår direkt när du laddar ner appen – inget konto krävs."},
+    {"id": "klassiker", "img": "basket_skogens_klassiker.png", "title": "Skogens klassiker", "price": "79 kr", "save": "3 arter · Spara 38 kr", "months": [6, 7, 8, 9, 10], "regions": ["all", "south", "north"], "species": ["lingon", "hallon", "smultron"], "desc": "Lingon, hallon och smultron – sommarens och höstens måsten i hela Sverige."},
+    {"id": "myr", "img": "basket_nordiskt_guld.png", "title": "Myr & nordiskt guld", "price": "99 kr", "save": "4 arter · Spara 57 kr", "months": [7, 8, 9, 10, 11], "regions": ["north", "all"], "species": ["hjortron", "akerbar", "tranbar", "odon"], "desc": "Hjortron, åkerbär, tranbär och odon på vitmossmyrar, tallmossar och nordliga fuktmarker."},
+    {"id": "bryn", "img": "basket_bryn_kust_snar.png", "title": "Kust & södra snår", "price": "89 kr", "save": "4 arter · Spara 67 kr", "months": [7, 8, 9, 10], "regions": ["south", "coast"], "species": ["bjornbar", "blahallon", "havtorn", "fladerbar"], "desc": "Björnbär, blåhallon, havtorn och fläderbär längs kust, klapperstensstränder och varma snår."},
+    {"id": "guld", "img": "basket_myr_fuktmark.png", "title": "Bryn, backe & höstskörd", "price": "69 kr", "save": "3 arter · Spara 48 kr", "months": [7, 8, 9, 10, 11], "regions": ["south", "all", "coast"], "species": ["slanbar", "ronnbar", "stenbar"], "desc": "Slånbär, rönnbär och stenbär – soliga bryn, steniga backar och frostnupen höstskörd."},
+    {"id": "alla17", "img": "basket_alla_17.png", "title": "Alla 17 bärarter", "price": f"{_BAR_PRICING_INIT['allCurrent']} kr", "save": "Hela katalogen · Spara 87 kr", "months": [6, 7, 8, 9, 10, 11], "regions": ["all", "north", "south", "coast"], "species": [b["slug"] for b in BARRADAR_BERRIES], "desc": "Äg hela bärkatalogen permanent för 249 kr (korgsumma 336 kr) – eller lås upp enstaka bärarter för 39 kr/st."},
+]
+
+
+BAR_HABITAT_INFO = {
+    "granskog": (
+        "/assets/habitats/hab-bar-granskog.jpg?v=hab2",
+        "Frisk blåbärsgranskog",
+        "Halvskuggig medelålders till äldre gran- och barrblandskog med frisk morän och mjukt mosstäcke (SLU Skogskarta & NMD).",
+    ),
+    "tallhed": (
+        "/assets/habitats/hab-bar-tallhed.jpg?v=hab2",
+        "Torr tallhed & rismark",
+        "Ljusöppen tallskog, sandig ås, hällmark och hed med renlav, ljung och god solinstrålning (SLU & SGU jordarter).",
+    ),
+    "myr": (
+        "/assets/habitats/hab-bar-myr.jpg?v=hab2",
+        "Vitmossmyr & fuktmark",
+        "Öppen högmosse, gungflykant, tallmosse och nordliga fuktstråk på sur torv- eller svämmark (NMD våtmark).",
+    ),
+    "bryn": (
+        "/assets/habitats/hab-bar-bryn.jpg?v=hab2",
+        "Soligt skogsbryn & hygge",
+        "Solvärmda skogsbryn, 3–8 år gamla föryngringshyggen, steniga hagmarker och näringsrika lundkanter (Skogsstyrelsen & NMD).",
+    ),
+    "kust": (
+        "/assets/habitats/hab-bar-kust.jpg?v=hab2",
+        "Kuststrand & varma snår",
+        "Öppna klapperstens- och sandstränder i havsbandet, kalkrika strandvallar och vindskyddade kustsnår (kustbuffert & SGU).",
+    ),
+}
+
+
+def bar_species_habitat_key(b: dict) -> str:
+    sl = b.get("slug", "")
+    if sl in ("havtorn", "nypon", "bjornbar", "blahallon"):
+        return "kust"
+    if sl in ("hjortron", "tranbar", "odon", "akerbar"):
+        return "myr"
+    if sl in ("lingon", "krakbar"):
+        return "tallhed"
+    if sl in ("hallon", "smultron", "stenbar", "ronnbar", "fladerbar", "slanbar"):
+        return "bryn"
+    return "granskog"
+
+
+def bar_species_habitat_meta(b: dict):
+    return BAR_HABITAT_INFO[bar_species_habitat_key(b)]
+
+
+def _bar_sp_card_html(b: dict) -> str:
+    badge = "Gratis" if b["free"] else b["basket"]
+    hab_url, hab_label, _ = bar_species_habitat_meta(b)
+    return (
+        f'<a class="card bar-sp-card" href="/bar/{b["slug"]}/" style="text-decoration:none;color:inherit;--card-bg:url(\'{hab_url}\');" '
+        f'data-name="{esc((b["name"] + " " + b["latin"] + " " + b["habitat"] + " " + b["zone"]).lower())}" '
+        f'data-free="{"1" if b["free"] else "0"}" data-frost="{b["frostKey"]}" data-start="{b["start"]}" data-end="{b["end"]}" data-basket="{b["basketId"]}" id="art-{b["slug"]}">'
+        f'<div class="bar-sp-head">'
+        f'<img src="/assets/berries/pin-{b["slug"]}.png" width="46" height="46" loading="lazy" alt="{esc(b["name"])}">'
+        f'<div><h3>{esc(b["name"])}</h3><div class="bar-sp-latin">{esc(b["latin"])}</div></div>'
+        f'</div>'
+        f'<div class="bar-sp-meta"><span class="bar-pill">{esc(b["season"])}</span><span class="bar-pill bar-pill-soft">{esc(badge)}</span><span class="bar-hab-chip">{esc(hab_label)}</span></div>'
+        f'<p class="bar-sp-hab" style="color:rgba(255,253,248,0.88);">{esc(b["habitat"])}</p>'
+        f'<span style="font-size:.8rem;font-weight:700;color:#F7DA96;margin-top:auto;">Läs artguide &amp; biotop →</span>'
+        f'</a>'
+    )
+
+
+def _bar_basket_card_html(bk: dict, sp_by_slug: dict) -> str:
+    mini_links = "".join(
+        f'<a href="/bar/{slug}/" title="{esc(sp_by_slug[slug]["name"])}" style="display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border-radius:999px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);text-decoration:none;color:inherit;font-size:.76rem;">'
+        f'<img src="/assets/berries/pin-{slug}.png" width="20" height="20" loading="lazy" alt="{esc(sp_by_slug[slug]["name"])}" style="object-fit:contain;">'
+        f'<span>{esc(sp_by_slug[slug]["name"])}</span></a>'
+        for slug in bk["species"][:6] if slug in sp_by_slug
+    )
+    extra_note = f'<span style="font-size:.76rem;color:var(--muted);">+{len(bk["species"]) - 6} fler arter</span>' if len(bk["species"]) > 6 else ""
+    return (
+        f'<article class="card bk-card bar-bk-card reveal" data-basket-id="{bk["id"]}" data-basket-months="{",".join(str(m) for m in bk["months"])}">'
+        f'<div class="bk-top">'
+        f'<span class="card-kicker bar-bk-price">{esc(bk["price"])}</span>'
+        f'<span class="bk-save-pill bar-bk-save">{esc(bk["save"])}</span>'
+        f'</div>'
+        f'<div class="bar-bk-hero">'
+        f'<img src="/assets/berries/{bk["img"]}" width="136" height="136" loading="lazy" alt="{esc(bk["title"])}" class="bar-bk-img">'
+        f'</div>'
+        f'<h3 class="bk-title" style="margin:2px 0 0;font-size:1.22rem;">{esc(bk["title"])}</h3>'
+        f'<p style="margin:0 0 10px;color:rgba(255,253,248,.82);font-size:.9rem;line-height:1.45;">{esc(bk["desc"])}</p>'
+        f'<div class="bar-bk-chips">{mini_links}{extra_note}</div>'
+        f'</article>'
+    )
+
+
+BAR_SHARED_CSS = """
+<style>
+.bar-sp-card{position:relative;overflow:hidden;display:flex;flex-direction:column;gap:8px;padding:16px;transition:transform .16s ease,border-color .16s ease,box-shadow .16s ease;}
+html body .card.bar-sp-card{
+  background-image:linear-gradient(155deg,rgba(23,27,46,0.74) 0%,rgba(23,27,46,0.86) 58%,rgba(16,20,36,0.94) 100%),var(--card-bg) !important;
+  background-size:cover !important;
+  background-position:center 65% !important;
+  border:1px solid rgba(247,218,150,0.22) !important;
+}
+html body .card.bar-sp-card:hover{transform:translateY(-3px);border-color:rgba(247,218,150,0.55) !important;box-shadow:0 14px 30px rgba(8,11,22,0.48) !important;}
+html body .card.bar-hero-box{
+  background-image:linear-gradient(125deg,rgba(23,27,46,0.80) 0%,rgba(28,35,62,0.68) 52%,rgba(23,27,46,0.88) 100%),var(--card-bg) !important;
+  background-size:cover !important;
+  background-position:center 65% !important;
+  border:1px solid rgba(247,218,150,0.34) !important;
+}
+html body .card.bar-cta-card{
+  background-image:linear-gradient(165deg,rgba(23,27,46,0.82) 0%,rgba(19,24,42,0.93) 100%),var(--card-bg) !important;
+  background-size:cover !important;
+  background-position:center 65% !important;
+  border:1px solid rgba(247,218,150,0.30) !important;
+}
+.bar-hab-chip{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:.72rem;font-weight:700;background:rgba(17,21,38,0.72);color:#F7DA96;border:1px solid rgba(247,218,150,0.32);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);}
+.bar-sp-head{display:flex;align-items:center;gap:12px;}
+.bar-sp-head img{width:44px;height:44px;object-fit:contain;flex:0 0 44px;filter:drop-shadow(0 4px 10px rgba(0,0,0,.35));}
+.bar-sp-head h3{margin:0;font-size:1.05rem;line-height:1.2;}
+.bar-sp-latin{font-size:.78rem;color:var(--muted);font-style:italic;margin-top:2px;}
+.bar-sp-meta{display:flex;flex-wrap:wrap;gap:6px;}
+.bar-pill{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;font-size:.74rem;font-weight:700;background:rgba(196,62,82,.18);color:#F7B4BE;border:1px solid rgba(196,62,82,.42);}
+.bar-pill-soft{background:rgba(255,255,255,.07);color:rgba(255,253,248,.82);border-color:rgba(255,255,255,.16);}
+.bar-sp-hab{margin:0;font-size:.86rem;color:var(--muted);line-height:1.45;}
+.bar-filter-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin:14px 0 12px;}
+.bar-search{flex:1 1 220px;max-width:340px;padding:9px 13px;border-radius:11px;border:1px solid rgba(255,255,255,.16);background:rgba(12,17,28,.72);color:#fffdf8;font-size:.9rem;}
+.bar-watch-stage{display:flex;justify-content:center;align-items:center;padding:28px 18px;border-radius:20px;background:radial-gradient(circle at 50% 35%,rgba(196,62,82,.26),rgba(18,24,42,.92) 72%);border:1px solid rgba(255,255,255,.12);box-shadow:0 20px 44px rgba(0,0,0,.42);}
+.bar-watch-case{width:236px;border-radius:46px;padding:14px;background:linear-gradient(145deg,#2a3140,#10141d);border:2px solid rgba(230,184,92,.45);box-shadow:0 20px 38px rgba(0,0,0,.55),inset 0 1px 1px rgba(255,255,255,.2);}
+.bar-watch-screen{border-radius:34px;padding:16px 14px;background:radial-gradient(circle at 50% 20%,#243154,#0e1424 78%);color:#fffdf8;text-align:center;display:flex;flex-direction:column;align-items:center;gap:8px;min-height:252px;justify-content:space-between;}
+.bar-watch-top{width:100%;display:flex;justify-content:space-between;align-items:center;font-size:.7rem;font-weight:800;letter-spacing:.04em;color:#F7DA96;}
+.bar-watch-ring{width:108px;height:108px;border-radius:50%;border:2px solid rgba(247,218,150,.45);display:grid;place-items:center;position:relative;background:rgba(196,62,82,.14);}
+.bar-watch-arrow{position:absolute;top:-7px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:12px solid #F7DA96;}
+.bar-watch-dist{font-size:1.55rem;font-weight:800;line-height:1;color:#fffdf8;}
+.bar-watch-sub{font-size:.76rem;color:rgba(255,253,248,.78);}
+.bar-finds-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-top:16px;}
+.bar-find-card{display:flex;align-items:center;gap:12px;padding:14px;}
+.bar-eco-table{width:100%;border-collapse:collapse;font-size:.93rem;}
+.bar-eco-table th,.bar-eco-table td{padding:10px 12px;border-bottom:1px solid rgba(255,255,255,.1);text-align:left;vertical-align:top;}
+.bar-eco-table th{width:34%;color:#DF9438;font-weight:700;}
+/* === Bärradar 80/20-palett (#171B2E, #344275, #C43E52, #DF9438, #F5F0E6, #FFFDF8) === */
+:root{
+  --topo-page-bg:var(--topo-page-bg-bar);
+  --forest:#171B2E;
+  --forest-2:#1F2642;
+  --moss:#344275;
+  --accent:#C43E52;
+  --accent-warm:#DF9438;
+  --accent-soft:rgba(196,62,82,0.18);
+  --paper:#F5F0E6;
+  --surface:#FFFDF8;
+}
+html body{
+  background:#171B2E !important;
+  color:#FFFDF8;
+  font-family:'Roboto',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+}
+html body h1,html body h2,html body h3,html body h4{
+  font-family:'Fira Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+}
+html body .hero,
+html body section#heroSection.hero{
+  position:relative !important;
+  overflow:hidden !important;
+  background:url("/assets/bg/bg-bar-hero.jpg?v=bar3") center 68%/cover no-repeat !important;
+}
+html body section#heroSection .hero-backdrop{
+  position:absolute !important;
+  inset:0 !important;
+  width:100% !important;
+  height:100% !important;
+  background:none !important;
+  object-fit:cover !important;
+  object-position:center 68% !important;
+  opacity:0.94 !important;
+  z-index:0 !important;
+}
+html body section#heroSection .hero-raster{
+  display:none !important;
+}
+html body section#heroSection .hero-scrim{
+  position:absolute !important;
+  inset:0 !important;
+  background:linear-gradient(95deg,rgba(23,27,46,0.72) 0%,rgba(23,27,46,0.38) 50%,rgba(23,27,46,0.20) 100%) !important;
+  z-index:1 !important;
+}
+html body section#heroSection .hero-grid{
+  position:relative !important;
+  z-index:2 !important;
+}
+html body .sec{background:#171B2E !important;}
+html body .sec.sec-alt{background:#1D233D !important;}
+html body .card{
+  background:linear-gradient(165deg,rgba(36,44,78,0.86),rgba(23,27,46,0.94)) !important;
+  border-color:rgba(245,240,230,0.14) !important;
+}
+html body .card-kicker{
+  background:rgba(196,62,82,0.18) !important;
+  color:#F5B8C1 !important;
+  border:1px solid rgba(196,62,82,0.42);
+}
+html body .btn.btn-primary,
+html body .btn-primary{
+  background:linear-gradient(135deg,#C43E52 0%,#DF9438 100%) !important;
+  background-image:linear-gradient(135deg,#C43E52 0%,#DF9438 100%) !important;
+  color:#FFFDF8 !important;
+  border-radius:12px !important;
+  border:1px solid rgba(255,253,248,0.22) !important;
+  text-shadow:0 1px 2px rgba(23,27,46,0.55) !important;
+  padding:12px 22px !important;
+  min-height:46px !important;
+  box-shadow:0 8px 22px rgba(196,62,82,0.34) !important;
+  filter:none !important;
+}
+html body .btn.btn-primary:hover,
+html body .btn-primary:hover{
+  filter:brightness(1.07) !important;
+  color:#FFFDF8 !important;
+}
+html body .sec .btn-ghost,
+html body a.btn-ghost,
+html body button.btn-ghost,
+html body .btn.btn-ghost,
+html body .btn-ghost{
+  background:rgba(52,66,117,0.36) !important;
+  background-image:none !important;
+  color:#F5F0E6 !important;
+  border:1px solid rgba(223,148,56,0.48) !important;
+  border-radius:12px !important;
+  padding:12px 22px !important;
+  min-height:46px !important;
+  text-shadow:none !important;
+  filter:none !important;
+}
+html body .sec .btn-ghost:hover,
+html body a.btn-ghost:hover,
+html body button.btn-ghost:hover,
+html body .btn.btn-ghost:hover,
+html body .btn-ghost:hover{
+  background:rgba(52,66,117,0.68) !important;
+  border-color:#DF9438 !important;
+  color:#FFFDF8 !important;
+}
+html body .live-band{
+  background:linear-gradient(90deg,#1D233D 0%,#2A345C 50%,#1D233D 100%) !important;
+  border-top:1px solid rgba(223,148,56,0.28) !important;
+  border-bottom:1px solid rgba(223,148,56,0.28) !important;
+}
+html body .live-dot{
+  background:#C43E52 !important;
+  box-shadow:0 0 0 0 rgba(196,62,82,0.65) !important;
+}
+html body .wx-status-pill,
+html body .live-proof-pill{
+  background:rgba(52,66,117,0.65) !important;
+  background-image:none !important;
+  border:1px solid rgba(223,148,56,0.45) !important;
+  border-radius:999px !important;
+  padding:6px 14px !important;
+  color:#FFFDF8 !important;
+  filter:none !important;
+}
+html body .bk-save-pill{
+  background:rgba(223,148,56,0.18) !important;
+  background-image:none !important;
+  color:#F5D08A !important;
+  border:1px solid rgba(223,148,56,0.48) !important;
+  border-radius:999px !important;
+  width:auto !important;
+  height:auto !important;
+  padding:5px 12px !important;
+  min-height:30px !important;
+  filter:none !important;
+}
+html body .month-btn,
+html body .filter-btn{
+  background:rgba(52,66,117,0.28) !important;
+  color:#F5F0E6 !important;
+  border:1px solid rgba(245,240,230,0.18) !important;
+}
+html body .month-btn.active,
+html body .filter-btn.active,
+html body .follow-pill.is-active{
+  background:linear-gradient(135deg,#C43E52,#DF9438) !important;
+  color:#FFFDF8 !important;
+  border-color:transparent !important;
+}
+html body .price-card.featured{
+  border:1.5px solid #DF9438 !important;
+  box-shadow:0 16px 38px rgba(196,62,82,0.22) !important;
+}
+html body .price-card.featured .card-kicker{
+  background:rgba(223,148,56,0.22) !important;
+  color:#F5D08A !important;
+  border-color:rgba(223,148,56,0.5) !important;
+}
+html body .safety-box{
+  background:linear-gradient(135deg,rgba(196,62,82,0.16),rgba(23,27,46,0.92)) !important;
+  border:1px solid rgba(196,62,82,0.48) !important;
+}
+html body .link-pill{
+  background:rgba(52,66,117,0.34) !important;
+  border-color:rgba(245,240,230,0.18) !important;
+  color:#FFFDF8 !important;
+}
+html body .link-pill:hover{
+  border-color:#DF9438 !important;
+  background:rgba(196,62,82,0.24) !important;
+}
+html body .site-footer{
+  background:#111424 !important;
+  border-top:1px solid rgba(223,148,56,0.22) !important;
+}
+html body .site-footer strong{color:#FFFDF8 !important;}
+html body section.sec.sec-organic-bg{
+  background-color:#171B2E !important;
+  background-attachment:scroll !important;
+  background-image:linear-gradient(180deg,rgba(23,27,46,0.54) 0%,rgba(23,27,46,0.24) 48%,rgba(23,27,46,0.58) 100%),var(--sec-bg) !important;
+  background-size:cover !important;
+  background-position:center 72% !important;
+  background-repeat:no-repeat !important;
+}
+html body section.sec.sec-organic-bg::before,
+html body section.sec.sec-organic-bg::after{
+  display:none !important;
+  background:none !important;
+}
+html body section.sec.sec-photo{
+  position:relative !important;
+  background:#171B2E !important;
+}
+html body section.sec-photo .sec-bg-img{
+  opacity:0.88 !important;
+  object-position:center 70% !important;
+  z-index:0 !important;
+}
+html body section.sec-photo .sec-bg-scrim{
+  background:linear-gradient(180deg,rgba(23,27,46,0.54) 0%,rgba(23,27,46,0.26) 48%,rgba(23,27,46,0.60) 100%) !important;
+  z-index:1 !important;
+}
+html body section#kalender.sec-alt{
+  background:linear-gradient(180deg,rgba(23,27,46,0.56) 0%,rgba(23,27,46,0.28) 48%,rgba(23,27,46,0.60) 100%),url("/assets/bg/bg-bar-moss.jpg?v=bar3") center 72%/cover no-repeat !important;
+}
+html body section#apple-watch.sec{
+  background:linear-gradient(180deg,rgba(23,27,46,0.54) 0%,rgba(23,27,46,0.26) 50%,rgba(23,27,46,0.60) 100%),url("/assets/bg/bg-watch-bar.jpg?v=bar3") center 65%/cover no-repeat !important;
+}
+html body section#skogsnotiser.sec{
+  background:linear-gradient(180deg,rgba(23,27,46,0.52) 0%,rgba(23,27,46,0.26) 48%,rgba(23,27,46,0.58) 100%),url("/assets/bg/bg-bar-moss.jpg?v=bar3") center 72%/cover no-repeat !important;
+}
+html body section#hur-det-fungerar.sec-photo{
+  background:linear-gradient(180deg,rgba(23,27,46,0.52) 0%,rgba(23,27,46,0.24) 48%,rgba(23,27,46,0.58) 100%),url("/assets/bg/bg-bar-mire.jpg?v=bar3") center 72%/cover no-repeat !important;
+}
+html body section#hur-det-fungerar.sec-photo .sec-bg-img,
+html body section#hur-det-fungerar.sec-photo .sec-bg-scrim{
+  display:none !important;
+}
+html body section#priser.sec-alt{
+  background:linear-gradient(180deg,rgba(23,27,46,0.54) 0%,rgba(23,27,46,0.28) 48%,rgba(23,27,46,0.60) 100%),url("/assets/bg/bg-bar-bryn.jpg?v=bar3") center 72%/cover no-repeat !important;
+}
+html body #skogsnotiser .act-stat,
+html body #skogsnotiser .act-card,
+html body #skogsnotiser .act-tab,
+html body #skogsnotiser .act-region-chip,
+html body .lb-panel{
+  background:rgba(23,27,46,0.74) !important;
+  border-color:rgba(223,148,56,0.30) !important;
+}
+html body section.sec-photo .card,
+html body section.sec-organic-bg .card{
+  background:linear-gradient(165deg,rgba(36,44,78,0.78),rgba(23,27,46,0.86)) !important;
+  backdrop-filter:blur(10px) !important;
+  -webkit-backdrop-filter:blur(10px) !important;
+  border-color:rgba(223,148,56,0.28) !important;
+  color:#FFFDF8 !important;
+}
+html body section.sec-photo .card-kicker,
+html body section.sec-organic-bg .card-kicker{
+  background:rgba(196,62,82,0.22) !important;
+  color:#F5B8C1 !important;
+  border:1px solid rgba(196,62,82,0.45) !important;
+}
+html body .card-kicker::before{
+  background:#DF9438 !important;
+  box-shadow:none !important;
+}
+</style>
+"""
+
+
+
+WATCH_MOCKUP_CSS = """
+<style>
+.nr-watch-wrap{
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  padding:16px 0;
+  background:transparent !important;
+  border:none !important;
+  box-shadow:none !important;
+}
+.nr-watch-device{
+  position:relative;
+  width:248px;
+  padding:13px;
+  border-radius:52px;
+  background:linear-gradient(155deg,#3a4152 0%,#1b202b 45%,#0e1118 100%);
+  border:2px solid var(--watch-bezel, rgba(223,148,56,0.52));
+  box-shadow:
+    0 24px 48px rgba(0,0,0,0.48),
+    0 4px 14px rgba(0,0,0,0.32),
+    inset 0 1px 1px rgba(255,255,255,0.28),
+    inset 0 -2px 6px rgba(0,0,0,0.55);
+}
+.nr-watch-crown{
+  position:absolute;
+  right:-9px;
+  top:68px;
+  width:8px;
+  height:44px;
+  border-radius:0 5px 5px 0;
+  background:linear-gradient(180deg,#525a6c,#242936 50%,#141720);
+  border:1px solid rgba(255,255,255,0.18);
+  border-left:none;
+  box-shadow:2px 4px 8px rgba(0,0,0,0.4);
+}
+.nr-watch-btn{
+  position:absolute;
+  right:-6px;
+  top:134px;
+  width:5px;
+  height:54px;
+  border-radius:0 4px 4px 0;
+  background:linear-gradient(180deg,#3d4454,#1a1e29);
+  border:1px solid rgba(255,255,255,0.12);
+  border-left:none;
+}
+.nr-watch-screen{
+  border-radius:39px;
+  padding:18px 14px 16px;
+  background:radial-gradient(circle at 50% 18%, var(--watch-bg-top, #243154), var(--watch-bg-btm, #0d1220) 78%);
+  color:#FFFDF8;
+  text-align:center;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  min-height:0;
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,0.08);
+}
+.nr-watch-top{
+  width:100%;
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  font-size:.68rem;
+  font-weight:800;
+  letter-spacing:.08em;
+  color:var(--watch-accent, #F7DA96);
+  padding:0 4px;
+}
+.nr-watch-ring{
+  width:114px;
+  height:114px;
+  border-radius:50%;
+  border:2px solid var(--watch-ring, rgba(247,218,150,0.48));
+  background:var(--watch-glow, rgba(196,62,82,0.16));
+  display:grid;
+  place-items:center;
+  position:relative;
+  transition:transform .6s cubic-bezier(.22,.61,.36,1);
+}
+.nr-watch-arrow{
+  position:absolute;
+  top:-8px;
+  left:50%;
+  transform:translateX(-50%);
+  width:0;
+  height:0;
+  border-left:7px solid transparent;
+  border-right:7px solid transparent;
+  border-bottom:13px solid var(--watch-accent, #F7DA96);
+  filter:drop-shadow(0 2px 4px rgba(0,0,0,0.5));
+}
+.nr-watch-dist{
+  font-size:1.65rem;
+  font-weight:800;
+  line-height:1.05;
+  color:#FFFDF8;
+  letter-spacing:-.02em;
+}
+.nr-watch-sub{
+  font-size:.76rem;
+  color:rgba(255,253,248,.76);
+  margin-top:2px;
+}
+
+@keyframes nrWatchCyclePulse {
+  0% { opacity: 0.15; }
+  40% { opacity: 0.85; }
+  100% { opacity: 0.25; }
+}
+.nr-watch-screen.is-cycling::after {
+  animation: nrWatchCyclePulse 1.1s ease-out, nrWatchSheen 12s ease-in-out 1.1s infinite;
+}
+</style>
+"""
+
+
+def build_watch_mockup(domain: str = "berries", icon_src: str = "", label: str = "", dist: str = "14 m", dir_text: str = "NNO · 24°", deg: int = 24, prefix: str = "bar") -> str:
+    themes = {
+        "berries": {"title": "BÄRRADAR", "top": "#243154", "btm": "#0D1220", "accent": "#F7DA96", "bezel": "rgba(223,148,56,0.55)", "ring": "rgba(247,218,150,0.50)", "glow": "rgba(196,62,82,0.20)", "icon": "/assets/berries/pin-blabar.png", "label": "Blåbär"},
+        "fungi":   {"title": "SVAMPRADAR", "top": "#22382B", "btm": "#0E1A14", "accent": "#E6B85C", "bezel": "rgba(230,184,92,0.50)", "ring": "rgba(230,184,92,0.48)", "glow": "rgba(72,188,122,0.16)", "icon": "/assets/icons/pin-kantarell.png", "label": "Kantarell"},
+        "flora":   {"title": "BLOMRADAR", "top": "#24324D", "btm": "#0F1523", "accent": "#F2C6DE", "bezel": "rgba(218,122,169,0.50)", "ring": "rgba(242,198,222,0.46)", "glow": "rgba(218,122,169,0.16)", "icon": "/assets/brand/logo-blomradar.png?v=3", "label": "Blåsippa"},
+        "herbs":   {"title": "ÖRTRADAR", "top": "#1E3A36", "btm": "#0D1B19", "accent": "#B9E3C6", "bezel": "rgba(118,184,148,0.50)", "ring": "rgba(185,227,198,0.45)", "glow": "rgba(118,184,148,0.16)", "icon": "/assets/brand/logo-ortradar.png?v=3", "label": "Ramslök"},
+        "pollen":  {"title": "POLLENRADAR", "top": "#352F1A", "btm": "#15130B", "accent": "#F7DA96", "bezel": "rgba(230,184,92,0.50)", "ring": "rgba(247,218,150,0.46)", "glow": "rgba(230,184,92,0.16)", "icon": "/assets/brand/logo-pollenradar.png?v=3", "label": "Björkpollen"},
+    }
+    t = themes.get(domain, themes["berries"])
+    use_icon = icon_src or t["icon"]
+    use_label = label or t["label"]
+    style_vars = (
+        f"--watch-bg-top:{t['top']};--watch-bg-btm:{t['btm']};"
+        f"--watch-accent:{t['accent']};--watch-bezel:{t['bezel']};"
+        f"--watch-ring:{t['ring']};--watch-glow:{t['glow']};"
+    )
+    return f"""{WATCH_MOCKUP_CSS}<div class="nr-watch-wrap reveal" style="{style_vars}" aria-label="Förhandsvisning av {esc(t['title'].title())} på Apple Watch">
+  <style id="nr-watch-photo-css">
+.nr-watch-wrap {{
+  display:flex !important;
+  justify-content:center !important;
+  align-items:center !important;
+  width:100% !important;
+  background:transparent !important;
+  border:none !important;
+  box-shadow:none !important;
+}}
+.nr-watch-device {{
+  position:relative !important;
+  width:min(410px,92vw) !important;
+  aspect-ratio:3/4 !important;
+  height:auto !important;
+  padding:0 !important;
+  margin:0 auto !important;
+  background:transparent !important;
+  border:none !important;
+  box-shadow:none !important;
+  border-radius:0 !important;
+}}
+.nr-watch-crown, .nr-watch-btn {{
+  display:none !important;
+}}
+.nr-watch-frame-img {{
+  position:relative !important;
+  width:100% !important;
+  height:100% !important;
+  object-fit:contain !important;
+  display:block !important;
+  z-index:1 !important;
+  pointer-events:none !important;
+  filter:drop-shadow(0 24px 40px rgba(0,0,0,0.46)) !important;
+}}
+.nr-watch-screen {{
+  position:absolute !important;
+  left:26.8% !important;
+  top:28.8% !important;
+  width:46.2% !important;
+  height:40.2% !important;
+  min-height:0 !important;
+  max-height:none !important;
+  right:auto !important;
+  bottom:auto !important;
+  margin:0 !important;
+  border-radius:36px !important;
+  clip-path:inset(0 round 36px) !important;
+  overflow:hidden !important;
+  padding:10px 10px 8px !important;
+  display:flex !important;
+  flex-direction:column !important;
+  justify-content:space-between !important;
+  align-items:center !important;
+  gap:2px !important;
+  z-index:2 !important;
+}}
+.nr-watch-top {{ width:100% !important; display:flex !important; justify-content:space-between !important; font-size:0.54rem !important; letter-spacing:0.07em !important; }}
+.nr-watch-ring {{ width:96px !important; height:96px !important; flex:0 0 auto !important; }}
+.nr-watch-ring img {{ width:54px !important; height:54px !important; }}
+#svampWatchSp, #barWatchSp {{ font-size:0.82rem !important; line-height:1.05 !important; }}
+.nr-watch-dist {{ font-size:1.04rem !important; line-height:1.05 !important; }}
+.nr-watch-sub {{ font-size:0.58rem !important; line-height:1.05 !important; }}
+.nr-watch-screen::before {{
+  content: "";
+  position: absolute;
+  inset: -14% -20%;
+  background:
+    radial-gradient(ellipse 92% 52% at 26% 10%, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.04) 45%, rgba(255, 255, 255, 0) 76%),
+    linear-gradient(155deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.01) 42%, rgba(0, 0, 0, 0.22) 100%);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.12), inset 0 -10px 18px rgba(0, 0, 0, 0.28);
+  animation: nrWatchDrift 14s ease-in-out infinite alternate;
+  pointer-events: none;
+  z-index: 5;
+}}
+.nr-watch-screen::after {{
+  content: "";
+  position: absolute;
+  inset: -55% -35%;
+  background: linear-gradient(
+    120deg,
+    transparent 34%,
+    rgba(255, 255, 255, 0.025) 44%,
+    rgba(255, 255, 255, 0.08) 50%,
+    rgba(255, 255, 255, 0.025) 56%,
+    transparent 66%
+  );
+  mix-blend-mode: screen;
+  animation: nrWatchSheen 9s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 6;
+}}
+@keyframes nrWatchDrift {{
+  0% {{ transform: translate3d(-4%, -3%, 0) scale(1); opacity: 0.78; }}
+  50% {{ transform: translate3d(3%, 2%, 0) scale(1.03); opacity: 0.96; }}
+  100% {{ transform: translate3d(5%, -1%, 0) scale(1.01); opacity: 0.82; }}
+}}
+@keyframes nrWatchSheen {{
+  0% {{ transform: translate3d(-52%, -18%, 0); opacity: 0.18; }}
+  48% {{ transform: translate3d(6%, 2%, 0); opacity: 0.72; }}
+  100% {{ transform: translate3d(54%, 18%, 0); opacity: 0.18; }}
+}}
+  45% {{ opacity:0.55; }}
+  65%,100% {{ transform:translateX(65%) translateY(12%); opacity:0; }}
+}}
+</style>
+  <div class="nr-watch-device">
+    <style id="nr-watch-bevel-css">
+.nr-watch-bevel-glint {{{{
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  border-radius: inherit;
+  -webkit-mask-image: url("/assets/bg/watch-frame-ultra.png");
+  mask-image: url("/assets/bg/watch-frame-ultra.png");
+  -webkit-mask-mode: alpha;
+  mask-mode: alpha;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  background:
+    radial-gradient(
+      ellipse 78% 38% at 38% 28%,
+      rgba(255, 255, 255, 0.24) 0%,
+      rgba(255, 255, 255, 0.085) 46%,
+      rgba(255, 255, 255, 0) 76%
+    ),
+    linear-gradient(
+      126deg,
+      transparent 33%,
+      rgba(255, 255, 255, 0.045) 44%,
+      rgba(255, 255, 255, 0.17) 50%,
+      rgba(255, 255, 255, 0.045) 56%,
+      transparent 67%
+    );
+  mix-blend-mode: screen;
+  opacity: 0.92;
+  animation: nrWatchBevelSweep 13s ease-in-out infinite alternate;
+}}}}
+@keyframes nrWatchBevelSweep {{{{
+  0% {{{{ transform: translate3d(-6%, -4%, 0) scale(1); opacity: 0.76; }}}}
+  50% {{{{ transform: translate3d(4%, 2%, 0) scale(1.025); opacity: 1; }}}}
+  100% {{{{ transform: translate3d(7%, -1%, 0) scale(1.015); opacity: 0.82; }}}}
+}}}}
+@media (prefers-reduced-motion: reduce) {{{{
+  .nr-watch-bevel-glint {{{{
+    animation: none;
+    transform: none;
+    opacity: 0.75;
+  }}}}
+}}}}
+</style>
+    <img class="nr-watch-frame-img" src="/assets/bg/watch-frame-ultra.png" alt="" aria-hidden="true">
+    <span class="nr-watch-bevel-glint" aria-hidden="true"></span>
+<span class="nr-watch-crown" aria-hidden="true"></span>
+    <span class="nr-watch-btn" aria-hidden="true"></span>
+    <div class="nr-watch-screen">
+      <div class="nr-watch-top"><span>{esc(t['title'])}</span><span>GPS</span></div>
+      <div class="nr-watch-ring" id="{prefix}WatchRing" style="transform:rotate({deg}deg);">
+        <span class="nr-watch-arrow" aria-hidden="true"></span>
+        <img id="{prefix}WatchIcon" src="{use_icon}" width="56" height="56" alt="{esc(use_label)} ikon" style="object-fit:contain;transform:rotate(-{deg}deg);">
+      </div>
+      <div>
+        <div id="{prefix}WatchSp" style="font-size:.96rem;font-weight:800;color:var(--watch-accent);">{esc(use_label)}</div>
+        <div class="nr-watch-dist" id="{prefix}WatchDist">{esc(dist)}</div>
+        <div class="nr-watch-sub" id="{prefix}WatchDir">{esc(dir_text)}</div>
+      </div>
+    </div>
+  </div>
+</div>"""
+
+
+def build_barradar_page(app, today_iso: str, media, sp_count: int):
+    mailto = f"mailto:{SUPPORT_EMAIL}?subject=Bevaka%20B%C3%A4rradar&body=Hej%2C%20meddela%20mig%20g%C3%A4rna%20n%C3%A4r%20B%C3%A4rradar%20l%C3%A4ggs%20ut%20i%20App%20Store!"
+    bg_img = '<img class="hero-backdrop" src="/assets/bg/bg-bar-hero.jpg?v=bar3" alt="Svensk barrskog i skymning med blåbär och lingon" fetchpriority="high">'
+    biotop_bg_img = '<img class="sec-bg-img" src="/assets/bg/bg-bar-mire.jpg?v=bar3" loading="lazy" alt="Svensk myrmark med hjortron och tranbär i morgondimma">'
+
+    berries = BARRADAR_BERRIES
+    baskets = BARRADAR_BASKETS
+    sp_by_slug = {b["slug"]: b for b in berries}
+
+    bar_count = len(berries)
+    now_m = datetime.date.today().month
+    active_now = [b for b in berries if b["start"] <= now_m <= b["end"]]
+    display_m = now_m if active_now else 8
+    ssr_active = active_now if active_now else [b for b in berries if b["start"] <= display_m <= b["end"]]
+
+    county_opts = "".join(
+        f'<option value="{c["slug"]}"{" selected" if c["slug"] == "uppsala" else ""}>{esc(c["name"])}</option>'
+        for c in SWEDISH_COUNTIES
+    )
+    month_buttons = "".join(
+        f'<button type="button" class="month-btn{" active" if m == display_m else ""}" data-bar-month="{m}">{MONTHS_SV[m]}</button>'
+        for m in range(1, 13)
+    )
+    _chip_sep = '<span style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;">, </span>'
+    hero_strip = f"\n{_chip_sep}\n".join(
+        f'<a class="hero-pin-chip" href="/bar/{b["slug"]}/"><img src="/assets/berries/pin-{b["slug"]}.png" width="28" height="28" alt=""><span>{esc(b["name"])}</span></a>'
+        for b in berries[:5]
+    )
+
+    ssr_cards = "".join(_bar_sp_card_html(b) for b in berries)
+    basket_cards = "".join(_bar_basket_card_html(bk, sp_by_slug) for bk in baskets)
+
+    sp_checkboxes = (
+        '<label class="follow-chk follow-chk-all" data-name="alla bar i sasong">'
+        '<input type="checkbox" name="barFollowSp" value="all" checked>'
+        '<span>Alla 17 bärarter i säsong</span></label>'
+        + "".join(
+            f'<label class="follow-chk" data-name="{esc(b["name"].lower())}">'
+            f'<input type="checkbox" name="barFollowSp" value="{b["slug"]}">'
+            f'<span>{esc(b["name"])}</span></label>'
+            for b in sorted(berries, key=lambda x: x["name"].lower())
+        )
+    )
+
+    faqs = [
+        (
+            "Vilken app hittar vilda bär i Sverige?",
+            "Bärradar är en svensk iOS-app från Naturradar som förutsäger var 17 vilda svenska bärarter trivs – baserat på öppna geodata från SLU Skogskarta, Naturvårdsverket (NMD), SGU, Skogsstyrelsen och SMHI.",
+        ),
+        (
+            "Hur fungerar Bärradar jämfört med Svampradar?",
+            "Bärradar bygger på samma 10-meters geodata-motor och iPhone/Apple Watch-upplevelse som Svampradar, men med egna biologiska bärmodeller validerade mot SLU Artportalen. Kalhyggen och bryn som ratas av svamp gynnar exempelvis hallon och smultron, medan öppna vitmossmyrar lyfter fram hjortron och tranbär.",
+        ),
+        (
+            "Hur beräknar appen när bären mognar?",
+            "Bärradar använder växtsäsongens värmesumma som automatiskt skiftar mognadsfönstret 3–5 veckor från Skåne till Norrbotten, kombinerat med sommarfukt/torka, blomningsfrost på våren och artanpassad höstfrost (där frost skadar sommarbär men förbättrar slånbär, rönnbär och tranbär).",
+        ),
+        (
+            "Vad kostar Bärradar?",
+            ("Appen är gratis att ladda ner och startkorgen (blåbär, nypon och kråkbär) ingår alltid gratis. Du kan låsa upp enskilda bärarter permanent för 39 kr, fyra temakorgar för 69–99 kr, alla 17 arter permanent för 249 kr, eller välja Årskort Pro (Early Bird 139 kr t.o.m. 31 maj, ord. 179 kr fr.o.m. 1 juni – engångsköp utan automatisk förnyelse) med 5×5 km offlinekartor samt hjortron och åkerbär." if get_barradar_pricing()["earlyBirdActive"] else "Appen är gratis att ladda ner och startkorgen (blåbär, nypon och kråkbär) ingår alltid gratis. Du kan låsa upp enskilda bärarter permanent för 39 kr, fyra temakorgar för 69–99 kr, alla 17 arter permanent för 249 kr, eller välja Årskort Pro (179 kr/år, engångsköp utan automatisk förnyelse) med 5×5 km offlinekartor samt hjortron och åkerbär."),
+        ),
+        (
+            "Fungerar Bärradar offline i skogen och på fjällmyren?",
+            "Ja. Med Årskort Pro kan du spara krypterade offlinekartor (5×5 km) som fungerar i flygplansläge direkt på iPhone, och synkad Apple Watch-kompass guidar dig till bärzonerna och tillbaka till bilen.",
+        ),
+        (
+            "Visar Bärradar andra personers hemliga hjortronmyrar?",
+            "Nej. Bärradar avslöjar aldrig privata bärställen. Alla hotspots räknas fram ur öppna natur-, jordarts- och klimatdata, och dina egna sparade bärställen ligger privat på din enhet.",
+        ),
+        (
+            "Vilka giftiga förväxlingsarter varnar appen för?",
+            "Varje art har kännetecken och förväxlingskontroll, bland annat varningar för giftiga bär som trolldruva, tibast och liljekonvalj samt tydlig anvisning när bär måste kokas (som fläderbär och rönnbär).",
+        ),
+    ]
+    faq_html = "".join(f'<details class="faq"><summary>{esc(q)}</summary><p>{esc(a)}</p></details>' for q, a in faqs)
+
+    bar_js = r"""
+<script>
+(() => {
+  const BERRIES = __BERRIES_JSON__;
+  const COUNTIES = __COUNTIES_JSON__;
+  const MONTHS_FULL = ["","januari","februari","mars","april","maj","juni","juli","augusti","september","oktober","november","december"];
+  const nowM = new Date().getMonth() + 1;
+  let selectedMonth = BERRIES.some(b => nowM >= b.start && nowM <= b.end) ? nowM : 8;
+  let filterMode = "month";
+  let searchQ = "";
+
+  const monthBtns = Array.from(document.querySelectorAll("[data-bar-month]"));
+  const cards = Array.from(document.querySelectorAll("#barCalendarGrid .bar-sp-card"));
+  const calCount = document.getElementById("barCalendarCount");
+  const searchEl = document.getElementById("barSpSearch");
+  const filterBtns = Array.from(document.querySelectorAll("[data-bar-filter]"));
+  const basketMonthEl = document.getElementById("barBasketsMonth");
+  const countySel = document.getElementById("barCountySelect");
+  const followCounty = document.getElementById("barFollowCounty");
+
+  function applyCalendar() {
+    let shown = 0;
+    const q = searchQ.trim().toLowerCase();
+    cards.forEach(c => {
+      const s = Number(c.dataset.start), e = Number(c.dataset.end);
+      const inM = selectedMonth >= s && selectedMonth <= e;
+      let ok = !q || (c.dataset.name || "").includes(q);
+      if (filterMode === "month") ok = ok && inM;
+      else if (filterMode === "free") ok = ok && c.dataset.free === "1";
+      c.style.display = ok ? "" : "none";
+      if (ok) shown++;
+    });
+    if (calCount) {
+      if (filterMode === "all") calCount.textContent = "Visar " + shown + " av " + BERRIES.length + " bärarter";
+      else if (filterMode === "free") calCount.textContent = shown + " gratis bärarter i startkorgen";
+      else calCount.textContent = shown + " av " + BERRIES.length + " bärarter i säsong i " + MONTHS_FULL[selectedMonth];
+    }
+    if (basketMonthEl) basketMonthEl.textContent = MONTHS_FULL[selectedMonth];
+  }
+
+  monthBtns.forEach(btn => btn.addEventListener("click", () => {
+    selectedMonth = Number(btn.dataset.barMonth);
+    filterMode = "month";
+    monthBtns.forEach(x => x.classList.toggle("active", x === btn));
+    filterBtns.forEach(x => x.classList.toggle("active", x.dataset.barFilter === "month"));
+    applyCalendar();
+  }));
+
+  filterBtns.forEach(btn => btn.addEventListener("click", () => {
+    filterMode = btn.dataset.barFilter;
+    filterBtns.forEach(x => x.classList.toggle("active", x === btn));
+    applyCalendar();
+  }));
+
+  if (searchEl) searchEl.addEventListener("input", () => {
+    searchQ = searchEl.value || "";
+    if (searchQ.trim() && filterMode === "month") {
+      filterMode = "all";
+      filterBtns.forEach(x => x.classList.toggle("active", x.dataset.barFilter === "all"));
+    }
+    applyCalendar();
+  });
+
+  const wxTitle = document.getElementById("barWxTitle");
+  const wxScoreNum = document.getElementById("barWxScoreNum");
+  const wxScoreDesc = document.getElementById("barWxScoreDesc");
+  const wxTip = document.getElementById("barWxTip");
+  const wxShareBtn = document.getElementById("barWxShareBtn");
+  const wxKorgLink = document.getElementById("barWxKorgLink");
+
+  function updateCountyWeather(slug) {
+    const c = COUNTIES.find(x => x.slug === slug) || COUNTIES[0];
+    if (!c) return;
+    if (followCounty && followCounty.value !== "all") followCounty.value = c.slug;
+    if (wxKorgLink) wxKorgLink.href = "/bar/korgar/?lan=" + encodeURIComponent(c.slug);
+    const isNorth = (c.zone === "northCentral" || c.zone === "subalpine");
+    const isSouth = (c.zone === "south");
+    let score = 7, desc = "", tip = "";
+    if (nowM >= 7 && nowM <= 9) {
+      score = isNorth && nowM === 7 ? 7 : 9;
+      desc = isNorth
+        ? "Högsäsong i norr: hjortron på öppna myrar och blåbär/lingon i frisk barrskog."
+        : "Toppsäsong för blåbär, hallon, lingon och bryn-arter – håll koll på sommarfukt i värmesumma-modellen.";
+      tip = "Tips i " + c.name + ": kombinera soliga hyggen (hallon) med skuggigare blåbärsris vid torr väderlek.";
+    } else if (nowM === 10 || nowM === 11) {
+      score = 6;
+      desc = "Frostbär i fokus: tranbär på vitmossmyrar samt slånbär och rönnbär som rundas av efter nattfrost.";
+      tip = "Tips i " + c.name + ": leta öppna gungflymyrar för tranbär och soliga snår för slånbär efter första frosten.";
+    } else if (nowM === 6) {
+      score = isSouth ? 7 : 5;
+      desc = "Tidig mognad: smultron på soliga dikeskanter och bryn, medan blåbär och hjortron bygger värmesumma-värmesumma.";
+      tip = "Tips i " + c.name + ": kolla sydvända gläntor för de första smultronen.";
+    } else {
+      score = 4;
+      desc = "Vintervila i bärmarken – perfekt läge att utforska Bärradars Habitat-läge och planera sommarens myrar och bryn.";
+      tip = "I " + c.name + " startar smultron i juni och blåbär/hjortron tar fart i juli–augusti utifrån årets värmesumma (GDD5).";
+    }
+    if (wxTitle) wxTitle.textContent = "Bärprognos & mognad: " + score + "/10 i " + c.name;
+    if (wxScoreNum) wxScoreNum.textContent = score + "/10";
+    if (wxScoreDesc) wxScoreDesc.textContent = desc;
+    if (wxTip) wxTip.textContent = tip;
+  }
+
+  if (countySel) {
+    countySel.addEventListener("change", () => updateCountyWeather(countySel.value));
+    updateCountyWeather(countySel.value);
+  }
+
+  if (wxShareBtn) {
+    wxShareBtn.addEventListener("click", async () => {
+      const lanSlug = countySel ? countySel.value : "uppsala";
+      const shareUrl = "https://naturradar.se/bar/korgar/?lan=" + encodeURIComponent(lanSlug);
+      const txt = (wxTitle ? wxTitle.textContent : "Bärradar") + " – " + shareUrl;
+      if (navigator.share) { try { await navigator.share({ title: "Bärradar", text: txt, url: shareUrl }); return; } catch (_) {} }
+      if (navigator.clipboard) { try { await navigator.clipboard.writeText(txt); wxShareBtn.textContent = "Länk kopierad ✓"; setTimeout(() => { wxShareBtn.textContent = "Dela bärprognos"; }, 2200); } catch (_) {} }
+    });
+  }
+
+  const spSearch = document.getElementById("barFollowSpeciesSearch");
+  const spChecks = Array.from(document.querySelectorAll('input[name="barFollowSp"]'));
+  const spSummary = document.getElementById("barFollowSpeciesSummary");
+  const presetBtns = Array.from(document.querySelectorAll("[data-bar-preset]"));
+  const followForm = document.getElementById("barFollowCountyForm");
+  const followStatus = document.getElementById("barFollowStatus");
+
+  function syncFollowSummary() {
+    const allChk = spChecks.find(x => x.value === "all");
+    const picked = spChecks.filter(x => x.value !== "all" && x.checked);
+    if (allChk && allChk.checked) {
+      if (spSummary) spSummary.textContent = "Alla 17 bärarter i säsong";
+    } else if (picked.length === 0) {
+      if (spSummary) spSummary.textContent = "Inga valda";
+    } else if (picked.length <= 3) {
+      if (spSummary) spSummary.textContent = picked.map(x => x.nextElementSibling.textContent).join(", ");
+    } else {
+      if (spSummary) spSummary.textContent = picked.length + " bärarter valda";
+    }
+  }
+
+  spChecks.forEach(chk => chk.addEventListener("change", () => {
+    const allChk = spChecks.find(x => x.value === "all");
+    if (chk.value === "all" && chk.checked) spChecks.forEach(x => { if (x.value !== "all") x.checked = false; });
+    else if (chk.value !== "all" && chk.checked && allChk) allChk.checked = false;
+    syncFollowSummary();
+  }));
+
+  presetBtns.forEach(btn => btn.addEventListener("click", () => {
+    presetBtns.forEach(x => x.classList.toggle("is-active", x === btn));
+    const mode = btn.dataset.barPreset;
+    const classic = ["blabar", "lingon", "hallon", "smultron", "hjortron"];
+    spChecks.forEach(x => {
+      if (mode === "all") x.checked = (x.value === "all");
+      else if (mode === "klassiker") x.checked = classic.includes(x.value);
+      else x.checked = false;
+    });
+    syncFollowSummary();
+  }));
+
+  if (spSearch) {
+    spSearch.addEventListener("input", () => {
+      const q = spSearch.value.trim().toLowerCase();
+      document.querySelectorAll("#barFollowSpeciesList .follow-chk").forEach(lbl => {
+        lbl.style.display = (!q || (lbl.dataset.name || "").includes(q)) ? "" : "none";
+      });
+    });
+  }
+
+  if (followForm) {
+    followForm.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const emailInp = document.getElementById("barFollowEmail");
+      const email = emailInp ? emailInp.value.trim() : "";
+      if (!email) return;
+      const countySlug = followCounty ? followCounty.value : "all";
+      const lan = followCounty ? followCounty.options[followCounty.selectedIndex].text : "Hela Sverige";
+      const checkedSp = Array.from(document.querySelectorAll('#barFollowSpeciesList input[type="checkbox"]:checked')).map(b => b.value);
+      const spList = (!checkedSp.length || checkedSp.includes("all")) ? ["all"] : checkedSp;
+      const checkedAlerts = Array.from(followForm.querySelectorAll('input[name="barAlert"]:checked')).map(b => b.value);
+      const alertTypes = checkedAlerts.length ? checkedAlerts : ["launch", "gdd5", "frost"];
+      const arter = spSummary ? spSummary.textContent : "Alla bärarter";
+      if (followStatus) followStatus.textContent = "Sparar bevakning…";
+      fetch("https://api.naturradar.se/api/v1/berries/subscribe", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email, county: countySlug, countyName: lan, species: spList, alertTypes })
+      }).then(r => {
+        if (!r.ok) throw new Error("status " + r.status);
+        if (followStatus) followStatus.textContent = "Nästan klart! Vi har skickat ett bekräftelsemejl till " + email + " – klicka på knappen i mejlet för att aktivera din Bärradar-bevakning.";
+        if (emailInp) emailInp.value = "";
+      }).catch(() => {
+        const subj = encodeURIComponent("Bevaka Bärradar – " + lan);
+        const nl = String.fromCharCode(10);
+        const body = encodeURIComponent("Hej! Meddela mig vid lansering och bärsäsong." + nl + "E-post: " + email + nl + "Län: " + lan + nl + "Arter: " + arter);
+        if (followStatus) followStatus.innerHTML = 'Aktivera din bevakning direkt via mejl: <a href="mailto:support@naturradar.se?subject=' + subj + '&body=' + body + '" style="color:#F7DA96;text-decoration:underline;">Skicka bevakningsmejl för ' + lan + ' →</a>';
+      });
+    });
+  }
+
+  const watchSamples = [
+    { slug: "blabar", name: "Blåbär", dist: "14 m", dir: "NNO · 24°", deg: 24 },
+    { slug: "hjortron", name: "Hjortron", dist: "28 m", dir: "NV · 318°", deg: 318 },
+    { slug: "lingon", name: "Lingon", dist: "9 m", dir: "Ö · 86°", deg: 86 },
+    { slug: "hallon", name: "Hallon", dist: "19 m", dir: "SV · 214°", deg: 214 },
+  ];
+  let wIdx = 0;
+  setInterval(() => {
+    wIdx = (wIdx + 1) % watchSamples.length;
+    const it = watchSamples[wIdx];
+    const img = document.getElementById("barWatchIcon");
+    const sp = document.getElementById("barWatchSp");
+    const dist = document.getElementById("barWatchDist");
+    const dir = document.getElementById("barWatchDir");
+    const ring = document.getElementById("barWatchRing");
+    if (img) img.src = "/assets/berries/pin-" + it.slug + ".png";
+    if (sp) sp.textContent = it.name;
+    if (dist) dist.textContent = it.dist;
+    if (dir) dir.textContent = it.dir;
+    if (ring) ring.style.transform = "rotate(" + it.deg + "deg)";
+  }, 3800);
+
+  const proofEl = document.getElementById("barLiveProof");
+  const findsBox = document.getElementById("barFindsGrid");
+  fetch("https://api.naturradar.se/api/v1/berries/finds", { cache: "no-store" })
+    .then(r => r.ok ? r.json() : null)
+    .then(j => {
+      const list = (j && Array.isArray(j.finds)) ? j.finds : [];
+      if (proofEl) proofEl.textContent = list.length > 0 ? (list.length + " bärfynd rapporterade") : "Bärdata live · lanseras snart";
+      if (findsBox && list.length > 0) {
+        findsBox.innerHTML = list.slice(0, 6).map(f => {
+          const sp = f.species || "blabar";
+          const b = BERRIES.find(x => x.slug === sp);
+          return '<article class="card bar-find-card"><img src="/assets/berries/pin-' + sp + '.png" width="38" height="38" alt=""><div><strong>' + (b ? b.name : sp) + '</strong><div style="font-size:.82rem;color:var(--muted);">' + (f.county || "Sverige") + ' · ' + (f.when || "Nyligen") + '</div></div></article>';
+        }).join("");
+      }
+    })
+    .catch(() => {
+      if (proofEl) proofEl.textContent = "Bärdata live · 17 bärarter";
+    });
+
+  applyCalendar();
+})();
+</script>
+""".replace("__BERRIES_JSON__", json.dumps(berries, ensure_ascii=False)).replace("__COUNTIES_JSON__", json.dumps(SWEDISH_COUNTIES, ensure_ascii=False))
+
+    live_headline = (
+        f"{len(active_now)} svenska bärarter i säsong i {MONTHS_FULL_SV[now_m]}"
+        if active_now
+        else "17 svenska bärarter klara i växtplatsmodellen (högsäsong juni–november)"
+    )
+
+    body = f"""{BAR_SHARED_CSS}
+<section class="hero" id="heroSection">
+  {bg_img}
+  <div class="hero-raster" aria-hidden="true"></div>
+  <div class="hero-scrim" aria-hidden="true"></div>
+  <div class="wrap hero-grid">
+    <div>
+      <img class="family-hero-logo" src="{app['logo']}" width="128" height="128" alt="Bärradar logotyp">
+      <div class="eyebrow">Svenska geodata · {bar_count} bärarter · iPhone &amp; Apple Watch</div>
+      <h1>Hitta bär – direkt i markerna</h1>
+      <p class="hero-lead"><strong>Bärradar</strong> är en svensk iOS-app från Naturradar som förutsäger var {bar_count} vilda bärarter växer utifrån mark-, skogs-, myr- och väderdata från SLU, NMD, SGU, Skogsstyrelsen och SMHI.</p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="{mailto}">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.73-.89 1.22-2.12 1.09-3.32-1.05.04-2.32.7-3.08 1.58-.67.77-1.26 2.02-1.1 3.21 1.18.09 2.36-.59 3.09-1.47z"/></svg>
+          Bevaka lansering i App Store
+        </a>
+        <a class="btn btn-ghost" href="/bar/arter/">Utforska {bar_count} bärarter</a>
+      </div>
+      <p style="margin:12px 0 0;font-size:0.86rem;opacity:0.9;line-height:1.45;">
+        Status: <strong>Under utveckling</strong> för iPhone &amp; Apple Watch. <a href="https://apps.apple.com/se/app/svampradar/id6843344740" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;">Svampradar är släppt på App Store</a> och <a href="/blommor/" style="color:inherit;text-decoration:underline;">Blomradar står näst på tur</a>.
+      </p>
+      <div class="hero-micro">
+        <span><span class="chk">✓</span>3 gratisbär ingår alltid</span>
+        <span><span class="chk">✓</span>Fungerar offline (5×5 km)</span>
+        <span><span class="chk">✓</span>På handleden (Apple Watch)</span>
+        <span><span class="chk">✓</span>Inget konto krävs</span>
+        <span>Inget månadsabonnemang</span>
+      </div>
+      <div class="hero-species-strip" aria-label="Utvalda bärarter i Bärradar">{hero_strip}</div>
+    </div>
+
+    {build_phone_mockup(media, domain="berries")}
+  </div>
+</section>
+
+<div class="live-band">
+  <div class="wrap live-inner">
+    <div>
+      <span class="live-dot" aria-hidden="true"></span>
+      <strong id="barLiveSeasonHeadline">{esc(live_headline)}</strong>
+    </div>
+    <div class="live-band-right">
+      <span id="barLiveProof" class="live-proof-pill">Bärdata live · 17 bärarter</span>
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:.82rem;">
+        <span style="opacity:.8;">Ditt län:</span>
+        <select id="barCountySelect" class="live-county-sel" aria-label="Välj ditt län">{county_opts}</select>
+      </label>
+    </div>
+  </div>
+</div>
+
+<section class="sec">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <h2>Byggd för svensk bärmark – inte gissningar</h2>
+      <p>Bärradar analyserar verkliga svenska miljö- och klimatdata för att hitta rätt skog, myr, kustremsa och hygge – utan att röja någons hemliga bärställen.</p>
+    </div>
+    <div class="grid-3">
+      <article class="card reveal">
+        <span class="card-kicker">Kartor &amp; täthet</span>
+        <h3>10-meters skogs-, myr- &amp; brynmodell</h3>
+        <p>Kalibrerad mot SLU Artportalen med NMD-marktäcke, SLU-trädslag, SGU-jordarter, kustbuffertar och klimatzoner – så hjortron hamnar på rätt vitmossmyr och havtorn längs kusten.</p>
+      </article>
+      <article class="card reveal">
+        <span class="card-kicker">{bar_count} svenska bärarter</span>
+        <h3>Från blåbär &amp; lingon till hjortron &amp; åkerbär</h3>
+        <p>Varje bärart har egen biotopmodell, skördefönster, egen kartikon, kännetecken och förväxlingskontroll – med blåbär, nypon och kråkbär gratis från start.</p>
+      </article>
+      <article class="card reveal">
+        <span class="card-kicker">Mognad, frost &amp; offline</span>
+        <h3>värmesumma-värmesumma &amp; offlinekarta i flygplansläge</h3>
+        <p>Kombinera året-runt Habitat-läge med värmesumma som skiftar mognaden från söder till norr, frostväxel för höstbär och krypterad 5×5 km offlinekarta utan mobiltäckning.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="sec sec-alt" id="kalender">
+  <div class="wrap" id="arter">
+    <div class="sec-head reveal">
+      <h2>Svensk bärkalender – vad mognar när?</h2>
+      <p>Välj månad eller filtrera bland alla {bar_count} vilda svenska bärarter, och klicka på ett bär för komplett biotop- och säkerhetsguide.</p>
+    </div>
+    <div class="month-bar" role="tablist" aria-label="Välj månad">{month_buttons}</div>
+    <div class="bar-filter-bar">
+      <input type="search" id="barSpSearch" class="bar-search" placeholder="Sök bärart, latin eller växtplats…" aria-label="Sök bland 17 bärarter">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="filter-btn active" data-bar-filter="month">Vald månad</button>
+        <button type="button" class="filter-btn" data-bar-filter="all">Alla 17 arter</button>
+        <button type="button" class="filter-btn" data-bar-filter="free">Gratis startkorg (3)</button>
+      </div>
+    </div>
+    <p id="barCalendarCount">{len(ssr_active)} av {bar_count} bärarter i säsong i {MONTHS_FULL_SV[display_m]}</p>
+    <div class="species-grid" id="barCalendarGrid">{ssr_cards}</div>
+    <p style="margin-top:22px;"><a class="btn btn-primary" href="/bar/arter/">Visa hela bärkatalogen med alla {bar_count} arter →</a></p>
+  </div>
+</section>
+
+<section class="sec sec-organic-bg" id="korgar-i-sasong" aria-labelledby="bar-korgar-heading" style="--sec-bg:url('/assets/bg/bg-bar-bryn.jpg?v=bar3')">
+  <div class="wrap" id="korgar">
+    <div class="sec-head reveal">
+      <h2 id="bar-korgar-heading">Bärkorgar i säsong (<span id="barBasketsMonth">{MONTHS_FULL_SV[display_m]}</span>)</h2>
+      <p>Engångsköp som låser upp utvalda bärarter permanent i appen – <strong>69–99 kr per temakorg</strong>, 39 kr per enskild art eller alla 17 bärarter för <strong>249 kr</strong>. Inget månadsabonnemang.</p>
+    </div>
+    <div class="bk-grid" id="barBasketsGrid">{basket_cards}</div>
+    <p style="margin-top:20px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
+      <a class="btn btn-ghost" href="/bar/korgar/">Se bästa bärkorgen &amp; topparter för ditt län →</a>
+    </p>
+  </div>
+</section>
+<style id="nr-bar-scheme-fix">
+#korgar, #barvader, #apple-watch {{
+  --accent: #df9438 !important;
+  --accent-hi: #f7da96 !important;
+  --accent-soft: rgba(247, 218, 150, 0.16) !important;
+}}
+#korgar .card,
+#korgar .bk-card,
+#korgar .bar-bk-hero,
+#korgar .sp-card {{
+  background: linear-gradient(160deg, rgba(36, 49, 84, 0.92), rgba(13, 18, 32, 0.96)) !important;
+  border-color: rgba(247, 218, 150, 0.26) !important;
+  color: #fffdf8 !important;
+}}
+#korgar .bk-save-pill,
+#korgar .bk-sp-chip,
+#korgar .bar-bk-chips span,
+#korgar .bar-bk-chips a,
+#korgar .chip,
+#korgar .pill {{
+  background: rgba(247, 218, 150, 0.14) !important;
+  border-color: rgba(247, 218, 150, 0.34) !important;
+  color: #f7da96 !important;
+}}
+#barvader {{
+  background:
+    linear-gradient(180deg, rgba(13, 18, 32, 0.84), rgba(20, 28, 51, 0.92)),
+    var(--sec-bg) center / cover no-repeat !important;
+  color: #fffdf8 !important;
+}}
+#barvader .card,
+#barvader .follow-chk,
+#barvader .follow-chk-grid label,
+#barvader .follow-chk-grid .chk {{
+  background: rgba(18, 26, 46, 0.82) !important;
+  border-color: rgba(247, 218, 150, 0.26) !important;
+  color: #fffdf8 !important;
+}}
+#barvader .follow-pill {{
+  background: rgba(247, 218, 150, 0.14) !important;
+  border-color: rgba(247, 218, 150, 0.32) !important;
+  color: #f7da96 !important;
+}}
+#apple-watch {{
+  background:
+    linear-gradient(180deg, rgba(20, 28, 51, 0.78), rgba(13, 18, 32, 0.92)),
+    var(--sec-bg) center / cover no-repeat !important;
+  color: #fffdf8 !important;
+}}
+
+#barvader select,
+#barvader input[type="text"],
+#barvader input[type="email"],
+#barvader input[type="search"],
+#barvader .follow-species-box,
+#barvader .follow-box,
+#barvader .follow-group,
+#barvader .follow-chk-grid,
+#barvader fieldset {{
+  background: rgba(14, 21, 38, 0.88) !important;
+  border-color: rgba(247, 218, 150, 0.24) !important;
+  color: #fffdf8 !important;
+}}
+#barvader input::placeholder {{
+  color: rgba(214, 224, 245, 0.55) !important;
+}}
+
+/* Rensa sista gröna rutorna och oliv-pillren i #barvader */
+#barvader form > div,
+#barvader [class*="follow-"]:not(button):not(.follow-pill):not(.follow-chk),
+#barvader .card div[style*="background"] {{
+  background: rgba(16, 24, 44, 0.86) !important;
+  border-color: rgba(247, 218, 150, 0.22) !important;
+}}
+#barvader .follow-chk,
+#barvader .follow-chk-grid label {{
+  background: transparent !important;
+  border-color: transparent !important;
+}}
+#barvader .follow-pill,
+#barvader .follow-count,
+#barvader button:not([type="submit"]) {{
+  background: rgba(36, 49, 84, 0.78) !important;
+  border: 1px solid rgba(247, 218, 150, 0.34) !important;
+  color: #f7da96 !important;
+}}
+#barvader .follow-pill.active,
+#barvader button:not([type="submit"]).active {{
+  background: linear-gradient(135deg, #c43e52, #df9438) !important;
+  border-color: #f7da96 !important;
+  color: #fffdf8 !important;
+}}
+#barvader input[type="checkbox"] {{
+  accent-color: #df9438 !important;
+}}
+</style>
+<section class="sec sec-organic-bg" id="barvader" aria-labelledby="barvader-heading" style="--sec-bg:url('/assets/bg/bg-bar-mire.jpg?v=bar3')">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <h2 id="barvader-heading">Bärväder, mognadsprognos &amp; påminnelse för ditt län</h2>
+      <p>Mognadsprognos byggd på värmesumma (GDD5), sommarfukt och frost – plus mejlpåminnelse vid lansering och bärsäsong.</p>
+    </div>
+    <div class="pulse-grid">
+      <article class="card wx-card reveal" id="barWxShareCard">
+        <div class="bk-top">
+          <span class="card-kicker">Mognad &amp; väderläge</span>
+          <span class="wx-status-pill">SMHI + värmesumma</span>
+        </div>
+        <h3 id="barWxTitle" style="margin:2px 0 0;">Bärprognos &amp; mognad: –/10 i Uppsala län</h3>
+        <div class="wx-score-row">
+          <span class="wx-score-num" id="barWxScoreNum">–/10</span>
+          <span class="wx-score-ctx" id="barWxScoreDesc">Beräknar mognadsläge utifrån län, årstid och värmesumma…</span>
+        </div>
+        <p id="barWxTip" style="margin:0;font-size:.86rem;color:var(--muted);">Välj ditt län i menyraden högst upp för lokal mognadsöversikt.</p>
+        <div class="wx-actions">
+          <button type="button" class="btn btn-primary" id="barWxShareBtn">Dela bärprognos</button>
+          <a class="btn btn-ghost" id="barWxKorgLink" href="/bar/korgar/?lan=uppsala">Bästa korgen för länet →</a>
+        </div>
+      </article>
+
+      <article class="card reveal" id="folj-ditt-lan">
+        <span class="card-kicker">Följ ditt län</span>
+        <h3 style="margin:6px 0 4px;">Få mejl när Bärradar släpps &amp; bären mognar</h3>
+        <p style="margin:0 0 8px;font-size:.9rem;color:var(--muted);">Välj län och favoritbär så meddelar vi vid lansering och när värmesumman slår in. Ingen spam.</p>
+        <form id="barFollowCountyForm" class="follow-form">
+          <select id="barFollowCounty" aria-label="Välj län att följa"><option value="all">Alla län (Hela Sverige)</option>{county_opts}</select>
+          <details class="follow-box" open>
+            <summary class="follow-box-sum">
+              <span>Bärarter att bevaka</span>
+              <span id="barFollowSpeciesSummary" class="follow-badge">Alla 17 bärarter i säsong</span>
+            </summary>
+            <div class="follow-box-body">
+              <div class="follow-tools">
+                <input type="search" id="barFollowSpeciesSearch" placeholder="Filtrera bland 17 bärarter…" aria-label="Filtrera bärarter">
+                <div class="follow-presets">
+                  <button type="button" class="follow-pill is-active" data-bar-preset="all">Alla</button>
+                  <button type="button" class="follow-pill" data-bar-preset="klassiker">Klassiker (5)</button>
+                  <button type="button" class="follow-pill" data-bar-preset="clear">Rensa</button>
+                </div>
+              </div>
+              <div class="follow-chk-grid" id="barFollowSpeciesList">{sp_checkboxes}</div>
+            </div>
+          </details>
+          <div class="follow-opts-block">
+            <span class="follow-sub-lbl">Vad vill du bli påmind om?</span>
+            <div class="follow-opts-grid">
+              <label class="follow-chk"><input type="checkbox" name="barAlert" value="launch" checked><span>App Store-lansering</span></label>
+              <label class="follow-chk"><input type="checkbox" name="barAlert" value="gdd5" checked><span>Mognadsprognos &amp; säsong</span></label>
+              <label class="follow-chk"><input type="checkbox" name="barAlert" value="frost" checked><span>Första frosten (slånbär/tranbär)</span></label>
+              <label class="follow-chk"><input type="checkbox" name="barAlert" value="finds"><span>Nya bärfynd i länet</span></label>
+            </div>
+          </div>
+          <input type="email" id="barFollowEmail" required placeholder="din@epost.se" aria-label="Din e-postadress">
+          <button type="submit" class="btn btn-primary" style="justify-content:center;">Bevaka Bärradar via mejl</button>
+          <p id="barFollowStatus" class="follow-status" role="status" aria-live="polite"></p>
+        </form>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="sec sec-organic-bg" id="apple-watch" aria-labelledby="bar-watch-heading" style="--sec-bg:url('/assets/bg/bg-watch-bar.jpg')">
+  <div class="wrap">
+    <div class="grid-2" style="align-items:center;gap:32px;">
+      <div class="reveal">
+        <span class="card-kicker">Ingår med Apple Watch</span>
+        <h2 id="bar-watch-heading" style="margin:8px 0 12px;">Bärradar direkt på handleden</h2>
+        <p style="color:var(--muted);margin-top:0;">Lämna mobilen i fickan när händerna är fulla av bärhinkar. Har du en Apple Watch ingår vår medföljande watchOS-app utan extra kostnad – automatiskt synkad med din iPhone.</p>
+        <ul class="price-list">
+          <li><strong>Bärvarning i fält:</strong> Klockan knackar lätt på handleden när du närmar dig en het myr, tallhed eller brynzon för din valda bärart.</li>
+          <li><strong>Tydlig riktningspil &amp; avstånd:</strong> Se bärikon, live-kompasspil och meter kvar direkt på urtavlan.</li>
+          <li><strong>Hitta tillbaka till bilen:</strong> Följ riktning och avstånd tillbaka till din parkerade bil när hinken är full.</li>
+          <li><strong>Ingår utan extra köp:</strong> Fungerar direkt med startkorgen, köpta bärkorgar och Årskort Pro.</li>
+        </ul>
+        <p style="color:var(--muted);font-size:0.86rem;margin:14px 0 0;">Kräver Apple Watch med inbyggd kompass (Series 5 eller senare, SE samt Ultra).</p>
+      </div>
+      {build_watch_mockup(domain="berries", prefix="bar")}
+    </div>
+  </div>
+</section>
+
+<section class="sec sec-organic-bg" id="skogsnotiser" aria-labelledby="bar-notiser-heading" style="--sec-bg:url('/assets/bg/bg-bar-moss.jpg?v=bar3');">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <h2 id="bar-notiser-heading"><span class="live-dot" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#4AAD70;margin-right:8px;vertical-align:middle;"></span>Bärnotiser live – senaste 30 fynden i Sverige</h2>
+      <p>Riktiga fynd från Bärradars användare och rapporter från Artportalen (SLU), aggregerade per region.</p>
+    </div>
+
+    <div class="act-stats" id="barActStats">
+      <div class="act-stat"><div class="act-stat-num" id="barActTotal">–</div><div class="act-stat-lbl">Rapporterade fynd</div></div>
+      <div class="act-stat"><div class="act-stat-num" id="barActMembers">–</div><div class="act-stat-lbl">Från användare</div></div>
+      <div class="act-stat"><div class="act-stat-num" id="barActArt">–</div><div class="act-stat-lbl">Från Artportalen (SLU)</div></div>
+      <div class="act-stat"><div class="act-stat-num" id="barActRegionCount">–</div><div class="act-stat-lbl">Aktiva regioner</div></div>
+    </div>
+
+    <div class="act-controls">
+      <div class="act-tabs" role="tablist" aria-label="Filtrera källa">
+        <button type="button" class="act-tab is-active" data-bar-act-source="all">Alla</button>
+        <button type="button" class="act-tab" data-bar-act-source="member">Användare</button>
+        <button type="button" class="act-tab" data-bar-act-source="artportalen">Artportalen (SLU)</button>
+      </div>
+      <span id="barActUpdated" style="font-size:12px;opacity:.75;">Hämtar senaste bärnotiserna…</span>
+    </div>
+
+    <div class="lb-panel" id="barLeaderboardBox" aria-labelledby="barLbHeading" style="margin-bottom:20px;">
+      <div class="lb-head">
+        <h3 id="barLbHeading">Var först i ditt län – topplista (30 dagar)</h3>
+        <span class="lb-sub" id="barLbStatus">Hämtar topplista…</span>
+      </div>
+      <p id="barLbFirstInCounty" style="margin:0 0 12px;font-size:.9rem;color:#F7DA96;"></p>
+      <ol class="lb-list" id="barLeaderboardList"></ol>
+    </div>
+
+    <div class="act-regions" id="barActRegions" aria-label="Filtrera på region"></div>
+    <div class="act-ticker-wrap"><div class="act-ticker-track" id="barActTicker"></div></div>
+    <button type="button" class="act-toggle-btn" id="barActToggleAll">Visa alla notiser</button>
+    <div class="act-grid is-collapsed" id="barActGrid"></div>
+
+    <p class="act-note">Integritet: Användarfynd visar endast svensk region och valt bärnamn — aldrig exakta koordinater eller bärställen.</p>
+  </div>
+</section>
+<script>
+(function(){{
+  const grid = document.getElementById("barActGrid");
+  const regBox = document.getElementById("barActRegions");
+  const upd = document.getElementById("barActUpdated");
+  if (!grid || !regBox) return;
+
+  let allItems = [];
+  let activeSource = "all";
+  let activeRegion = "";
+
+  function escHtml(s){{
+    return String(s || "").replace(/[&<>"']/g, function(c){{
+      return {{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}}[c];
+    }});
+  }}
+
+  function render(){{
+    const filtered = allItems.filter(function(it){{
+      if (activeSource !== "all" && it.source !== activeSource) return false;
+      if (activeRegion && it.region !== activeRegion) return false;
+      return true;
+    }}).slice(0, 30);
+
+    const tk = document.getElementById("barActTicker");
+    const btn = document.getElementById("barActToggleAll");
+    if (!filtered.length) {{
+      grid._cardsHtml = '<div class="act-stat" style="grid-column:1/-1;">Inga bärnotiser matchar valt filter just nu.</div>';
+      if (!grid.classList.contains("is-collapsed")) grid.innerHTML = grid._cardsHtml;
+      if (tk) tk.innerHTML = "";
+      if (btn) btn.textContent = "Visa alla notiser (0)";
+      return;
+    }}
+
+    const cardsHtml = filtered.map(function(it){{
+      const isArt = it.source === "artportalen";
+      const badgeClass = isArt ? "act-badge act-badge-art" : "act-badge act-badge-member";
+      const badgeText = isArt ? "Artportalen (SLU)" : ("Användare • " + (it.reporter || "Bärplockare"));
+      const iconSrc = "/assets/berries/pin-" + encodeURIComponent(it.species) + ".png";
+      const href = "/bar/" + encodeURIComponent(it.species) + "/";
+      const title = it.label || it.species;
+      const meta = (it.region || "Sverige") + " • " + (it.summary || ((it.findCount || 1) + " fynd"));
+      return '<a class="act-card" href="' + href + '">' +
+        '<img class="sn-icon" src="' + iconSrc + '" width="44" height="44" loading="lazy" alt="' + escHtml(title) + '">' +
+        '<div class="act-body">' +
+          '<div class="act-title">' + escHtml(title) + '</div>' +
+          '<div class="' + badgeClass + '">' + escHtml(badgeText) + '</div>' +
+          '<p class="act-meta">' + escHtml(meta) + '</p>' +
+        '</div>' +
+      '</a>';
+    }}).join("");
+    grid._cardsHtml = cardsHtml;
+    grid.innerHTML = grid.classList.contains("is-collapsed") ? "" : cardsHtml;
+    if (tk) tk.innerHTML = cardsHtml;
+    if (btn) {{
+      btn.dataset.cnt = String(filtered.length);
+      if (!btn.dataset.bound) {{
+        btn.dataset.bound = "1";
+        btn.addEventListener("click", function(){{
+          const col = grid.classList.toggle("is-collapsed");
+          grid.innerHTML = col ? "" : (grid._cardsHtml || "");
+          btn.textContent = col ? ("Visa alla notiser (" + btn.dataset.cnt + ")") : "Dölj lista";
+        }});
+      }}
+      if (grid.classList.contains("is-collapsed")) btn.textContent = "Visa alla notiser (" + btn.dataset.cnt + ")";
+    }}
+  }}
+
+  document.querySelectorAll("[data-bar-act-source]").forEach(function(btn){{
+    btn.addEventListener("click", function(){{
+      activeSource = btn.getAttribute("data-bar-act-source") || "all";
+      document.querySelectorAll("[data-bar-act-source]").forEach(function(b){{
+        b.classList.toggle("is-active", b === btn);
+      }});
+      render();
+    }});
+  }});
+
+  fetch("https://api.naturradar.se/api/v1/berries/public-activity")
+    .then(function(r){{ return r.ok ? r.json() : Promise.reject(r.status); }})
+    .then(function(data){{
+      allItems = Array.isArray(data.items) ? data.items : [];
+      const setTxt = function(id, v){{ const el = document.getElementById(id); if (el) el.textContent = String(v); }};
+      const totalRep = data.totalReports ?? allItems.length;
+      const regCnt = Array.isArray(data.regions) ? data.regions.length : 0;
+      setTxt("barActTotal", totalRep);
+      setTxt("barActMembers", data.memberCount ?? 0);
+      setTxt("barActArt", data.artportalenCount ?? 0);
+      setTxt("barActRegionCount", regCnt);
+      const proofEl = document.getElementById("barLiveProof");
+      if (proofEl && totalRep > 0) proofEl.textContent = totalRep + " rapporterade bärfynd i " + regCnt + " regioner";
+      if (upd) {{
+        const d = data.updatedAt ? new Date(data.updatedAt) : new Date();
+        upd.textContent = "Uppdaterad " + d.toLocaleTimeString("sv-SE", {{ hour: "2-digit", minute: "2-digit" }});
+      }}
+      const regs = Array.isArray(data.regions) ? data.regions : [];
+      regBox.innerHTML =
+        '<button type="button" class="act-region-chip is-active" data-bar-act-region="">Alla regioner</button>' +
+        regs.map(function(r){{
+          return '<button type="button" class="act-region-chip" data-bar-act-region="' + escHtml(r.region) + '">' +
+            escHtml(r.region) + ' <span class="act-region-cnt">' + escHtml(r.count) + '</span></button>';
+        }}).join("");
+      regBox.querySelectorAll("[data-bar-act-region]").forEach(function(chip){{
+        chip.addEventListener("click", function(){{
+          activeRegion = chip.getAttribute("data-bar-act-region") || "";
+          regBox.querySelectorAll("[data-bar-act-region]").forEach(function(c){{
+            c.classList.toggle("is-active", c === chip);
+          }});
+          render();
+        }});
+      }});
+      render();
+    }})
+    .catch(function(){{
+      if (upd) upd.textContent = "Kunde inte hämta liveflödet just nu.";
+    }});
+
+  const lbList = document.getElementById("barLeaderboardList");
+  const lbStatus = document.getElementById("barLbStatus");
+  if (lbList) {{
+    fetch("https://api.naturradar.se/api/v1/berries/leaderboard?days=30")
+      .then(function(r){{ return r.ok ? r.json() : Promise.reject(r.status); }})
+      .then(function(data){{
+        const raw = Array.isArray(data.entries) ? data.entries
+          : (Array.isArray(data.leaderboard) ? data.leaderboard.map(function(x){{
+              return {{ username: x.alias, points: Math.round(Number(x.s) || 0), finds: Number(x.n) || 0 }};
+            }}) : []);
+        const entries = raw.filter(function(e){{
+          const u = String(e.username || "").trim();
+          return u && !/^(bar|svamp)-[a-z0-9]+$/i.test(u) && u.toLowerCase() !== "anonym";
+        }}).slice(0, 10);
+        if (!entries.length) {{
+          if (lbStatus) lbStatus.textContent = "Öppen för säsongens första bidrag";
+          lbList.innerHTML = '<li class="lb-row" style="grid-column:1/-1;"><span class="lb-meta">Inga namngivna bärfynd senaste 30 dagarna ännu — välj ditt unika bärnamn i Bärradar och bli först på listan!</span></li>';
+          return;
+        }}
+        if (lbStatus) lbStatus.textContent = "Topp " + entries.length + " · senaste 30 dagarna";
+        lbList.innerHTML = entries.map(function(e, i){{
+          const rank = i + 1;
+          const medal = rank === 1 ? "🥇" : (rank === 2 ? "🥈" : (rank === 3 ? "🥉" : String(rank)));
+          return '<li class="lb-row"><span class="lb-rank">' + medal + '</span><div style="min-width:0;flex:1;"><div class="lb-name">' + escHtml(e.username) + '</div><div class="lb-meta">' + escHtml((e.finds || 1) + " fynd") + '</div></div><span class="lb-pts">' + escHtml(e.points) + ' p</span></li>';
+        }}).join("");
+      }})
+      .catch(function(){{ if (lbStatus) lbStatus.textContent = "Laddas vid anslutning"; }});
+  }}
+}})();
+</script>
+
+<section class="sec sec-photo" id="hur-det-fungerar" aria-labelledby="bar-how-heading">
+  {biotop_bg_img}
+  <div class="sec-bg-scrim" aria-hidden="true"></div>
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <h2 id="bar-how-heading">Så fungerar Bärradar – 3 steg från satellit till bärhink</h2>
+      <p>Öppna svenska myndighetsdata i 10-metersupplösning, rakt ner i fickan. <a href="/metod/">Läs hela metoden →</a></p>
+    </div>
+    <ol class="grid-3 how-steps">
+      <li id="bar-steg-1" class="card how-step reveal">
+        <div class="how-step-top">
+          <span class="card-kicker">Steg 1</span>
+          <span class="how-step-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>
+          </span>
+        </div>
+        <h3>Skog, myr, kust &amp; bryn (10 m)</h3>
+        <p style="margin-bottom:0;"><strong>SLU Skogskarta</strong>, <strong>NMD</strong>, <strong>SGU</strong> och <strong>Skogsstyrelsen</strong> matchar varje bärarts rätta växtmiljö – från öppna myrar till soliga hyggen och kustsnår.</p>
+      </li>
+      <li id="bar-steg-2" class="card how-step reveal">
+        <div class="how-step-top">
+          <span class="card-kicker">Steg 2</span>
+          <span class="how-step-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          </span>
+        </div>
+        <h3>mognadsprognos &amp; frostväxel</h3>
+        <p style="margin-bottom:0;">Aktuell <strong>SMHI</strong>-temperatur, sommarfukt och graddagar anpassar mognaden efter breddgrad – eller slå på <em>Habitat-läge</em> året runt.</p>
+      </li>
+      <li id="bar-steg-3" class="card how-step reveal">
+        <div class="how-step-top">
+          <span class="card-kicker">Steg 3</span>
+          <span class="how-step-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+          </span>
+        </div>
+        <h3>Privat bärkarta &amp; handled</h3>
+        <p style="margin-bottom:0;">Gå direkt på zonen i iPhone eller Apple Watch, markera parkerad bil och spara dina egna bärställen 100 % privat.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section class="sec sec-alt" id="priser">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <h2>Enkla priser – inget månadsabonnemang</h2>
+      <p>Börja helt gratis. Köp bara de bärarter eller korgar du vill äga permanent, eller välj Årskort Pro för hela säsongen.</p>
+    </div>
+    <div class="price-grid">
+      <article class="card price-card reveal">
+        <span class="card-kicker">Gratis alltid</span>
+        <h3>Startpaket</h3>
+        <div class="price-num">0 kr</div>
+        <ul class="price-list">
+          <li>3 gratisbär ingår alltid: Blåbär, Nypon och Kråkbär</li>
+          <li>Full svensk kartvy &amp; egna sparade bärställen</li>
+          <li>Apple Watch-app med bärvarning &amp; riktningspil ingår</li>
+          <li>Inget konto och ingen reklam</li>
+        </ul>
+      </article>
+      <article class="card price-card reveal">
+        <span class="card-kicker">Engångsköp</span>
+        <h3>Äg bärarter permanent</h3>
+        <div class="price-num">39–99 kr</div>
+        <ul class="price-list">
+          <li><strong>39 kr</strong> – enskild valfri bärart</li>
+          <li><strong>69–99 kr</strong> – temakorg (Bryn &amp; höstskörd 69 kr, Skogens klassiker 79 kr, Kust &amp; södra snår 89 kr, Myr &amp; nordiskt guld 99 kr)</li>
+          <li><strong>249 kr</strong> – Alla 17 bärarter permanent (spara 87 kr mot alla korgar)</li>
+          <li>Inga löpande avgifter</li>
+        </ul>
+      </article>
+      <article class="card price-card featured reveal">
+        <span class="card-kicker">Mest komplett</span>
+        <h3>Årskort Pro</h3>
+        <div class="price-num">{"139 kr <span style='font-size:.48em;opacity:.7;text-decoration:line-through;font-weight:500;'>179 kr</span>" if get_barradar_pricing()["earlyBirdActive"] else "179 kr/år"}</div>
+        <p style="margin:-4px 0 12px;font-size:.86rem;color:var(--accent-warm,#e6b85c);font-weight:600;">{"Försäsong &amp; Early Bird t.o.m. 31 maj (ord. 179 kr fr.o.m. 1 juni) – engångsköp utan automatisk förnyelse." if get_barradar_pricing()["earlyBirdActive"] else "Engångsköp utan automatisk förnyelse – ingen prenumeration att säga upp."}</p>
+        <ul class="price-list">
+          <li><strong>Nordiskt guld</strong> (Hjortron &amp; Åkerbär) ingår under aktivt årskort</li>
+          <li>Offlinekarta som fungerar i flygplansläge (5×5 km)</li>
+          <li>Full mognadsprognossradar, frostväxel &amp; proffsverktyg</li>
+          <li>Full Apple Watch-synk i fält</li>
+        </ul>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="faq">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <h2>Vanliga frågor om Bärradar</h2>
+      <p>Allt om datakällor, mognadsprognos, priser, offlinekartor och säkerhet i bärskogen.</p>
+    </div>
+    <div class="faq-list">{faq_html}</div>
+  </div>
+</section>
+
+<section class="sec">
+  <div class="wrap">
+    <div class="safety-box reveal">
+      <h3>Säkerhet i skogen – ät aldrig osäkra bär</h3>
+      <p style="margin:0;"><strong>Ät aldrig bär du inte med 100 % säkerhet kan identifiera.</strong> Bärradar visar sannolika växtmiljöer men ersätter aldrig säker artbestämning. Se särskilt upp för giftiga förväxlingsarter som <strong>trolldruva</strong>, <strong>tibast</strong> och <strong>liljekonvalj</strong>, och tänk på att vissa bär (som <strong>fläderbär</strong>) alltid måste kokas. Vid misstänkt förgiftning, ring genast <strong>112</strong> och begär Giftinformationscentralen.</p>
+    </div>
+    <div class="card reveal" style="margin-top:18px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;">
+      <div>
+        <strong style="display:block;margin-bottom:4px;">Utforska Bärradar &amp; Naturradar-familjen</strong>
+        <span style="color:var(--muted);font-size:0.9rem;">Gå direkt till alla 17 bärarter, bärkorgar per län eller våra andra naturappar.</span>
+      </div>
+      <div class="link-pills" style="margin:0;">
+        <a class="link-pill" href="/bar/arter/">Alla 17 bärarter</a>
+        <a class="link-pill" href="/bar/korgar/">Bärkorgar per län</a>
+        <a class="link-pill" href="/svamp/">Svampradar</a>
+        <a class="link-pill" href="/metod/">Metod &amp; geodata</a>
+        <a class="link-pill" href="/bar/lan/">Bär i alla 21 län</a>
+        <a class="link-pill" href="/blommor/">Blomradar</a>
+        <a class="link-pill" href="/pollen/">Pollenradar</a>
+        <a class="link-pill" href="/naturapoteket/">Örtradar</a>
+      </div>
+    </div>
+  </div>
+</section>"""
+
+    canonical = f"{DOMAIN}/{app['slug']}/"
+    json_ld = [
+        {
+            "@context": "https://schema.org",
+            "@type": "Organization",
+            "name": "Naturradar",
+            "url": DOMAIN,
+            "logo": f"{DOMAIN}/assets/brand/apple-touch-icon.png?v=3",
+            "email": SUPPORT_EMAIL,
+        },
+        {
+            "@context": "https://schema.org",
+            "@type": "SoftwareApplication",
+            "name": "Bärradar",
+            "applicationCategory": "NavigationApplication",
+            "operatingSystem": "iOS",
+            "inLanguage": "sv",
+            "url": canonical,
+            "description": f"Bärradar är en svensk iOS-app från Naturradar som förutsäger var {bar_count} vilda svenska bärarter växer utifrån mark-, skogs-, myr- och väderdata från SLU, NMD, SGU, Skogsstyrelsen och SMHI.",
+            "offers": {
+                "@type": "AggregateOffer",
+                "priceCurrency": "SEK",
+                "lowPrice": "0",
+                "highPrice": str(get_barradar_pricing()["allCurrent"]),
+                "offerCount": "8",
+            },
+            "publisher": {"@type": "Organization", "name": "Naturradar"},
+        },
+        {
+            "@context": "https://schema.org",
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+                {"@type": "ListItem", "position": 1, "name": "Naturradar", "item": f"{DOMAIN}/"},
+                {"@type": "ListItem", "position": 2, "name": app["name"], "item": canonical},
+            ],
+        },
+        {
+            "@context": "https://schema.org",
+            "@type": "HowTo",
+            "inLanguage": "sv-SE",
+            "name": "Så fungerar Bärradar – 3 steg från satellit till bärhink",
+            "step": [
+                {"@type": "HowToStep", "position": 1, "name": "Skog, myr, kust & bryn (10 m)", "text": "SLU Skogskarta, NMD, SGU och Skogsstyrelsen matchar varje bärarts växtmiljö."},
+                {"@type": "HowToStep", "position": 2, "name": "mognadsprognos & frostväxel", "text": "SMHI-temperatur, sommarfukt och graddagar anpassar mognaden efter breddgrad."},
+                {"@type": "HowToStep", "position": 3, "name": "Privat bärkarta & handled", "text": "Gå direkt på zonen i iPhone eller Apple Watch och spara dina bärställen 100 % privat."},
+            ],
+        },
+        {
+            "@context": "https://schema.org",
+            "@type": "FAQPage",
+            "mainEntity": [
+                {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}}
+                for q, a in faqs
+            ],
+        },
+    ]
+    return layout_html(
+        title=f"Bärradar – {app['tagline']} | Naturradar",
+        desc=f"Bärradar från Naturradar hjälper dig hitta {bar_count} vilda svenska bärarter med öppna geodata från SLU, NMD, SGU, Skogsstyrelsen och SMHI. 3 gratisbär ingår alltid.",
+        canonical=canonical,
+        active_slug=app["slug"],
+        accent=app["accent"],
+        accent_soft=app["accent_soft"],
+        body=body,
+        today_iso=today_iso,
+        media=media,
+        sp_count=sp_count,
+        json_ld=json_ld,
+        extra_script=bar_js,
+    )
+
+
+def _bar_matching_counties_for_species(b: dict):
+    fn = globals().get("_berry_matches_county")
+    out = []
+    for c in SWEDISH_COUNTIES:
+        if callable(fn):
+            if fn(b, c):
+                out.append(c)
+        else:
+            rt = b.get("regionTag", "all")
+            cz = c.get("zone", "")
+            if rt == "all":
+                out.append(c)
+            elif rt == "north" and cz in ("northCentral", "subalpine", "eastCentral"):
+                out.append(c)
+            elif rt == "south" and cz in ("south", "westCoast", "eastCentral"):
+                out.append(c)
+            elif rt == "coast" and c["slug"] not in ("dalarna", "jamtland", "jonkoping", "kronoberg", "orebro", "vastmanland"):
+                out.append(c)
+    return out
+
+
+def build_barradar_directory(app, today_iso: str, media, sp_count: int):
+    bar_count = len(BARRADAR_BERRIES)
+    cards_html = "".join(_bar_sp_card_html(b) for b in BARRADAR_BERRIES)
+    dir_js = r"""
+<script>
+(() => {
+  const input = document.getElementById("barDirSearch");
+  const cards = Array.from(document.querySelectorAll("#barDirGrid .bar-sp-card"));
+  const btns = Array.from(document.querySelectorAll("[data-dir-filter]"));
+  const counter = document.getElementById("barDirCount");
+  const nowM = new Date().getMonth() + 1;
+  let mode = "all";
+
+  function apply() {
+    const q = (input ? input.value : "").trim().toLowerCase();
+    let shown = 0;
+    cards.forEach(c => {
+      const s = Number(c.dataset.start), e = Number(c.dataset.end);
+      const inNow = nowM >= s && nowM <= e;
+      let ok = !q || (c.dataset.name || "").includes(q);
+      if (mode === "free") ok = ok && c.dataset.free === "1";
+      if (mode === "frost") ok = ok && (c.dataset.frost === "gynnas" || c.dataset.frost === "tål");
+      if (mode === "season") ok = ok && inNow;
+      if (mode === "myr") ok = ok && c.dataset.basket === "myr";
+      c.style.display = ok ? "" : "none";
+      if (ok) shown++;
+    });
+    if (counter) counter.textContent = "Visar " + shown + " av " + cards.length + " svenska bärarter";
+  }
+
+  if (input) input.addEventListener("input", apply);
+  btns.forEach(b => b.addEventListener("click", () => {
+    btns.forEach(x => x.classList.toggle("active", x === b));
+    mode = b.dataset.dirFilter;
+    apply();
+  }));
+})();
+</script>
+"""
+    body = f"""{BAR_SHARED_CSS}
+<section class="sec sec-organic-bg" style="--sec-bg:url('/assets/bg/bg-bar-moss.jpg?v=bar3')">
+  <div class="wrap">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/bar/">Bärradar</a> / Alla {bar_count} bärarter</div>
+    <span class="card-kicker">Artkatalog · SLU Artportalen-validerade R3-modeller</span>
+    <h1>Alla {bar_count} svenska bärarter i Bärradar</h1>
+    <p style="color:var(--muted);max-width:780px;line-height:1.65;">Komplett katalog över Bärradars {bar_count} vilda bärarter från försommarens smultron i juni till senhöstens frostnupna slånbär och tranbär i november. Varje art har en egen 10-meters växtplatsmodell baserad på SLU Skogskarta, Naturvårdsverkets Nationella Marktäckedata (NMD), SGU:s jordartskartor, Skogsstyrelsens avverkningsdata och SMHI:s värmesumma (GDD5) – samt fältfoton under fri Creative Commons-licens och tydlig förväxlingskontroll.</p>
+    <div class="bar-filter-bar" style="margin:20px 0 14px;">
+      <input type="search" id="barDirSearch" class="bar-search" placeholder="Sök bärart, latin, myr, kust, tallhed…" aria-label="Sök bland {bar_count} bärarter">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="filter-btn active" data-dir-filter="all">Alla ({bar_count})</button>
+        <button type="button" class="filter-btn" data-dir-filter="free">Gratis startkorg (3)</button>
+        <button type="button" class="filter-btn" data-dir-filter="frost">Tål/gynnas av frost</button>
+        <button type="button" class="filter-btn" data-dir-filter="myr">Myr &amp; nordiskt guld (4)</button>
+        <button type="button" class="filter-btn" data-dir-filter="season">I säsong nu</button>
+      </div>
+    </div>
+    <p id="barDirCount" style="color:var(--muted);font-size:.9rem;">Visar {bar_count} av {bar_count} svenska bärarter</p>
+    <div class="species-grid" id="barDirGrid">{cards_html}</div>
+
+    <div class="grid-2" style="gap:18px;margin-top:28px;">
+      <article class="card">
+        <span class="card-kicker">Fyra svenska bärlandskap</span>
+        <h2 style="margin:6px 0 8px;font-size:1.2rem;">Så grupperas arterna efter biotop</h2>
+        <p style="margin:0 0 10px;color:var(--muted);line-height:1.6;">I stället för generella regionkartor beräknar Bärradar sannolik växtmiljö ruta för ruta i fyra huvudbiotoper: <strong>frisk barrskog &amp; tallhed</strong> (blåbär, lingon, kråkbär), <strong>soliga hyggen &amp; bryn</strong> (hallon, smultron, stenbär, rönnbär), <strong>vitmossmyrar &amp; nordliga fuktmarker</strong> (hjortron, åkerbär, tranbär, odon) samt <strong>kuststränder &amp; varma kalksnår</strong> (havtorn, björnbär, blåhallon, slånbär, nypon, fläderbär).</p>
+        <p style="margin:0;font-size:.9rem;"><a href="/bar/guider/sa-hittar-du-rika-barmarker/">Läs guiden om hur du läser bärmarker i kartan →</a></p>
+      </article>
+      <article class="card">
+        <span class="card-kicker">Prismodell &amp; säkerhet</span>
+        <h2 style="margin:6px 0 8px;font-size:1.2rem;">3 gratisarter från start &amp; tydlig säkerhetskontroll</h2>
+        <p style="margin:0 0 10px;color:var(--muted);line-height:1.6;">Blåbär, nypon och kråkbär ingår gratis direkt när du laddar ner Bärradar utan registrering. Övriga arter kan låsas upp styckvis för <strong>39 kr</strong>, i temakorgar för <strong>69–99 kr</strong> eller som hela katalogen permanent för <strong>249 kr</strong>. På varje artsida markeras även arter som kräver kokning eller frysning (som äkta fläder och rönnbär) samt hur du skiljer matbär från giftiga skogsbär.</p>
+        <p style="margin:0;display:flex;gap:10px;flex-wrap:wrap;">
+          <a class="btn btn-primary" href="/bar/korgar/">Se bärkorgar per län →</a>
+          <a class="btn btn-ghost" href="/bar/forvaxling/">Förväxlingsguide</a>
+        </p>
+      </article>
+    </div>
+  </div>
+</section>"""
+    canonical = f"{DOMAIN}/bar/arter/"
+    json_ld = [
+        {
+            "@context": "https://schema.org",
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+                {"@type": "ListItem", "position": 1, "name": "Naturradar", "item": f"{DOMAIN}/"},
+                {"@type": "ListItem", "position": 2, "name": "Bärradar", "item": f"{DOMAIN}/bar/"},
+                {"@type": "ListItem", "position": 3, "name": f"Alla {bar_count} bärarter", "item": canonical},
+            ],
+        },
+        {
+            "@context": "https://schema.org",
+            "@type": "ItemList",
+            "name": f"Alla {bar_count} svenska bärarter i Bärradar",
+            "numberOfItems": bar_count,
+            "itemListElement": [
+                {"@type": "ListItem", "position": idx, "name": b["name"], "url": f"{DOMAIN}/bar/{b['slug']}/"}
+                for idx, b in enumerate(BARRADAR_BERRIES, 1)
+            ],
+        },
+    ]
+    return layout_html(
+        title=f"Alla {bar_count} svenska bärarter – biotop, säsong & förväxling | Bärradar",
+        desc=f"Utforska alla {bar_count} vilda svenska bärarter i Bärradar – fältfoton, växtmiljö i 10 m, värmesumma (GDD5) och förväxlingskontroll.",
+        canonical=canonical,
+        active_slug=app["slug"],
+        accent=app["accent"],
+        accent_soft=app["accent_soft"],
+        body=body,
+        today_iso=today_iso,
+        media=media,
+        sp_count=sp_count,
+        json_ld=json_ld,
+        extra_script=dir_js,
+    )
+
+
+def build_barradar_baskets_page(app, today_iso: str, media, sp_count: int):
+    sp_by_slug = {b["slug"]: b for b in BARRADAR_BERRIES}
+    county_opts = "".join(
+        f'<option value="{c["slug"]}"{" selected" if c["slug"] == "uppsala" else ""}>{esc(c["name"])}</option>'
+        for c in SWEDISH_COUNTIES
+    )
+    basket_cards = "".join(_bar_basket_card_html(bk, sp_by_slug) for bk in BARRADAR_BASKETS)
+    baskets_js = r"""
+<script>
+(() => {
+  const COUNTIES = __COUNTIES_JSON__;
+  const BERRIES = __BERRIES_JSON__;
+  const sel = document.getElementById("barKorgCounty");
+  const titleEl = document.getElementById("barKorgRecTitle");
+  const descEl = document.getElementById("barKorgRecDesc");
+  const topEl = document.getElementById("barKorgTopPills");
+  const cards = Array.from(document.querySelectorAll("#barBasketsAllGrid .bk-card"));
+
+  const params = new URLSearchParams(window.location.search);
+  const urlLan = params.get("lan");
+  if (sel && urlLan && COUNTIES.some(c => c.slug === urlLan)) sel.value = urlLan;
+
+  function updateCounty() {
+    const slug = sel ? sel.value : "uppsala";
+    const c = COUNTIES.find(x => x.slug === slug) || COUNTIES[0];
+    if (!c) return;
+    const isNorth = (c.zone === "northCentral" || c.zone === "subalpine");
+    const isSouth = (c.zone === "south" || c.zone === "westCoast");
+    let recBasket = "klassiker";
+    let recName = "Skogens klassiker (79 kr) + Kust & södra snår (89 kr)";
+    let recDesc = "I " + c.name + " möts rika barrskogar och tallhedar (blåbär, lingon, hallon, smultron) med soliga bryn och kuststråk (nypon, havtorn, slånbär).";
+    let topSlugs = ["blabar", "lingon", "hallon", "smultron", "havtorn"];
+    if (isNorth) {
+      recBasket = "myr";
+      recName = "Myr & nordiskt guld (99 kr) + Skogens klassiker (79 kr)";
+      recDesc = "I " + c.name + " finns Sveriges starkaste myr-, älv- och hedmarker för hjortron, åkerbär, tranbär, odon och kråkbär sida vid sida med blåbär och lingon.";
+      topSlugs = ["hjortron", "akerbar", "blabar", "lingon", "tranbar"];
+    } else if (isSouth) {
+      recBasket = "bryn";
+      recName = "Kust & södra snår (89 kr) + Skogens klassiker (79 kr)";
+      recDesc = "I " + c.name + " ger det milda klimatet lång skördesäsong för björnbär, blåhallon, fläderbär, slånbär och smultron utöver klassisk blåbärs- och lingonskog.";
+      topSlugs = ["bjornbar", "blahallon", "fladerbar", "smultron", "hallon"];
+    }
+    if (titleEl) titleEl.textContent = "Rekommenderat för " + c.name + ": " + recName;
+    if (descEl) descEl.textContent = recDesc;
+    if (topEl) {
+      topEl.innerHTML = topSlugs.map(sl => {
+        const b = BERRIES.find(x => x.slug === sl);
+        if (!b) return "";
+        return '<a class="hero-pin-chip" href="/bar/' + b.slug + '/"><img src="/assets/berries/pin-' + b.slug + '.png" width="24" height="24" alt=""><span>' + b.name + '</span></a>';
+      }).join("");
+    }
+    cards.forEach(card => {
+      const hit = card.dataset.basketId === recBasket;
+      card.style.borderColor = hit ? "rgba(247,218,150,.72)" : "";
+      card.style.boxShadow = hit ? "0 0 0 1px rgba(247,218,150,.35)" : "";
+    });
+  }
+
+  if (sel) sel.addEventListener("change", () => {
+    const u = new URL(window.location.href);
+    u.searchParams.set("lan", sel.value);
+    window.history.replaceState({}, "", u.toString());
+    updateCounty();
+  });
+  updateCounty();
+})();
+</script>
+""".replace("__COUNTIES_JSON__", json.dumps(SWEDISH_COUNTIES, ensure_ascii=False)).replace("__BERRIES_JSON__", json.dumps(BARRADAR_BERRIES, ensure_ascii=False))
+
+    body = f"""{BAR_SHARED_CSS}
+<section class="sec sec-organic-bg" style="--sec-bg:url('/assets/bg/bg-bar-bryn.jpg?v=bar3')">
+  <div class="wrap">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/bar/">Bärradar</a> / Bärkorgar</div>
+    <span class="card-kicker">StoreKit 2 · Permanenta engångsköp utan abonnemang</span>
+    <h1>Bärkorgar per län – äg dina favoritbär permanent</h1>
+    <p style="color:var(--muted);max-width:780px;line-height:1.65;">Alla bärkorgar och enskilda arter i Bärradar är <strong>permanenta engångsköp utan månadsabonnemang</strong>. Du börjar alltid gratis med 3 upplåsta arter (blåbär, nypon och kråkbär), kan köpa enstaka favoritbär för <strong>39 kr/st</strong>, spara med en temakorg för <strong>69–99 kr</strong> eller låsa upp samtliga 17 bärarter permanent för <strong>249 kr</strong>.</p>
+
+    <article class="card" style="margin:22px 0 26px;border-left:4px solid {app['accent']};">
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;">
+        <span class="card-kicker" style="margin:0;">Länsguide · 21 svenska län</span>
+        <label style="display:inline-flex;align-items:center;gap:8px;font-size:.88rem;">
+          <span>Välj ditt län:</span>
+          <select id="barKorgCounty" class="live-county-sel" aria-label="Välj ditt län">{county_opts}</select>
+        </label>
+      </div>
+      <h2 id="barKorgRecTitle" style="margin:0 0 6px;font-size:1.3rem;">Rekommenderad bärkorg för ditt län</h2>
+      <p id="barKorgRecDesc" style="margin:0 0 14px;color:var(--muted);">Välj ditt län ovan för att se topparter och bäst anpassad temakorg.</p>
+      <div id="barKorgTopPills" class="hero-species-strip" style="margin:0;"></div>
+    </article>
+
+    <div class="bk-grid" id="barBasketsAllGrid">{basket_cards}</div>
+
+    <div class="grid-2" style="gap:18px;margin-top:26px;">
+      <article class="card">
+        <span class="card-kicker">{"Årskort Pro 2027 · Early Bird 139 kr t.o.m. 31 maj (ord. 179 kr)" if get_barradar_pricing()["earlyBirdActive"] else "Årskort Pro 2027 · 179 kr"}</span>
+        <h2 style="margin:6px 0 8px;font-size:1.2rem;">5×5 km offlinekarta i flygplansläge &amp; nordiska guldbär</h2>
+        <p style="margin:0;color:var(--muted);line-height:1.6;">För dig som går djupt ut på fjällnära myrar eller i skogar utan mobiltäckning ger <strong>{"Årskort Pro 2027 (Early Bird 139 kr t.o.m. 31 maj, ord. 179 kr fr.o.m. 1 juni – engångsköp utan automatisk förnyelse)" if get_barradar_pricing()["earlyBirdActive"] else "Årskort Pro 2027 (179 kr engångsköp utan automatisk förnyelse)"}</strong> nedladdningsbara 5×5 km offlinekartor som fungerar helt i flygplansläge, skarpa bärvädersnotiser samt fri tillgång till både <strong>hjortron</strong> och <strong>åkerbär</strong> under hela säsongen.</p>
+      </article>
+      <article class="card">
+        <span class="card-kicker">Familjedelning &amp; Apple-synk</span>
+        <h2 style="margin:6px 0 8px;font-size:1.2rem;">Synkas mellan iPhone och Apple Watch utan konto</h2>
+        <p style="margin:0 0 12px;color:var(--muted);line-height:1.6;">Alla köp hanteras säkert via Apple App Store (StoreKit 2) och knyts till ditt Apple-ID så att du enkelt återställer dina upplåsta bärkorgar vid telefonbyte. Dina sparade bärställen ligger krypterade lokalt på din enhet och delas inte med andra användare.</p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <a class="btn btn-primary" href="/bar/arter/">Utforska alla 17 bärarter →</a>
+          <a class="btn btn-ghost" href="/bar/faq/">Vanliga frågor om priser</a>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>"""
+    canonical = f"{DOMAIN}/bar/korgar/"
+    json_ld = [
+        {
+            "@context": "https://schema.org",
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+                {"@type": "ListItem", "position": 1, "name": "Naturradar", "item": f"{DOMAIN}/"},
+                {"@type": "ListItem", "position": 2, "name": "Bärradar", "item": f"{DOMAIN}/bar/"},
+                {"@type": "ListItem", "position": 3, "name": "Bärkorgar", "item": canonical},
+            ],
+        },
+    ]
+    return layout_html(
+        title="Bärkorgar per län – priser & engångsköp | Bärradar",
+        desc=("Jämför Bärradars bärkorgar (0 kr startkorg, 39 kr enskild art, 69–99 kr temakorgar, 249 kr alla 17 arter & Årskort Pro 139 kr Early Bird t.o.m. 31 maj)." if get_barradar_pricing()["earlyBirdActive"] else "Jämför Bärradars bärkorgar (0 kr startkorg, 39 kr enskild art, 69–99 kr temakorgar, 249 kr alla 17 arter & Årskort Pro 179 kr) för ditt län."),
+        canonical=canonical,
+        active_slug=app["slug"],
+        accent=app["accent"],
+        accent_soft=app["accent_soft"],
+        body=body,
+        today_iso=today_iso,
+        media=media,
+        sp_count=sp_count,
+        json_ld=json_ld,
+        extra_script=baskets_js,
+    )
+
+
+def build_barradar_species_page(b: dict, app, today_iso: str, media, sp_count: int):
+    import urllib.parse as _up
+    bar_count = len(BARRADAR_BERRIES)
+    b_lower = b["name"].lower()
+    sp_by_slug = {x["slug"]: x for x in BARRADAR_BERRIES}
+    bk_by_id = {x["id"]: x for x in BARRADAR_BASKETS}
+    my_basket = bk_by_id.get(b["basketId"], BARRADAR_BASKETS[0])
+
+    related = [x for x in BARRADAR_BERRIES if x["slug"] != b["slug"] and x["basketId"] == b["basketId"]]
+    for x in BARRADAR_BERRIES:
+        if x["slug"] != b["slug"] and x not in related and (x["regionTag"] == b["regionTag"] or x["frostKey"] == b["frostKey"]):
+            related.append(x)
+    related = related[:4]
+    related_html = "".join(_bar_sp_card_html(x) for x in related)
+
+    close_links = " · ".join(f'<a href="/bar/{x["slug"]}/">{esc(x["name"])}</a>' for x in related[:4])
+
+    _m_short = ["Jan", "Feb", "Mar", "Apr", "Maj", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dec"]
+    s_m, e_m = int(b.get("start", 7)), int(b.get("end", 9))
+    strip_cells = []
+    for m in range(1, 13):
+        is_on = (s_m <= m <= e_m) if s_m <= e_m else (m >= s_m or m <= e_m)
+        bg_style = "background:rgba(196,62,82,0.34);border-color:rgba(247,218,150,0.55);color:#fff;font-weight:700;" if is_on else "opacity:0.48;"
+        strip_cells.append(
+            f'<div style="text-align:center;padding:7px 4px;border-radius:8px;border:1px solid rgba(255,255,255,0.12);font-size:0.8rem;{bg_style}">{_m_short[m-1]}</div>'
+        )
+    season_strip_html = f'<div style="display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:5px;margin-top:12px;" aria-label="Skördesäsong per månad">{"".join(strip_cells)}</div>'
+
+    matching_counties = _bar_matching_counties_for_species(b)
+    county_chips = " ".join(
+        f'<a href="/bar/lan/{c["slug"]}/" style="display:inline-block;padding:3px 9px;margin:2px 2px 2px 0;border-radius:999px;font-size:0.79rem;background:rgba(255,255,255,0.08);border:1px solid rgba(247,218,150,0.22);text-decoration:none;color:inherit;">{esc(county_short_name(c))}</a>'
+        for c in matching_counties
+    )
+
+    syns_sv = b.get("synonymsSv") or []
+    syns_txt = ", ".join(syns_sv) if syns_sv else "Inga vanliga regionala kortformer registrerade"
+
+    berry_role_labels = {
+        "hero": "Helhet i biotop",
+        "detalj": "Bär & blad i närbild",
+        "biotop": "Växtmiljö & bestånd",
+        "variation": "Mognad & variation",
+    }
+    sp_photos = media.get("photos", {}).get(b["slug"], [])
+    gallery_html = ""
+    if sp_photos:
+        fig_items = []
+        for ph in sp_photos:
+            r_lbl = berry_role_labels.get(ph.get("role", ""), ph.get("roleLabel", "Fältfoto"))
+            src_part = (
+                f'(<a href="{esc(ph["sourceUrl"])}" target="_blank" rel="noopener noreferrer">{esc(ph["source"])}</a>)'
+                if ph.get("sourceUrl") else f'({esc(ph["source"])})'
+            )
+            fig_items.append(
+                f'<figure style="margin:0;background:rgba(0,0,0,0.26);border:1px solid rgba(255,255,255,0.12);border-radius:12px;overflow:hidden;">'
+                f'<img src="{esc(ph["url"])}" alt="{esc(ph.get("alt") or b["name"])}" loading="lazy" decoding="async" style="width:100%;aspect-ratio:4/3;object-fit:cover;display:block;">'
+                f'<figcaption style="padding:8px 10px;font-size:0.78rem;line-height:1.42;color:var(--muted);">'
+                f'<strong style="color:#F7DA96;display:block;margin-bottom:2px;">{esc(r_lbl)}</strong>'
+                f'Foto: {esc(ph["author"])} {src_part} · '
+                f'<a href="{esc(ph["licenseUrl"])}" target="_blank" rel="license noopener noreferrer">{esc(ph["licenseName"])}</a> · Beskuren'
+                f'</figcaption></figure>'
+            )
+        gallery_html = (
+            f'<section class="card photo-gallery-card" aria-label="Creative Commons-fältfoton" style="margin-bottom:18px;">'
+            f'<span class="card-kicker">Verifierade fältfoton · Creative Commons</span>'
+            f'<h2 style="margin:6px 0 10px;font-size:1.28rem;">Fältfoton på {esc(b_lower)} i naturlig miljö</h2>'
+            f'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:12px;">{"".join(fig_items)}</div>'
+            f'</section>'
+        )
+
+    cook_banner = (
+        '<div class="safety-box" style="margin-bottom:18px;border-left:4px solid #C43E52;">'
+        '<h3 style="margin:0 0 6px;">Viktigt inför tillagning och rensning</h3>'
+        f'<p style="margin:0;line-height:1.6;"><strong>{esc(b["name"])} bör värmebehandlas eller förbehandlas före förtäring.</strong> {esc(b.get("culinaryPrep", ""))} Råa eller omogna bär i större mängd kan orsaka illamående och magbesvär.</p></div>'
+        if b["cookRequired"] else ""
+    )
+
+    answer_txt = (
+        f"{b['name']} ({b['latin']}) tillhör familjen {b.get('family', 'svenska bärväxter').lower()} och trivs främst i {b['habitat'].lower()} ({b['zone'].lower()}). "
+        f"Normal skördesäsong är {b['season'].lower()} ({b['gdd'].lower()}), där frostväxeln är klassad som ”{b['frost'].lower()}”. "
+        f"Säkerhetsklassning: {b['safety']}."
+    )
+
+    if b["free"]:
+        access_faq = (
+            f"{b['name']} ingår gratis direkt i Bärradar som en av de 3 arterna i Gratis startkorg (tillsammans med "
+            + ", ".join(sp_by_slug[s]["name"].lower() for s in my_basket["species"] if s != b["slug"])
+            + "). Inget konto och ingen registrering krävs."
+        )
+        side_box_html = (
+            f'<div style="padding:12px;border-radius:12px;background:rgba(255,255,255,0.05);border:1px solid rgba(247,218,150,0.3);margin-bottom:12px;">'
+            f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><strong>Ingår gratis i Bärradar</strong><span class="bar-pill">0 kr</span></div>'
+            f'<p style="margin:0;font-size:0.88rem;color:var(--muted);">{esc(b["name"])} är alltid upplåst utan konto i Gratis startkorg.</p></div>'
+        )
+    else:
+        sibs_html = " ".join(
+            f'<a class="hero-pin-chip" href="/bar/{s}/" style="padding:4px 9px;font-size:0.8rem;">'
+            f'<img src="/assets/berries/pin-{s}.png" width="18" height="18" alt=""><span>{esc(sp_by_slug[s]["name"])}</span></a>'
+            for s in my_basket["species"] if s != b["slug"] and s in sp_by_slug
+        )
+        _bpr_sp = get_barradar_pricing()
+        _pro_price_lbl = "Early Bird 139 kr t.o.m. 31 maj, ord. 179 kr, inkl. 5×5 km offlinekarta" if _bpr_sp["earlyBirdActive"] else "179 kr inkl. 5×5 km offlinekarta"
+        _all_price_lbl = "249 kr"
+        pro_note = f" Arten ingår även i Årskort Pro 2027 ({_pro_price_lbl})." if b["slug"] in ("hjortron", "akerbar") else ""
+        access_faq = (
+            f"I Bärradar kan du låsa upp {b_lower} som enskild art för 39 kr (permanent engångsköp), i temakorgen "
+            f"{my_basket['title']} ({my_basket['price']} för {len(my_basket['species'])} arter) eller i paketet Alla 17 bärarter permanent ({_all_price_lbl}).{pro_note}"
+        )
+        side_box_html = (
+            f'<div style="padding:12px;border-radius:12px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.12);margin-bottom:10px;">'
+            f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;"><strong>Enskild bärart</strong><span class="bar-pill bar-pill-soft">39 kr</span></div>'
+            f'<p style="margin:0;font-size:0.86rem;color:var(--muted);">Permanent engångsköp utan abonnemang.{esc(pro_note)}</p></div>'
+            f'<div style="padding:12px;border-radius:12px;background:rgba(196,62,82,0.14);border:1px solid rgba(247,218,150,0.4);margin-bottom:12px;">'
+            f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><strong>{esc(my_basket["title"])}</strong><span class="bar-pill">{esc(my_basket["price"])}</span></div>'
+            f'<div style="text-align:center;margin:8px 0;"><img src="/assets/berries/{esc(my_basket["img"])}" width="108" height="108" loading="lazy" alt="{esc(my_basket["title"])}" style="object-fit:contain;"></div>'
+            f'<p style="margin:0 0 8px;font-size:0.86rem;color:var(--muted);">{esc(my_basket["save"])} – du får även dessa arter permanent:</p>'
+            f'<div style="display:flex;flex-wrap:wrap;gap:6px;">{sibs_html}</div></div>'
+        )
+
+    sp_faqs = [
+        (
+            f"Var växer {b_lower} i Sverige och på vilken marktyp?",
+            f"{b['name']} ({b['latin']}) förekommer i {b['zone'].lower()} med tyngdpunkt i {b['habitat'].lower()}. {b.get('soilAndPh', '')} {b.get('ecologyDeep', '')}",
+        ),
+        (
+            f"När mognar {b_lower} och hur påverkar värmesumma (GDD5) och frost?",
+            f"Normal skördesäsong är {b['season'].lower()}. {b['gdd']}. Frostkänslighet: {b['frost']}. {b.get('ripeningDeep', '')}",
+        ),
+        (
+            f"Hur känner man igen {b_lower} och vilka förväxlingsarter finns?",
+            f"Kännetecken: {b['features']} Förväxlingskontroll: {b['lookalike']}",
+        ),
+        (
+            f"Måste {b_lower} kokas eller rensas på särskilt sätt?",
+            f"Säkerhetsklassning: {b['safety']}. {b.get('culinaryPrep', '')}",
+        ),
+        (
+            f"Hur låser jag upp {b_lower} i Bärradar?",
+            access_faq,
+        ),
+    ]
+    sp_faq_html = "".join(f'<details class="faq"><summary>{esc(q)}</summary><p>{esc(a)}</p></details>' for q, a in sp_faqs)
+
+    artfakta_q = _up.quote_plus(b["latin"].replace(" m.fl.", ""))
+    hab_url, hab_label, hab_desc = bar_species_habitat_meta(b)
+
+    body = f"""{BAR_SHARED_CSS}
+<section class="sec sec-organic-bg" style="--sec-bg:url('{hab_url}')">
+  <div class="wrap" style="max-width:1060px;">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/bar/">Bärradar</a> / <a href="/bar/arter/">{bar_count} bärarter</a> / {esc(b["name"])}</div>
+
+    <article class="card bar-hero-box" style="--card-bg:url('{hab_url}');display:flex;flex-wrap:wrap;align-items:center;gap:20px;margin:14px 0 20px;border-left:4px solid {app['accent']};">
+      <img src="/assets/berries/pin-{b['slug']}.png" width="88" height="88" alt="{esc(b['name'])} ({esc(b['latin'])}) kartikon i Bärradar" style="object-fit:contain;filter:drop-shadow(0 6px 14px rgba(0,0,0,.45));">
+      <div style="flex:1 1 300px;">
+        <div class="bar-sp-meta" style="margin-bottom:8px;">
+          <span class="bar-pill">{esc(b["season"])}</span>
+          <span class="bar-pill bar-pill-soft">{esc(b["basket"])}</span>
+          <span class="bar-pill bar-pill-soft">{esc(b["price"])}</span>
+        </div>
+        <h1 style="margin:0 0 4px;">{esc(b["name"])} <span style="font-size:.56em;font-style:italic;font-weight:400;color:var(--muted);">({esc(b["latin"])})</span></h1>
+        <p style="margin:0;color:var(--muted);">{esc(b.get("family", ""))} · {esc(b["habitat"])} · {esc(b["zone"])}</p>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <a class="btn btn-primary" href="/bar/#heroSection">Testa bärkartan →</a>
+        <a class="btn btn-ghost" href="/bar/korgar/">Korg: {esc(b["basket"])}</a>
+      </div>
+    </article>
+
+    <div class="grid-2" style="gap:22px;align-items:start;grid-template-columns:minmax(0,1.65fr) minmax(270px,0.95fr);">
+      <div>
+        <section class="card" aria-label="Snabbsvar" style="margin-bottom:18px;border-left:3px solid #DF9438;">
+          <span class="card-kicker">Snabbsvar</span>
+          <p style="margin:6px 0 0;line-height:1.65;">{esc(answer_txt)}</p>
+        </section>
+
+        {gallery_html}
+
+        <article class="card" style="margin-bottom:18px;">
+          <span class="card-kicker">Taxonomi &amp; folknamn</span>
+          <h2 style="margin:6px 0 10px;font-size:1.26rem;">Botanisk familj, växtsätt &amp; äldre svenska namn</h2>
+          <p style="margin:0 0 8px;line-height:1.6;"><strong>Vetenskapligt namn:</strong> <em>{esc(b["latin"])}</em> · <strong>Familj:</strong> {esc(b.get("family", "—"))}</p>
+          <p style="margin:0 0 8px;line-height:1.6;"><strong>Livsform &amp; växtsätt:</strong> {esc(b.get("growthForm", "Flerårig vild bärväxt"))}</p>
+          <p style="margin:0;color:var(--muted);line-height:1.6;"><strong>Äldre svenska namn &amp; dialektnamn:</strong> {esc(syns_txt)}.</p>
+        </article>
+
+        <article class="card" style="margin-bottom:18px;">
+          <span class="card-kicker">Biotop, mark &amp; R3-geodata</span>
+          <h2 style="margin:6px 0 12px;font-size:1.28rem;">Var växer {esc(b_lower)} i Sverige?</h2>
+          <figure style="margin:0 0 14px;position:relative;border-radius:14px;overflow:hidden;border:1px solid rgba(247,218,150,0.26);">
+            <img src="{hab_url}" alt="Typisk svensk växtmiljö för {esc(b_lower)}: {esc(hab_label)}" loading="lazy" decoding="async" style="width:100%;height:195px;object-fit:cover;object-position:center 65%;display:block;">
+            <figcaption style="padding:9px 12px;background:rgba(16,20,36,0.88);font-size:0.82rem;line-height:1.45;color:var(--muted);">
+              <strong style="color:#F7DA96;">Typbiotop – {esc(hab_label)}:</strong> {esc(hab_desc)}
+            </figcaption>
+          </figure>
+          <p style="margin:0 0 12px;line-height:1.65;">{esc(b.get("ecologyDeep", ""))}</p>
+          <table class="bar-eco-table">
+            <tbody>
+              <tr><th>Huvudbiotop</th><td>{esc(b["habitat"])}</td></tr>
+              <tr><th>Jordart &amp; pH (SGU)</th><td>{esc(b.get("soilAndPh", "Naturlig skogs- och myrmark"))}</td></tr>
+              <tr><th>Ljus &amp; markfukt (NMD)</th><td>{esc(b.get("moistureLight", "Frisk mark"))}</td></tr>
+              <tr><th>Svensk utbredning</th><td>{esc(b["zone"])} ({len(matching_counties)} av 21 län)</td></tr>
+            </tbody>
+          </table>
+          <div style="margin:14px 0 12px;">
+            <strong style="display:block;font-size:0.88rem;margin-bottom:6px;">Län med typiska bärmarker för {esc(b_lower)}:</strong>
+            <div>{county_chips}</div>
+          </div>
+          <p style="margin:0;font-size:0.93rem;line-height:1.6;"><strong>Fälttips för rikare skörd:</strong> {esc(b["tip"])}</p>
+        </article>
+
+        <article class="card" style="margin-bottom:18px;">
+          <span class="card-kicker">Fenologi, GDD5 &amp; frostväxel</span>
+          <h2 style="margin:6px 0 10px;font-size:1.28rem;">När mognar {esc(b_lower)}? ({esc(b["season"])})</h2>
+          <p style="margin:0 0 10px;line-height:1.65;"><strong>Värmesumma:</strong> {esc(b["gdd"])}. <strong>Frostpåverkan:</strong> {esc(b["frost"])}.</p>
+          <p style="margin:0;color:var(--muted);line-height:1.65;">{esc(b.get("ripeningDeep", ""))}</p>
+          {season_strip_html}
+        </article>
+
+        {cook_banner}
+
+        <article class="card" style="margin-bottom:18px;border-left:4px solid #e6b85c;">
+          <span class="card-kicker">Fältkontroll &amp; säkerhet</span>
+          <h2 style="margin:6px 0 10px;font-size:1.28rem;">Kännetecken och förväxlingsarter för {esc(b_lower)}</h2>
+          <table class="bar-eco-table" style="margin-bottom:12px;">
+            <tbody>
+              <tr><th>Kännetecken i fält</th><td>{esc(b["features"])}</td></tr>
+              <tr><th>Förväxlingsarter</th><td>{esc(b["lookalike"])}</td></tr>
+              <tr><th>Säkerhetsklassning</th><td>{esc(b["safety"])}</td></tr>
+              <tr><th>Hantering &amp; rensning</th><td>{esc(b.get("culinaryPrep", "Rensa bort blad och skräp före användning."))}</td></tr>
+            </tbody>
+          </table>
+          <p style="margin:0 0 10px;font-size:0.9rem;"><strong>Jämför med närliggande bärarter:</strong> {close_links} · <a href="/bar/forvaxling/">Alla förväxlingspar →</a></p>
+          <p style="margin:0;font-size:0.86rem;color:var(--muted);">Ät aldrig vilda bär som du inte säkert kan artbestämma. Vid misstänkt förgiftning, ring <strong>112</strong> och begär Giftinformationscentralen.</p>
+        </article>
+
+        <section class="card" style="margin-bottom:18px;">
+          <h2 style="margin:0 0 10px;font-size:1.28rem;">Vanliga frågor om {esc(b_lower)}</h2>
+          <div class="faq-list">{sp_faq_html}</div>
+        </section>
+
+        <aside class="card" aria-label="Källhänvisning och botaniskt underlag" style="font-size:0.87rem;color:var(--muted);border-left:3px solid #DF9438;">
+          <span class="card-kicker">Fackgranskat artunderlag &amp; öppna datakällor</span>
+          <p style="margin:6px 0 6px;line-height:1.55;"><strong style="color:#fff;">Naturradars artredaktion</strong> · Svensk och vetenskaplig nomenklatur, livsform och utbredning är avstämda mot <a href="https://artfakta.se/taxa?q={artfakta_q}" target="_blank" rel="noopener noreferrer">SLU Artdatabanken / Artfakta (<em>{esc(b['latin'])}</em>)</a> och Dyntaxa.</p>
+          <p style="margin:0 0 6px;line-height:1.55;">Växtplatsmodellen (R3) valideras mot observationer i SLU Artportalen och kombinerar <a href="/metod/">öppna nationella geodata</a> från SLU Skogskarta, Naturvårdsverket (NMD 10 m), SGU, Skogsstyrelsen och SMHI. Förväxlings- och tillagningsråd följer <a href="https://giftinformation.se/vaxter/" target="_blank" rel="noopener noreferrer">Giftinformationscentralens</a> växtråd.</p>
+          <p style="margin:0;">Senast uppdaterad: <time datetime="{today_iso}">{today_iso}</time> · Frågor eller rättelser? <a href="/support/">Kontakta redaktionen</a>.</p>
+        </aside>
+      </div>
+
+      <aside class="card bar-cta-card" style="position:sticky;top:86px;--card-bg:url('{hab_url}');">
+        <span class="card-kicker">Hitta i Bärradar</span>
+        <h2 style="margin:6px 0 8px;font-size:1.24rem;">Se var {esc(b_lower)} trivs i 10-meterskartan</h2>
+        <p style="margin:0 0 12px;font-size:0.92rem;color:var(--muted);line-height:1.6;">I <strong>Bärradar</strong> för iPhone och Apple Watch ser du lämpliga bärmarker för {esc(b_lower)} kombinerat med aktuell SMHI-värmesumma (GDD5), sommarregn och froststatus.</p>
+        {side_box_html}
+        <a class="btn btn-primary" style="width:100%;justify-content:center;margin-bottom:8px;" href="/bar/#heroSection">Utforska kartan i Bärradar →</a>
+        <a class="btn btn-ghost" style="width:100%;justify-content:center;" href="/bar/sasongskalender/">Öppna säsongskalendern</a>
+        <p style="font-size:0.8rem;color:var(--muted);margin:12px 0 0;text-align:center;">3 gratisarter ingår · Inget konto · Privat GPS på enheten</p>
+      </aside>
+    </div>
+
+    <section style="margin-top:36px;">
+      <h2>Fler bärarter i närliggande biotoper</h2>
+      <div class="species-grid">{related_html}</div>
+      <p style="margin-top:18px;display:flex;gap:12px;flex-wrap:wrap;">
+        <a class="btn btn-primary" href="/bar/arter/">Alla {bar_count} bärarter →</a>
+        <a class="btn btn-ghost" href="/bar/korgar/">Jämför bärkorgar</a>
+        <a class="btn btn-ghost" href="/bar/lan/">Bär per län (21 län)</a>
+      </p>
+    </section>
+  </div>
+</section>"""
+    canonical = f"{DOMAIN}/bar/{b['slug']}/"
+    image_field = (
+        [
+            {
+                "@type": "ImageObject",
+                "contentUrl": f"{DOMAIN}{ph['url']}",
+                "url": f"{DOMAIN}{ph['url']}",
+                "caption": ph.get("alt") or f"{b['name']} ({b['latin']})",
+                "creator": {"@type": "Person", "name": ph["author"]},
+                "creditText": f"Foto: {ph['author']} ({ph['source']}, {ph['licenseName']})",
+                "copyrightNotice": (
+                    f"{ph['licenseName']} (Public Domain) – Foto: {ph['author']}"
+                    if "CC0" in ph["licenseName"].upper()
+                    else f"© {ph['author']} ({ph['licenseName']})"
+                ),
+                "license": ph["licenseUrl"],
+                "acquireLicensePage": ph.get("sourceUrl") or ph["licenseUrl"],
+            }
+            for ph in sp_photos
+        ]
+        if sp_photos
+        else f"{DOMAIN}/assets/berries/pin-{b['slug']}.png"
+    )
+    json_ld = [
+        {
+            "@context": "https://schema.org",
+            "@type": "Article",
+            "headline": f"{b['name']} ({b['latin']}) – kännetecken, växtmiljö, mognad och förväxlingskontroll",
+            "description": f"Faktasida om {b['name'].lower()} ({b['latin']}) i Sverige: växtmiljö, värmesumma (GDD5), skördesäsong ({b['season']}) och förväxlingsarter.",
+            "image": image_field,
+            "inLanguage": "sv-SE",
+            "dateModified": today_iso,
+            "about": {
+                "@type": "Thing",
+                "name": b["name"],
+                "alternateName": [b["latin"]] + syns_sv,
+            },
+            "author": {"@type": "Organization", "name": "Naturradars artredaktion", "url": f"{DOMAIN}/metod/"},
+            "publisher": {"@type": "Organization", "name": "Naturradar", "url": DOMAIN},
+            "citation": [
+                f"https://artfakta.se/taxa?q={artfakta_q}",
+                "https://giftinformation.se/vaxter/",
+                f"{DOMAIN}/metod/",
+            ],
+            "mainEntityOfPage": canonical,
+        },
+        {
+            "@context": "https://schema.org",
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+                {"@type": "ListItem", "position": 1, "name": "Naturradar", "item": f"{DOMAIN}/"},
+                {"@type": "ListItem", "position": 2, "name": "Bärradar", "item": f"{DOMAIN}/bar/"},
+                {"@type": "ListItem", "position": 3, "name": f"{bar_count} bärarter", "item": f"{DOMAIN}/bar/arter/"},
+                {"@type": "ListItem", "position": 4, "name": b["name"], "item": canonical},
+            ],
+        },
+        {
+            "@context": "https://schema.org",
+            "@type": "FAQPage",
+            "mainEntity": [
+                {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}}
+                for q, a in sp_faqs
+            ],
+        },
+    ]
+    return layout_html(
+        title=f"{b['name']} ({b['latin']}) – växtmiljö, säsong & kännetecken | Bärradar",
+        desc=f"Hitta {b_lower} ({b['latin']}) i Sverige: {b['habitat']}, skördesäsong {b['season'].lower()}, värmesumma (GDD5), CC-fältfoton och förväxlingskontroll.",
+        canonical=canonical,
+        active_slug=app["slug"],
+        accent=app["accent"],
+        accent_soft=app["accent_soft"],
+        body=body,
+        today_iso=today_iso,
+        media=media,
+        sp_count=sp_count,
+        json_ld=json_ld,
+    )
+
 
 
 def build_privacy_page(today_iso: str, media, sp_count: int):
@@ -6931,6 +9812,1087 @@ def build_counties_hub_page(species_list, today_iso: str, media, sp_count: int):
         json_ld=json_ld,
     )
 
+
+# === BARRADAR_LAN_PAGES_START ===
+BAR_LAN_CSS = """<style id="nr-bar-lan-css">
+.bar-lan-page {
+  --accent: #DF9438;
+  --accent-hi: #F7DA96;
+  --accent-soft: rgba(223, 148, 56, 0.16);
+}
+.bar-lan-page .card {
+  background: linear-gradient(160deg, rgba(23, 27, 46, 0.92), rgba(15, 19, 34, 0.96));
+  border: 1px solid rgba(223, 148, 56, 0.24);
+  color: #FFFDF8;
+}
+.bar-lan-page .card-kicker {
+  background: rgba(196, 62, 82, 0.20);
+  border: 1px solid rgba(196, 62, 82, 0.42);
+  color: #F7DA96;
+}
+.bar-lan-page .link-pill {
+  background: rgba(52, 66, 117, 0.36);
+  border-color: rgba(223, 148, 56, 0.28);
+  color: #FFFDF8;
+}
+.bar-lan-page .link-pill:hover {
+  background: rgba(196, 62, 82, 0.28);
+  border-color: #DF9438;
+}
+</style>"""
+
+
+def _bar_county_hab_bg(c: dict) -> str:
+    z = c.get("zone", "")
+    if z in ("northCentral", "subalpine"):
+        return "/assets/bg/bg-bar-mire.jpg?v=bar3"
+    if z == "south":
+        return "/assets/bg/bg-bar-bryn.jpg?v=bar3"
+    if c.get("slug") in ("varmland", "dalarna", "gavleborg", "orebro", "vastmanland"):
+        return "/assets/bg/bg-bar-moss.jpg?v=bar3"
+    return "/assets/bg/bg-bar-hero.jpg?v=bar3"
+
+
+INLAND_COUNTIES = {"dalarna", "jamtland", "varmland", "orebro", "jonkoping", "kronoberg", "vastmanland"}
+
+def _berry_matches_county(b: dict, c: dict) -> bool:
+    slug = b.get("slug", "")
+    c_slug = c.get("slug", "")
+    z = c.get("zone", "southCentral")
+    if slug == "havtorn" and c_slug in INLAND_COUNTIES:
+        return False
+    if slug == "akerbar" and z == "south":
+        return False
+    if slug == "hjortron" and c_slug in ("skane", "blekinge", "gotland"):
+        return False
+    if slug in ("bjornbar", "slanbar", "fladerbar") and z in ("northCentral", "subalpine"):
+        return False
+    return True
+
+
+def _bar_county_berries(c: dict):
+    z = c.get("zone", "southCentral")
+    if z in ("northCentral", "subalpine"):
+        priority = ["hjortron", "akerbar", "blabar", "lingon", "tranbar", "krakbar", "odon", "hallon", "smultron", "nypon", "ronnbar", "stenbar", "havtorn"]
+    elif z == "south":
+        priority = ["bjornbar", "slanbar", "fladerbar", "smultron", "hallon", "blabar", "lingon", "nypon", "havtorn", "ronnbar", "krakbar", "stenbar", "tranbar", "odon"]
+    else:
+        priority = ["blabar", "lingon", "hallon", "smultron", "havtorn", "nypon", "hjortron", "tranbar", "bjornbar", "ronnbar", "krakbar", "stenbar", "odon", "slanbar", "fladerbar", "akerbar"]
+    allowed = [b for b in BARRADAR_BERRIES if _berry_matches_county(b, c)]
+    b_map = {b["slug"]: b for b in allowed}
+    ordered = [b_map[sl] for sl in priority if sl in b_map]
+    seen = {b["slug"] for b in ordered}
+    for b in allowed:
+        if b["slug"] not in seen:
+            ordered.append(b)
+    return ordered
+
+
+def build_bar_counties_hub_page(today_iso: str, media, sp_count: int):
+    bar_count = len(BARRADAR_BERRIES)
+    cards = []
+    for c in SWEDISH_COUNTIES:
+        short = county_short_name(c)
+        zone_lbl = REGION_LABELS.get(c["zone"], "Sverige")
+        prep = "på" if c.get("slug") == "gotland" or short.lower() == "gotland" else "i"
+        hab_bg = _bar_county_hab_bg(c)
+        county_bar_count = len(_bar_county_berries(c))
+        badge_style = (
+            "display:inline-flex !important;flex-direction:column !important;align-items:center !important;"
+            "justify-content:center !important;text-align:center !important;"
+        )
+        bg_img_style = f"position:absolute;inset:0;z-index:0;pointer-events:none;background:url('{hab_bg}') center/cover no-repeat;opacity:0.42;"
+        bg_scrim_style = "position:absolute;inset:0;z-index:0;pointer-events:none;background:linear-gradient(95deg,rgba(23,27,46,0.88) 0%,rgba(52,66,117,0.62) 60%,rgba(23,27,46,0.90) 100%);"
+        if c["zone"] in ("northCentral", "subalpine"):
+            blurb = "Myr, tallhed och barrskog – hjortron, åkerbär, blåbär, lingon och tranbär."
+        elif c["zone"] == "south":
+            blurb = "Milt klimat och lång säsong – björnbär, slånbär, fläderbär, smultron och blåbär."
+        else:
+            blurb = "Barrskog, bryn och kuststråk – blåbär, lingon, hallon, smultron och havtorn."
+        cards.append(
+            f'<article class="card" data-county="{esc(c["slug"])}" style="position:relative;overflow:hidden;display:flex;flex-direction:row;align-items:stretch;justify-content:space-between;gap:14px;">'
+            f'<div aria-hidden="true" style="{bg_img_style}"></div>'
+            f'<div aria-hidden="true" style="{bg_scrim_style}"></div>'
+            f'<div style="position:relative;z-index:1;display:flex;flex-direction:column;justify-content:space-between;gap:14px;min-width:0;flex:1;">'
+            f'<div>'
+            f'<span class="card-kicker lan-card-badge" style="{badge_style}"><span>{esc(zone_lbl)}</span><span style="white-space:nowrap;font-weight:700;">{county_bar_count} bärarter</span></span>'
+            f'<h2 style="margin:10px 0 6px;font-size:1.18rem;"><a href="/bar/lan/{c["slug"]}/" style="color:inherit;text-decoration:none;">Bär {prep} {esc(short)}</a></h2>'
+            f'<p style="margin:0;color:var(--muted);font-size:0.88rem;">{esc(blurb)}</p>'
+            f'</div>'
+            f'<div><a class="btn btn-secondary" href="/bar/lan/{c["slug"]}/">Öppna länsguide →</a></div>'
+            f'</div>'
+            f'<a href="/bar/lan/{c["slug"]}/" aria-hidden="true" tabindex="-1" style="position:relative;z-index:1;flex:0 0 auto;display:flex;align-items:center;justify-content:center;">'
+            f'<img src="/assets/counties/{c["slug"]}.svg?v=3" alt="" loading="lazy" style="height:132px;width:auto;display:block;filter:drop-shadow(0 3px 8px rgba(0,0,0,0.45));">'
+            f'</a>'
+            f'</article>'
+        )
+
+    body = f"""{BAR_SHARED_CSS}{BAR_LAN_CSS}
+<section class="sec sec-organic-bg bar-lan-page" style="--sec-bg:url('/assets/bg/bg-bar-hero.jpg?v=bar3')">
+  <div class="wrap" style="max-width:1040px;">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/bar/">Bärradar</a> / Alla 21 län</div>
+    <span class="card-kicker">Regional bärguide · Hela Sverige</span>
+    <h1 style="margin:8px 0 12px;">Bär per län – hitta rätt bärmark och säsong i alla 21 län</h1>
+    <p style="color:var(--muted);max-width:740px;line-height:1.6;margin:0 0 26px;">Välj ditt län för att se vilka vilda bär som trivs i regionens skogar, myrar och bryn, samt när mognaden tar fart utifrån årets värmesumma (GDD5) och SMHI-väder.</p>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:16px;margin-bottom:26px;">
+      {"".join(cards)}
+    </div>
+  </div>
+</section>"""
+
+    canonical = f"{DOMAIN}/bar/lan/"
+    json_ld = [
+        {
+            "@context": "https://schema.org",
+            "@type": "CollectionPage",
+            "name": "Bär per län i Sverige – Naturradar & Bärradar",
+            "description": "Översikt över bärsäsong, mognad och vilda bärarter i Sveriges 21 län.",
+            "url": canonical,
+            "inLanguage": "sv-SE",
+        }
+    ]
+    return layout_html(
+        title="Bär per län – bärkarta &amp; säsong i Sveriges 21 län | Bärradar",
+        desc="Hitta vilda bär i ditt län. Se vanliga bärarter, säsongsstart, myr- och skogsmarker samt mognadsprognos för samtliga 21 län i Sverige.",
+        canonical=canonical,
+        active_slug="bar",
+        body=body,
+        today_iso=today_iso,
+        media=media,
+        sp_count=sp_count,
+        json_ld=json_ld,
+    )
+
+
+def build_bar_county_page(c: dict, today_iso: str, media, sp_count: int):
+    short = county_short_name(c)
+    full_name = c["name"]
+    prep = "på" if c.get("slug") == "gotland" or short.lower() == "gotland" else "i"
+    zone_lbl = REGION_LABELS.get(c["zone"], "Sverige")
+    bar_count = len(BARRADAR_BERRIES)
+
+    matched_berries = _bar_county_berries(c)
+    county_bar_count = len(matched_berries)
+    featured = matched_berries[:12]
+    featured_html = "".join(_bar_sp_card_html(b) for b in featured)
+
+    other_links = "".join(
+        f'<a class="link-pill" href="/bar/lan/{o["slug"]}/">{esc(county_short_name(o))}</a>'
+        for o in SWEDISH_COUNTIES
+        if o["slug"] != c["slug"]
+    )
+
+    if c["zone"] in ("northCentral", "subalpine"):
+        season_txt = (
+            f"I {full_name} ({zone_lbl.lower()}) drar smultron och tidiga hjortron ofta igång i juli, "
+            f"följt av blåbär och åkerbär i juli–augusti samt lingon och tranbär i augusti–oktober."
+        )
+        habitat_txt = (
+            f"Myrmarker, tallhedar och friska barrskogar i {full_name} ger särskilt goda förutsättningar för "
+            f"hjortron, blåbär, lingon, tranbär och kråkbär."
+        )
+    elif c["zone"] == "south":
+        season_txt = (
+            f"I {full_name} ({zone_lbl.lower()}) startar smultron ofta redan i juni, följt av blåbär och hallon i juli "
+            f"samt en lång sensommar och höst för björnbär, fläderbär och frostbitna slånbär ända in i november."
+        )
+        habitat_txt = (
+            f"Det milda klimatet och de många brynen i {full_name} gynnar björnbär, slånbär, fläderbär och smultron "
+            f"utöver skogens blåbär och lingon."
+        )
+    else:
+        season_txt = (
+            f"I {full_name} ({zone_lbl.lower()}) startar smultron i juni, blåbär och hallon tar fart i juli–augusti "
+            f"och lingon, nypon samt havtorn sträcker sig långt in på hösten."
+        )
+        habitat_txt = (
+            f"I {full_name} möts klassisk barrskog för blåbär och lingon med soliga bryn, hyggen och kuststråk "
+            f"där hallon, smultron, nypon och havtorn trivs."
+        )
+
+    faqs = [
+        (
+            f"Vilka vilda bär är vanligast {prep} {short}?",
+            f"I {full_name} finns goda chanser för många av de {bar_count} arterna i Bärradar. {habitat_txt}",
+        ),
+        (
+            f"När mognar bären i {full_name}?",
+            f"{season_txt} Exakt mognad styrs av årets värmesumma (GDD5), sommarfukt och tidiga frostnätter.",
+        ),
+        (
+            f"Hur ser jag var bären växer {prep} {short} på kartan?",
+            f"I Bärradar för iPhone och Apple Watch filtreras skogar, myrar och bryn i {full_name} med SLU Skogskarta, NMD, SGU och SMHI. Blåbär, nypon och kråkbär ingår gratis i startkorgen.",
+        ),
+    ]
+    faq_html = "".join(
+        f'<details class="faq"><summary>{esc(q)}</summary><p>{esc(a)}</p></details>'
+        for q, a in faqs
+    )
+
+    _c_bg = _bar_county_hab_bg(c)
+    body = f"""{BAR_SHARED_CSS}{BAR_LAN_CSS}
+<section class="sec sec-organic-bg bar-lan-page" style="--sec-bg:url('{_c_bg}')">
+  <div class="wrap" style="max-width:1040px;">
+    <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:20px 32px;margin-bottom:22px;">
+      <div style="flex:1 1 520px;min-width:0;">
+        <div class="crumb"><a href="/">Naturradar</a> / <a href="/bar/">Bärradar</a> / <a href="/bar/lan/">Län</a> / {esc(full_name)}</div>
+        <span class="card-kicker">{esc(zone_lbl)} · {county_bar_count} bärarter i länet</span>
+        <h1 style="margin:8px 0 12px;">Bär {prep} {esc(short)} – hitta rätt bärmark och säsong i {esc(full_name)}</h1>
+        <p style="color:var(--muted);max-width:740px;line-height:1.6;margin:0;">{esc(season_txt)} {esc(habitat_txt)}</p>
+      </div>
+      <div style="flex:0 0 auto;display:flex;align-items:center;justify-content:center;margin-left:auto;">
+        <img src="/assets/counties/{c["slug"]}.png?v=3" alt="Karta över {esc(full_name)} i Sverige" style="height:290px;width:auto;display:block;filter:drop-shadow(0 8px 22px rgba(0,0,0,0.55));">
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:22px;border-left:4px solid #C43E52;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;">
+      <div style="max-width:640px;">
+        <span class="card-kicker" style="margin-bottom:6px;">Bärradar · Mognad &amp; värmesumma</span>
+        <h2 style="margin:0 0 6px;font-size:1.25rem;">Följ bärsäsongen i {esc(full_name)}</h2>
+        <p style="margin:0;color:var(--muted);font-size:0.94rem;">Se vilka bärkorgar som passar {esc(full_name)} bäst och bevaka lanseringen med mognadspåminnelser utifrån årets värmesumma (GDD5).</p>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <a class="btn btn-primary" href="/bar/korgar/?lan={c['slug']}">Bästa korgen för {esc(short)} →</a>
+        <a class="btn btn-secondary" href="/bar/#barvader">Bevaka {esc(short)}</a>
+      </div>
+    </div>
+
+    <div style="margin-bottom:26px;">
+      <h2>Utvalda bärarter i {esc(full_name)}</h2>
+      <p style="color:var(--muted);margin:0 0 14px;font-size:0.94rem;">Klicka på en art för att se växtmiljö, säsongsfönster, frosttålighet och förväxlingskontroll.</p>
+      <div class="bar-dir-grid">{featured_html}</div>
+      <p style="margin:14px 0 0;"><a class="btn btn-secondary" href="/bar/arter/">Visa alla {bar_count} bärarter →</a></p>
+    </div>
+
+    <div class="card" style="margin-bottom:18px;border-left:4px solid #DF9438;">
+      <span class="card-kicker">Svampradar · Matsvamp</span>
+      <h2 style="margin:8px 0 6px;">Letar du även svamp {prep} {esc(short)}?</h2>
+      <p style="color:var(--muted);margin:0 0 12px;font-size:0.94rem;">Se vår regionala svampguide för {esc(full_name)} med kalkmark, värdträd och live SMHI-svampindex.</p>
+      <p style="margin:0;"><a class="btn btn-secondary" href="/lan/{c['slug']}/">Öppna svampguide för {esc(short)} →</a></p>
+    </div>
+
+    <div class="card" style="margin-bottom:18px;">
+      <h2>Vanliga frågor om bär {prep} {esc(short)}</h2>
+      <div class="faq-list">{faq_html}</div>
+    </div>
+
+    <div class="card">
+      <span class="link-pills-label">Fler län i Sverige (Bärradar)</span><div class="link-pills">{other_links}</div>
+    </div>
+  </div>
+</section>"""
+
+    canonical = f"{DOMAIN}/bar/lan/{c['slug']}/"
+    json_ld = [
+        {
+            "@context": "https://schema.org",
+            "@type": "WebPage",
+            "name": f"Bär {prep} {short} – {full_name} | Bärradar",
+            "description": f"Hitta vilda bär i {full_name}. Säsong, växtmiljöer och mognadsprognos för bär {prep} {short}.",
+            "url": canonical,
+            "inLanguage": "sv-SE",
+        }
+    ]
+    return layout_html(
+        title=f"Bär {prep} {esc(short)} – bärkarta &amp; säsong i {esc(full_name)} | Bärradar",
+        desc=f"Hitta blåbär, lingon, hjortron och andra vilda bär i {full_name}. Se säsong, växtmiljöer och mognadsprognos {prep} {short}.",
+        canonical=canonical,
+        active_slug="bar",
+        body=body,
+        today_iso=today_iso,
+        media=media,
+        sp_count=sp_count,
+        json_ld=json_ld,
+    )
+# === BARRADAR_LAN_PAGES_END ===
+
+# === BARRADAR_EXTRA_PAGES_START ===
+BAR_GUIDES_DATA = [
+    {
+        "slug": "hur-bar-mognar",
+        "kicker": "Fenologi & Väderfysik",
+        "title": "Hur vilda bär blommar och mognar – värmesumma (GDD5), sommarregn och frost",
+        "meta_title": "Hur vilda bär blommar och mognar – GDD5, regn & frost | Bärradar",
+        "desc": "Förstå hur värmesumma (GDD5), vårfrost under blomningen, sommarfukt och höstfrost styr skörden av blåbär, hjortron, lingon och slånbär i Sverige.",
+        "bg": "/assets/bg/bg-bar-mire.jpg?v=bar3",
+        "lead": "Kalenderdatum stämmer sällan två år i rad i svensk natur. En kylig maj i Dalarna eller en varm juni längs Bottenviken kan flytta bärmognaden två till tre veckor. Därför räknar Bärradar bärsäsongen i faktisk värmesumma (GDD5), markfukt och frostnätter från SMHI.",
+        "sections": [
+            (
+                "Vad är värmesumma (GDD5) och varför styr den mognaden?",
+                "Växters utveckling från knoppsprickning till moget bär styrs av ackumulerad värme över en biologisk tröskel på +5 °C – det som inom ekologin kallas GDD5 (Growing Degree Days). Ett julidygn med medeltemperatur +17 °C bidrar med 12 graddagar. Tidiga arter som skogssmultron når full mognad redan runt 380–520 GDD5 i juni, blåbär och hjortron kring 480–700 GDD5 i juli–augusti, lingon vid 750–950 GDD5 och sena kust- och brynbär som björnbär, äkta fläder och slånbär först vid 900–1150 GDD5. Genom att följa SMHI-stationernas löpande temperaturkurva ser Bärradar var i landet respektive bärart går från grön kart till skördeklar topp."
+            ),
+            (
+                "Den kritiska vårblomningen: frostnätter och pollinatörer",
+                "Till skillnad från svampar som kan skjuta upp nya fruktkroppar efter nästa regn har varje bärblomma bara en chans per år. Hos tidigblommande arter på öppna lägen – framför allt hjortron på kalla utstrålningsmyrar och blåbär i frostsvackor – kan en enda klar frostnatt med −2 till −4 °C under maj eller juni skada pistillerna. Under sådana år ger Bärradars kartlager ett tydligt fältövertag: sök hjortron i myrarnas trädklädda laggzoner och blåbär i sluttningar där kalluften runnit undan och krontaket skyddat blomningen. Samtidigt kräver skildkönade eller självsterila arter som hjortron och åkerbär milda, lugna dagar under blomningen så att humlor och blomflugor hinner pollinera mellan klonerna."
+            ),
+            (
+                "Sommarregn under kartsvällningen avgör bärstorleken",
+                "När karten väl är satt avgör vattentillgången under de sista tre till fyra veckorna före mognad hur stora och saftiga bären blir. Under torra högsomrar skrumpnar blåbär och hallon på solstekta hällar och sydslänter, medan nordvända gransluttningar, bäckdråg och myrkanter behåller markfukten. Bärradar väger in 30–60 dagars nederbördsbalans från SMHI så att du direkt kan prioritera friskare och fuktigare terräng under torra somrar."
+            ),
+            (
+                "Höstfrosten som smakväxel för sena bär",
+                "Alla bär skadas inte av minusgrader. I Bärradar delas arterna in i tre frostklasser: arter som skadas av frost (som hallon, björnbär och blåbär), frosttåliga arter som sitter kvar långt in på hösten (lingon, kråkbär, nypon och havtorn) samt arter som direkt gynnas av frost (slånbär, rönnbär och tranbär). Hos slånbär och rönnbär bryter frysningen ner cellväggar och mildrar sträv garvsyra och bitterhet, medan tranbär under snötäcket omvandlar organiska syror till sötare vårtranbär."
+            ),
+        ],
+    },
+    {
+        "slug": "sa-hittar-du-rika-barmarker",
+        "kicker": "Fältmetod & Geodata",
+        "title": "Så hittar du rika bärmarker – läs skog, myr, hyggen och kust med geodata",
+        "meta_title": "Så hittar du rika bärmarker – skog, myr, hygge & kust | Bärradar",
+        "desc": "Praktisk fältguide till hur du använder SLU Skogskarta, NMD, SGU jordarter och Skogsstyrelsens avverkningar för att hitta blåbär, lingon, hallon, hjortron och havtorn.",
+        "bg": "/assets/bg/bg-bar-moss.jpg?v=bar3",
+        "lead": "Två skogspartier hundra meter ifrån varandra kan skilja mellan tomma ris och fyllda hinkar. Nyckeln ligger i trädslag, krontäckning, skogsålder, markfukt och jordart – precis de nationella 10-metersskikt som Bärradars R3-modell väger samman.",
+        "sections": [
+            (
+                "Frisk granskog mot torr tallhed: blåbär och lingon",
+                "Blåbär och lingon växer ofta i samma skogsområde men har helt olika ljus- och fuktoptimum. Blåbär ger störst skörd i 50–100-årig gran- och barrblandskog på frisk morän där krontaket silar ner vandrande halvskugga (cirka 40–70 % täckning) över tjock husmossa. Blir granskogen för mörk och tät stannar blåbärsriset i sterila bladskott; blir det helt kalt bränns riset av sol och vårfrost. Lingon trivs tvärtom där tallen tar över på sandigare, magrare morän och åsar med högre ljusinsläpp, liksom i glesa tallföryngringar 4–12 år efter avverkning."
+            ),
+            (
+                "Unga hyggen och skogsbilvägar: hallonets och smultronets guldålder",
+                "När Skogsstyrelsens avverkningslager visar ett hygge som är 3 till 8 år gammalt på näringsrik granmark vaknar skogens vilande fröbank. Kvävefrigörelsen i den solbelysta marken får vildhallon att bilda täta bärsnår längs risvallar, stenrösen och hyggeskanter, medan skogssmultron snabbt klär in sydvända vägrenar och vändplaner på mineraljord. Efter 10–12 år sluter sig ungskogen igen och hallonskörden klingar av – därför är avverkningsåldern ett av de skarpaste skikten för sommarbär."
+            ),
+            (
+                "Vitmossmyren i tre zoner: odon, hjortron och tranbär",
+                "En nordisk myr är inte enhetlig utan tydligt zonerad från fastmarken in mot blöta centrum. Ytterst i den fuktiga tallmossen och laggkärrskanten står knähögt odonris och kråkbär på stadiga tuvor. Längre ut på de öppna eller glest tallbevuxna vitmossplanen breder hjortronen ut sina veckade blad. Allra längst ut längs blöta höljor, gungflykanter och myrgölar kryper tranbärens trådfina stjälkar direkt i Sphagnum-mossan. Med NMD:s våtmarksklasser och trädhöjd ser du myrens zonering redan innan du snörar på stövlarna."
+            ),
+            (
+                "Kustbandet och kalkstråken: havtorn, blåhallon, björnbär och slån",
+                "Längs Sveriges kuster och i SGU:s kalkrika jordartsstråk skiftar bärfloran helt karaktär. Havtorn följer en smal kustbuffert på sand- och klapperstensstränder från Uppland upp till Bottenviken samt på öppna sydsvenska kustavsnitt, där ingen skuggande skog når ner till vattnet. På Öland, Gotland, i Skåne och Mälardalen pekar kalkrik morän och klapper ut rika bestånd av blåhallon (salmbär), medan solvarma stengärdsgårdar och hagmarksbryn i Götaland och Svealand bär täta snår av björnbär, nypon, slånbär och äkta fläder."
+            ),
+        ],
+    },
+    {
+        "slug": "allemansratten-vid-barplockning",
+        "kicker": "Regler, Etikett & Naturhänsyn",
+        "title": "Allemansrätten vid bärplockning – vad gäller i skog, hage och naturreservat?",
+        "meta_title": "Allemansrätten vid bärplockning – regler i skog & reservat | Bärradar",
+        "desc": "Tydlig genomgång av allemansrätten vid bärplockning i Sverige: hemfridszon, naturreservat, bärplockare, havtornskvistar, bilparkering på skogsbilväg och försäljning.",
+        "bg": "/assets/bg/bg-bar-bryn.jpg?v=bar3",
+        "lead": "Tack vare allemansrätten får alla ströva fritt i Sveriges skogar, hagar och myrar och plocka vilda bär både för eget bruk och i rimlig omfattning. Samtidigt bygger friheten på grundregeln ”inte störa – inte förstöra”. Här är de konkreta gränserna att ha koll på i fält.",
+        "sections": [
+            (
+                "Var får du plocka vilda bär – och var går gränsen?",
+                "Du får fritt plocka vilda skogs- och myrbär som blåbär, lingon, hjortron, hallon, tranbär, björnbär och nypon på all mark som inte är tomtmark, trädgård, plantering eller åker med växande gröda. Håll alltid ett respektfullt avstånd till bostadshus och fritidshus (hemfridszonen sträcker sig normalt tiotals meter och avgörs av insyn och terräng). I beteshagar är du välkommen in så länge du stänger grindar ordentligt och aldrig oroar betesdjur med kalvar eller lamm."
+            ),
+            (
+                "Får man använda bärplockare och klippa grenar? (Särskilt om havtorn)",
+                "Vanlig handhållen bärplockare är tillåten vid plockning av blåbär, lingon och kråkbär så länge du rensar varsamt och inte rycker upp rismattorna med rötterna. Däremot ger allemansrätten aldrig rätt att bryta, såga eller klippa kvistar och grenar från levande träd och buskar. Detta är särskilt viktigt vid skörd av vild havtorn, rönnbär, slånbär och fläderbär: att klippa av bärbärande havtornsgrenar skadar honbuskarna för många år framåt och kan utgöra skadegörelse eller olovligt tagande."
+            ),
+            (
+                "Nationalparker, naturreservat och fågelskyddsområden",
+                "I många naturreservat är bärplockning för husbehov helt tillåten, men i nationalparker och vissa känsliga reservat finns särskilda föreskrifter som begränsar eller förbjuder bärplockning eller beträdande under vissa tider (exempelvis fågelskyddsområden i skärgården fram till 15 juli eller 1 augusti, och känsliga myrområden under häckningstid). Kontrollera alltid reservatsskylten vid entrén eller Länsstyrelsens föreskrifter om du går in i skyddad natur."
+            ),
+            (
+                "Skogsbilvägar, parkering och försäljning av egenplockade bär",
+                "På enskilda skogsbilvägar utan förbudsskylt eller stängd vägbom är bilkörning normalt tillåten, men du får aldrig köra ut i terrängen vid sidan av vägen (terrängkörningslagen) och aldrig parkera framför bommar, i mötesfickor eller på vändplaner där timmerbilar och räddningsfordon måste komma fram. Enligt inkomstskattelagen är försäljning av vilda, egenplockade bär skattefri upp till 12 500 kronor per person och år så länge plockningen inte ingår i näringsverksamhet."
+            ),
+        ],
+    },
+]
+
+BAR_CONFUSION_PAIRS = [
+    {
+        "slug": "blabar-vs-odon-och-ormbar",
+        "title": "Blåbär vs. odon, ormbär & trolldruva – säker jämförelse i skogen",
+        "meta_title": "Blåbär vs. odon, ormbär & trolldruva – säker jämförelse | Bärradar",
+        "desc": "Så skiljer du ätliga blåbär och odon från giftigt ormbär och trolldruva i svensk skog – jämförelse av grenar, blad, fruktkött och växtplats.",
+        "kicker": "Förväxlingskontroll · Blåsvarta skogsbär",
+        "summary": "Blåbär är Sveriges vanligaste bär, men i fuktig skog och rika lundar förekommer både det helt ätliga syskonet odon och två giftiga örter med blåsvarta bär: ormbär och trolldruva. Kontrollera alltid att växten är ett vedartat ris med många strödda småblad.",
+        "rows": [
+            ("Växtsätt & stam", "Blåbär: Lågt ris (15–40 cm) med gröna, skarpkantiga vedgrenar. Odon: Högre ris (30–75 cm) med runda, gråbruna vedgrenar.", "Ormbär: Mjuk, kal örtstjälk med exakt 4 (ibland 5) stora blad i krans. Trolldruva: Hög lundört (40–70 cm) med stora flikiga/sågade blad."),
+            ("Blad", "Blåbär: Små, tunna, fint sågade gröna blad. Odon: Matt blågröna, helbräddade blad med tydligt ådernät.", "Ormbär: Fyra breda, spetsigt ovala blad samlade som ett kors under bäret. Trolldruva: Dubbelt trefingrade, grovt sågade örtblad med frän lukt."),
+            ("Bär & placering", "Blåbär & odon: Enskilda blådaggiga bär i bladvecken längs risets kvistar.", "Ormbär: Ett enda stort blåsvart bär på litet skaft mitt över bladkorset. Trolldruva: Tydlig axlik klase med blanksvarta, glänsande bär."),
+            ("Fruktkött & saft", "Blåbär: Mörkt blåröd saft som färgar. Odon: Ljust grönvitt fruktkött som inte färgar.", "Ormbär & trolldruva: Kläm eller smaka aldrig – hela växten och bären är giftiga."),
+            ("Växtmiljö & risk", "Frisk barrskog (blåbär) och tallmosse/myrkant (odon). Båda är helt ätliga matbär.", "Fuktig, näringsrik mull- och lundskog. Båda är giftiga och ger magsmärtor, kräkningar och symtom – ring 112 vid förtäring."),
+        ],
+        "related_berries": ["blabar", "odon", "krakbar"],
+    },
+    {
+        "slug": "lingon-vs-mjolon-och-liljekonvalj",
+        "title": "Lingon vs. mjölon & liljekonvalj – så ser du skillnad på röda bär",
+        "meta_title": "Lingon vs. mjölon & liljekonvalj – så ser du skillnad | Bärradar",
+        "desc": "Lär dig skilja lingon från ofarligt mjölon (bladundersidans prickar!) och mycket giftiga röda bär på liljekonvalj, ekorrbär och tibast.",
+        "kicker": "Förväxlingskontroll · Röda skogsbär",
+        "summary": "På torr tallhed växer lingon ofta sida vid sida med det förvillande lika men mjöliga riset mjölon, och i sensommarskogen lyser även liljekonvaljens och ekorrbärets giftiga röda bär. Ett enda snabbt grepp – att vända på ett blad – avgör direkt om du har lingon framför dig.",
+        "rows": [
+            ("Växtsätt", "Lingon: Upprätt vintergrönt vedris (10–30 cm). Mjölon: Platt, långt mattbildande vintergrönt vedris längs marken.", "Liljekonvalj: Låg ört utan vedstam, med en kal bärstjälk bredvid två stora breda lansettblad."),
+            ("Bladundersida (nyckel!)", "Lingon: Ljusgrön undersida med tydliga mörkbruna körtelprickar och nedvikt kant.", "Mjölon: Helt utan bruna prickar, i stället finmaskigt ådernät och avsmalnande spatellik bladbas. Liljekonvalj: Stora längsnerviga örtblad."),
+            ("Bär & konsistens", "Lingon: Klarröda, saftiga och friskt syrliga bär med många små frön.", "Mjölon: Röda bär med torrt, vitt mjöligt fruktkött och 5 hårda stenar (ofarligt men oaptitligt). Liljekonvalj: Orangeröda runda bär i sidoställd klase."),
+            ("Andra röda skogsarter", "Tranbär växer på trådfina stjälkar i blöt vitmossa; stenbär är sammansatt av 2–6 glasröda småkulor.", "Ekorrbär (små rödprickiga/röda bär vid två hjärtlika blad) och tibast (röda bär direkt mot barken på låg buske) är giftiga."),
+            ("Säkerhetsbedömning", "Lingon är ett av våra säkraste och mest hållbara matbär.", "Liljekonvalj och tibast är mycket giftiga – lämna alltid röda bär på mjuka örtstjälkar eller kala buskgrenar."),
+        ],
+        "related_berries": ["lingon", "tranbar", "stenbar"],
+    },
+    {
+        "slug": "fladerbar-vs-druvflader",
+        "title": "Äkta fläder vs. druvfläder & sommarfläder – kännetecken & kokkrav",
+        "meta_title": "Äkta fläder vs. druvfläder & sommarfläder – kännetecken | Bärradar",
+        "desc": "Säker artbestämning av äkta fläder (Sambucus nigra) mot giftig druvfläder och sommarfläder, samt varför äkta fläderbär alltid ska kokas.",
+        "kicker": "Förväxlingskontroll & Tillagningskrav",
+        "summary": "I Sverige förekommer tre arter i flädersläktet (Sambucus), men bara en enda – äkta fläder (Sambucus nigra) – får användas till saft och gelé, och även dess mogna svarta bär ska alltid kokas i minst 15–20 minuter.",
+        "rows": [
+            ("Klasens form & bärfärg", "Äkta fläder (Sambucus nigra): Breda, platta, tungt hängande flocklika klasar på vinröda skaft med blanksvarta mogna bär.", "Druvfläder (S. racemosa): Toppiga, äggrunda druvlika klasar med scharlakansröda bär. Sommarfläder (S. ebulus): Upprätta platta klasar."),
+            ("Grenarnas märg & ved", "Äkta fläder: Flerårig vedartad buske/träd; skär eller bryt en ung gren så är märgen inuti kritvit.", "Druvfläder: Vedartad buske med tydligt gulbrun till kanelbrun märg i grenarna. Sommarfläder: Flerårig ört som vissnar ner till marken varje vinter."),
+            ("Utbredning i Sverige", "Äkta fläder: Södra Sverige upp till Mälardalen och södra Norrlandskusten.", "Druvfläder: Naturaliserad längs skogsvägar och hyggen långt upp i mellersta och norra Sverige."),
+            ("Tillagning & säkerhet", "Äkta fläder: Repa bort alla stjälkar och gröna kart; koka mogna svarta bär minst 15–20 min för att bryta ner sambunigrin.", "Druvfläder & sommarfläder: Giftiga – ska aldrig plockas eller förtäras varken råa eller kokta."),
+        ],
+        "related_berries": ["fladerbar", "bjornbar", "ronnbar"],
+    },
+    {
+        "slug": "slanbar-vs-brakved-och-getapel",
+        "title": "Slånbär vs. brakved & getapel – skilj mörka buskbär åt i fält",
+        "meta_title": "Slånbär vs. brakved & getapel – skilj bären åt i fält | Bärradar",
+        "desc": "Så känner du säkert igen frostnupna slånbär (Prunus spinosa) och undviker giftiga svarta bär på brakved, getapel och liguster i skogsbryn.",
+        "kicker": "Förväxlingskontroll · Busksnår & bryn",
+        "summary": "I syd- och mellansvenska hagar och bryn växer slån ofta bland andra buskar med mörka bär på hösten. Slånbärets kombination av kraftiga vinkelräta grentornar, himmelsblå vaxdagg och en enda hård plommonsten gör arten enkel att säkra om du kontrollerar kvist och kärna.",
+        "rows": [
+            ("Tornar & kvistar", "Slån (Prunus spinosa): Mycket tätt och styvt grenat snår med långa, vassa grentornar som sticker ut nästan rätvinkligt.", "Brakved (Frangula alnus): Helt utan tornar, mörk bark med vita korkporer. Getapel (Rhamnus cathartica): Kortare tornspets i skottändar, motsatta kvistar."),
+            ("Blad", "Slån: Små (2–4 cm), strödda, fint sågade ovala blad.", "Brakved: Helt helbräddade blanka blad med raka sidonerver. Getapel: Motsatta blad med tydligt bågböjda sidonerver in mot spetsen. Liguster: Smala motställda läderartade blad."),
+            ("Bärets yta & färg", "Slån: Klotrunda (10–15 mm), tydligt matt himmelsblå av kraftig vaxdagg som kan gnuggas bort.", "Brakved, getapel & liguster: Mindre (6–9 mm), blankt kolsvarta bär utan slånets blå vaxhinna (liguster sitter i täta toppklasar)."),
+            ("Kärna / sten inuti", "Slån: En enda hård, rundad sten omgiven av grönt strävt fruktkött (som ett miniatyrplommon).", "Brakved: 2–3 platta fröstenar. Getapel: 4 trekantiga fröstenar. Liguster: Mjukt bär med 2–4 frön och lila saft."),
+            ("Säkerhetsbedömning", "Slånbär är ett klassiskt saft- och gelébär efter höstfrost (krossa inte kärnan).", "Brakved, getapel och liguster är giftiga och ger kraftiga mag-tarmbesvär – plocka aldrig svarta buskbär med flera små kärnor."),
+        ],
+        "related_berries": ["slanbar", "blahallon", "nypon"],
+    },
+]
+
+
+def build_bar_guider_page(today_iso: str, media, sp_count: int):
+    guide_cards = "".join(
+        f'<article class="card" style="display:flex;flex-direction:column;justify-content:space-between;">'
+        f'<div><span class="card-kicker">{esc(g["kicker"])}</span>'
+        f'<h2 style="margin:8px 0 8px;font-size:1.22rem;"><a href="/bar/guider/{g["slug"]}/" style="color:inherit;text-decoration:none;">{esc(g["title"])}</a></h2>'
+        f'<p style="margin:0 0 14px;color:var(--muted);line-height:1.6;">{esc(g["lead"])}</p></div>'
+        f'<div><a class="btn btn-primary" href="/bar/guider/{g["slug"]}/">Läs hela guiden →</a></div>'
+        f'</article>'
+        for g in BAR_GUIDES_DATA
+    )
+    body = f"""{BAR_SHARED_CSS}{BAR_LAN_CSS}
+<section class="sec sec-organic-bg bar-lan-page" style="--sec-bg:url('/assets/bg/bg-bar-bryn.jpg?v=bar3')">
+  <div class="wrap" style="max-width:1020px;">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/bar/">Bärradar</a> / Guider</div>
+    <span class="card-kicker">Kunskap, Ekologi &amp; Fältmetod · Bärradar</span>
+    <h1 style="margin:8px 0 12px;">Guider om vilda bär, mognad &amp; bärmarker i Sverige</h1>
+    <p style="color:var(--muted);max-width:780px;margin:0 0 24px;line-height:1.65;">Fördjupade fältguider om hur du tolkar värmesumma (GDD5), vårfrost under blomningen, 10-meters skogs- och myrdata från SLU, NMD, SGU och Skogsstyrelsen samt vad allemansrätten säger från skärgårdens havtornsstränder till fjällnära hjortronmyrar.</p>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:18px;margin-bottom:26px;">{guide_cards}</div>
+
+    <div class="grid-2" style="gap:18px;">
+      <article class="card">
+        <span class="card-kicker">Snabbreferens inför turen</span>
+        <h2 style="margin:6px 0 8px;font-size:1.18rem;">Kombinera rätt guide med säsongskalendern</h2>
+        <p style="margin:0 0 12px;color:var(--muted);line-height:1.6;">Börja med att kontrollera vilka bär som ligger i skördefönster i <a href="/bar/sasongskalender/">säsongskalendern</a> och i ditt <a href="/bar/lan/">länsblad</a>. Gå sedan in på respektive artsida för att se markkrav, GDD5-intervall och Creative Commons-fältfoton innan du väljer område i appens 10-meterskarta.</p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <a class="btn btn-secondary" href="/bar/sasongskalender/">Säsongskalender (PDF)</a>
+          <a class="btn btn-ghost" href="/bar/ordlista/">Bärordlista (18 begrepp)</a>
+        </div>
+      </article>
+      <article class="card">
+        <span class="card-kicker">Säkerhet &amp; artkunskap</span>
+        <h2 style="margin:6px 0 8px;font-size:1.18rem;">Undvik förväxlingar i skog och bryn</h2>
+        <p style="margin:0 0 12px;color:var(--muted);line-height:1.6;">De flesta svenska matbär är lätta att känna igen när du tittar på hela växten – vedartat ris kontra örtstjälk, bladundersidans prickar hos lingon och grenmärgen hos äkta fläder. Läs våra fyra detaljguider under förväxlingspar innan du plockar nya arter.</p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <a class="btn btn-primary" href="/bar/arter/">Alla 17 bärarter →</a>
+          <a class="btn btn-secondary" href="/bar/forvaxling/">Förväxlingspar (4 guider)</a>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>"""
+    canonical = f"{DOMAIN}/bar/guider/"
+    return layout_html(
+        title="Guider om bär & ekologi – hitta vilda bär i Sverige | Bärradar",
+        desc="Praktiska djupguider om svenska bärmarker: värmesumma (GDD5), vårfrost, myrar, skogsbryn, geodata och allemansrätten.",
+        canonical=canonical, active_slug="bar", body=body, today_iso=today_iso, media=media, sp_count=sp_count,
+    )
+
+
+def build_bar_guide_article_page(g: dict, today_iso: str, media, sp_count: int):
+    secs_html = "".join(
+        f'<article class="card" style="margin-bottom:16px;">'
+        f'<h2 style="margin:0 0 8px;font-size:1.25rem;color:#F7DA96;">{esc(h)}</h2>'
+        f'<p style="margin:0;line-height:1.7;color:rgba(255,253,248,0.88);">{esc(p)}</p>'
+        f'</article>'
+        for h, p in g["sections"]
+    )
+    other_html = "".join(
+        f'<a class="card" href="/bar/guider/{o["slug"]}/" style="text-decoration:none;color:inherit;">'
+        f'<span class="card-kicker">{esc(o["kicker"])}</span>'
+        f'<strong style="display:block;margin-top:6px;">{esc(o["title"])}</strong></a>'
+        for o in BAR_GUIDES_DATA if o["slug"] != g["slug"]
+    )
+    canonical = f"{DOMAIN}/bar/guider/{g['slug']}/"
+    json_ld = [
+        {
+            "@context": "https://schema.org",
+            "@type": "Article",
+            "headline": g["title"],
+            "description": g["desc"],
+            "inLanguage": "sv-SE",
+            "dateModified": today_iso,
+            "author": {"@type": "Organization", "name": "Naturradars artredaktion", "url": f"{DOMAIN}/metod/"},
+            "publisher": {"@type": "Organization", "name": "Naturradar", "url": DOMAIN},
+            "mainEntityOfPage": canonical,
+        },
+        {
+            "@context": "https://schema.org",
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+                {"@type": "ListItem", "position": 1, "name": "Naturradar", "item": f"{DOMAIN}/"},
+                {"@type": "ListItem", "position": 2, "name": "Bärradar", "item": f"{DOMAIN}/bar/"},
+                {"@type": "ListItem", "position": 3, "name": "Guider", "item": f"{DOMAIN}/bar/guider/"},
+                {"@type": "ListItem", "position": 4, "name": g["title"], "item": canonical},
+            ],
+        },
+    ]
+    body = f"""{BAR_SHARED_CSS}{BAR_LAN_CSS}
+<section class="sec sec-organic-bg bar-lan-page" style="--sec-bg:url('{g['bg']}')">
+  <div class="wrap" style="max-width:900px;">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/bar/">Bärradar</a> / <a href="/bar/guider/">Guider</a> / {esc(g["kicker"])}</div>
+    <span class="card-kicker">{esc(g["kicker"])} · Bärradar</span>
+    <h1 style="margin:8px 0 12px;">{esc(g["title"])}</h1>
+    <p style="font-size:1.06rem;line-height:1.68;color:var(--muted);margin:0 0 22px;">{esc(g["lead"])}</p>
+    {secs_html}
+    <section style="margin-top:28px;">
+      <h2 style="font-size:1.2rem;margin:0 0 12px;">Fler bärguider</h2>
+      <div class="grid-2" style="gap:14px;margin-bottom:18px;">{other_html}</div>
+      <p style="display:flex;gap:10px;flex-wrap:wrap;margin:0;">
+        <a class="btn btn-primary" href="/bar/arter/">Alla 17 bärarter →</a>
+        <a class="btn btn-secondary" href="/bar/guider/">Alla guider</a>
+        <a class="btn btn-ghost" href="/bar/">Till Bärradar</a>
+      </p>
+    </section>
+  </div>
+</section>"""
+    return layout_html(
+        title=g["meta_title"],
+        desc=g["desc"],
+        canonical=canonical, active_slug="bar", body=body, today_iso=today_iso, media=media, sp_count=sp_count, json_ld=json_ld,
+    )
+
+
+def build_bar_ordlista_page(today_iso: str, media, sp_count: int):
+    terms = [
+        ("Värmesumma (GDD5)", "Ackumulerad dygnstemperatur över +5 °C från vårens start (Growing Degree Days). Visar hur långt växtsäsongen faktiskt kommit i ditt län och styr när bären går från blomning och grön kart till full mognad."),
+        ("Växtplatsmodellen (R3)", "Bärradars tredje generations GIS-modell i 10-metersupplösning, kalibrerad och validerad mot fältobservationer i SLU Artportalen med hjälp av SLU Skogskarta, NMD, SGU jordarter och Skogsstyrelsen."),
+        ("Habitat-läge (Försäsong)", "Kartläge i appen som visar en arts bästa biologiska växtplatser året runt oberoende av dagens väder – idealiskt för att reka hjortronmyrar eller lingonhedar i förväg."),
+        ("Frostmognad & garvsyra", "Process där höstens första frostnätter spränger cellväggar och minskar den sträva garvsyran eller beskan i sena bär som slånbär, rönnbär och tranbär."),
+        ("Vårfrost i blomning", "Klara nätter med minusgrader i maj–juni som kan skada öppna bärblommor (särskilt hjortron på öppna mossar och blåbär i lågpunkter), medan kronskyddade skogskanter klarar sig bättre."),
+        ("Vitmossmyr & högmosse", "Näringsfattig, sur torvmark uppbyggd av vitmossor (Sphagnum). Kärnbiotop för hjortron och tranbär på de öppna planen samt odon och kråkbär på tuvor och i laggkanten."),
+        ("Frisk blåbärsgranskog", "Sveriges vanligaste skogstyp med medelålders till äldre gran och blandskog på frisk morän och husmossa, där vandrande halvskugga ger optimala förhållanden för blåbär."),
+        ("Tallhed & ristyp", "Torr, genomsläpplig sand-, grus- eller hällmark dominerad av tall, renlav, ljung, lingon och kråkbär med högt ljusinsläpp."),
+        ("Hyggesflora & fröbank", "När en granskog avverkas aktiveras decenniegamla hallonfrön i marken av solljus och frigjort kväve, vilket skapar rika vildhallonmarker under ungefär år 3–8 efter avverkning."),
+        ("Kustbuffert", "Geografiskt avståndsband längs havsstränder och skärgård i växtplatsmodellen som ringar in strikt kustbundna eller kustgynnade arter som havtorn, nypon och blåhallon."),
+        ("Kalkgynnad flora", "Arter som trivs på jordarter med högre pH och kalciumhalt enligt SGU:s jordartskartor – exempelvis blåhallon (salmbär), stenbär, slån och skogssmultron."),
+        ("Ris & dvärgbuske", "Lågväxta fleråriga växter med vedartade stammar nära marken (blåbär, lingon, odon, kråkbär och tranbär), till skillnad från ettåriga eller fleråriga mjuka örter."),
+        ("Sammansatt stenfrukt", "Frukttyp hos släktet Rubus (hallon, björnbär, blåhallon, hjortron, åkerbär och stenbär) där varje bär består av många små saftiga delfrukter med varsin liten kärna."),
+        ("Blådagg (vaxskikt)", "Tunt naturligt vaxlager på skalet hos blåbär, odon, slånbär och blåhallon som ger en matt himmelsblå yta och skyddar bäret mot uttorkning och svampangrepp."),
+        ("Skildkönad respektive självsteril", "Hos skildkönade växter (hjortron, havtorn) sitter han- och honblommor på separata plantor så bara honplantor bär frukt. Hos självsterila arter (åkerbär) krävs två skilda genetiska kloner för pollinering."),
+        ("SLU Skogskarta & NMD", "Nationella fjärranalysdata i 10×10 meter från Sveriges lantbruksuniversitet och Naturvårdsverket som anger trädslag, virkesvolym, krontäckning, våtmarker och öppen mark."),
+        ("SGU Jordarter", "Sveriges geologiska undersöknings kartläggning av morän, isälvssand, lera, torv, klapper och kalkhalt i marken."),
+        ("5×5 km offlinekarta", "Funktion i Årskort Pro där du laddar ner valfri 5×5 km-ruta med bakgrundskarta och artens växtplatser lokalt på din iPhone inför turer i flygplansläge eller utan täckning."),
+    ]
+    items = "".join(
+        f'<article class="card"><h2 style="margin:0 0 6px;font-size:1.12rem;color:#F7DA96;">{esc(k)}</h2><p style="margin:0;color:var(--muted);line-height:1.62;">{esc(v)}</p></article>'
+        for k, v in terms
+    )
+    body = f"""{BAR_SHARED_CSS}{BAR_LAN_CSS}
+<section class="sec sec-organic-bg bar-lan-page" style="--sec-bg:url('/assets/bg/bg-bar-mire.jpg?v=bar3')">
+  <div class="wrap" style="max-width:940px;">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/bar/">Bärradar</a> / Bärordlista</div>
+    <span class="card-kicker">Ordlista · 18 begrepp inom botanik, väder &amp; geodata</span>
+    <h1 style="margin:8px 0 12px;">Bärordlista – begrepp inom bärplockning, mognad &amp; GIS</h1>
+    <p style="color:var(--muted);margin:0 0 24px;line-height:1.65;">Tydliga förklaringar av alla botaniska fälttermer, väderbegrepp och öppna svenska geodataskikt som används i Bärradar och på artsidorna.</p>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:14px;margin-bottom:24px;">{items}</div>
+    <p style="display:flex;gap:10px;flex-wrap:wrap;margin:0;">
+      <a class="btn btn-primary" href="/bar/arter/">Utforska alla 17 bärarter →</a>
+      <a class="btn btn-secondary" href="/bar/guider/">Läs bärguiderna</a>
+    </p>
+  </div>
+</section>"""
+    canonical = f"{DOMAIN}/bar/ordlista/"
+    return layout_html(
+        title="Bärordlista – värmesumma (GDD5), växtmiljöer & bärbegrepp | Bärradar",
+        desc="Komplett ordlista för bärplockare: värmesumma (GDD5), växtplatsmodellen, frostmognad, vitmossmyr, tallhed, sammansatt stenfrukt och NMD.",
+        canonical=canonical, active_slug="bar", body=body, today_iso=today_iso, media=media, sp_count=sp_count,
+    )
+
+
+def build_bar_forvaxling_page(today_iso: str, media, sp_count: int):
+    cards = "".join(
+        f'<article class="card" style="border-left:4px solid #C43E52;display:flex;flex-direction:column;justify-content:space-between;">'
+        f'<div><span class="card-kicker">{esc(p["kicker"])}</span>'
+        f'<h2 style="margin:8px 0 8px;font-size:1.18rem;"><a href="/bar/forvaxling/{p["slug"]}/" style="color:inherit;text-decoration:none;">{esc(p["title"])}</a></h2>'
+        f'<p style="margin:0 0 14px;color:var(--muted);line-height:1.62;">{esc(p["summary"])}</p></div>'
+        f'<div><a class="btn btn-primary" href="/bar/forvaxling/{p["slug"]}/">Öppna fältjämförelsen →</a></div>'
+        f'</article>'
+        for p in BAR_CONFUSION_PAIRS
+    )
+    body = f"""{BAR_SHARED_CSS}{BAR_LAN_CSS}
+<section class="sec sec-organic-bg bar-lan-page" style="--sec-bg:url('/assets/bg/bg-bar-moss.jpg?v=bar3')">
+  <div class="wrap" style="max-width:980px;">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/bar/">Bärradar</a> / Förväxlingspar</div>
+    <span class="card-kicker">Säkerhet i skog, myr &amp; bryn · Bärradar</span>
+    <h1 style="margin:8px 0 12px;">Förväxlingspar för vilda bär i Sverige</h1>
+    <p style="color:var(--muted);margin:0 0 20px;line-height:1.65;max-width:800px;">Svenska vilda matbär är trygga att plocka när du kontrollerar <strong>hela växten</strong> – inte bara färgen på ett enskilt bär. De allvarligaste förväxlingarna i svensk skog sker när någon plockar svarta eller röda bär från mjuka örtstjälkar (ormbär, trolldruva, liljekonvalj) eller okända buskar (druvfläder, tibast, brakved, getapel). Vid misstänkt förgiftning, ring genast <strong>112</strong> och begär Giftinformationscentralen.</p>
+
+    <div class="grid-2" style="gap:16px;margin-bottom:24px;">{cards}</div>
+
+    <article class="card" style="margin-bottom:20px;">
+      <span class="card-kicker">Tre grundregler i bärskogen</span>
+      <h2 style="margin:6px 0 10px;font-size:1.18rem;">Snabb fältcheck innan bären hamnar i hinken</h2>
+      <ul style="margin:0;padding-left:20px;color:var(--muted);line-height:1.7;">
+        <li><strong>Kontrollera vedartat ris eller sammansatt frukt:</strong> Blåbär, lingon, odon, kråkbär och tranbär växer alla på flerårigt vedartat ris, medan hallon, hjortron, björnbär, blåhallon, åkerbär och stenbär alltid är sammansatta av många små delfrukter.</li>
+        <li><strong>Rensa vid plockning med bärplockare:</strong> Om du drar bärplockare i granskog där ormbär eller liljekonvalj växer insprängt i riset ska du alltid rensa bären noggrant på bricka så inga främmande bär följer med.</li>
+        <li><strong>Respektera kokkravet för äkta fläder och rönnbär:</strong> Mogna svarta bär från äkta fläder (<em>Sambucus nigra</em>) ska alltid repas från stjälkarna och kokas i minst 15–20 minuter.</li>
+      </ul>
+    </article>
+
+    <p style="margin:0;display:flex;gap:10px;flex-wrap:wrap;">
+      <a class="btn btn-secondary" href="/bar/arter/">Se alla 17 bärarter med kännetecken →</a>
+      <a class="btn btn-ghost" href="/bar/guider/">Läs våra bärguider</a>
+    </p>
+  </div>
+</section>"""
+    canonical = f"{DOMAIN}/bar/forvaxling/"
+    return layout_html(
+        title="Förväxlingspar för bär – undvik giftiga bär i skogen | Bärradar",
+        desc="Lär dig skilja ätliga svenska bär från giftiga förväxlingsarter som ormbär, trolldruva, liljekonvalj, druvfläder, tibast och brakved.",
+        canonical=canonical, active_slug="bar", body=body, today_iso=today_iso, media=media, sp_count=sp_count,
+    )
+
+
+def build_bar_forvaxling_pair_page(p: dict, today_iso: str, media, sp_count: int):
+    sp_by_slug = {b["slug"]: b for b in BARRADAR_BERRIES}
+    tr_html = "".join(
+        f'<tr>'
+        f'<th style="padding:10px;text-align:left;vertical-align:top;width:22%;border-bottom:1px solid rgba(255,255,255,0.10);color:#F7DA96;">{esc(aspect)}</th>'
+        f'<td style="padding:10px;vertical-align:top;width:39%;border-bottom:1px solid rgba(255,255,255,0.10);line-height:1.6;">{esc(edible_col)}</td>'
+        f'<td style="padding:10px;vertical-align:top;width:39%;border-bottom:1px solid rgba(255,255,255,0.10);line-height:1.6;color:rgba(255,230,230,0.92);">{esc(warn_col)}</td>'
+        f'</tr>'
+        for aspect, edible_col, warn_col in p["rows"]
+    )
+    rel_cards = "".join(_bar_sp_card_html(sp_by_slug[s]) for s in p.get("related_berries", []) if s in sp_by_slug)
+    other_pairs = " · ".join(
+        f'<a href="/bar/forvaxling/{o["slug"]}/">{esc(o["title"].split(" – ")[0])}</a>'
+        for o in BAR_CONFUSION_PAIRS if o["slug"] != p["slug"]
+    )
+    canonical = f"{DOMAIN}/bar/forvaxling/{p['slug']}/"
+    json_ld = [
+        {
+            "@context": "https://schema.org",
+            "@type": "Article",
+            "headline": p["title"],
+            "description": p["desc"],
+            "inLanguage": "sv-SE",
+            "dateModified": today_iso,
+            "author": {"@type": "Organization", "name": "Naturradars artredaktion", "url": f"{DOMAIN}/metod/"},
+            "publisher": {"@type": "Organization", "name": "Naturradar", "url": DOMAIN},
+            "mainEntityOfPage": canonical,
+        },
+        {
+            "@context": "https://schema.org",
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+                {"@type": "ListItem", "position": 1, "name": "Naturradar", "item": f"{DOMAIN}/"},
+                {"@type": "ListItem", "position": 2, "name": "Bärradar", "item": f"{DOMAIN}/bar/"},
+                {"@type": "ListItem", "position": 3, "name": "Förväxlingspar", "item": f"{DOMAIN}/bar/forvaxling/"},
+                {"@type": "ListItem", "position": 4, "name": p["title"].split(" – ")[0], "item": canonical},
+            ],
+        },
+    ]
+    body = f"""{BAR_SHARED_CSS}{BAR_LAN_CSS}
+<section class="sec sec-organic-bg bar-lan-page" style="--sec-bg:url('/assets/bg/bg-bar-moss.jpg?v=bar3')">
+  <div class="wrap" style="max-width:980px;">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/bar/">Bärradar</a> / <a href="/bar/forvaxling/">Förväxlingspar</a> / {esc(p["title"].split(" – ")[0])}</div>
+    <span class="card-kicker">{esc(p["kicker"])}</span>
+    <h1 style="margin:8px 0 12px;">{esc(p["title"])}</h1>
+    <p style="color:var(--muted);font-size:1.03rem;line-height:1.65;margin:0 0 20px;">{esc(p["summary"])}</p>
+
+    <article class="card" style="overflow-x:auto;margin-bottom:20px;border-left:4px solid #C43E52;">
+      <h2 style="margin:0 0 12px;font-size:1.22rem;">Karaktär för karaktär i fält</h2>
+      <table style="width:100%;border-collapse:collapse;font-size:0.93rem;">
+        <thead>
+          <tr style="border-bottom:1px solid rgba(247,218,150,0.28);text-align:left;">
+            <th style="padding:10px;color:#F7DA96;">Kontrollpunkt</th>
+            <th style="padding:10px;color:#9fe6b8;">Ätlig målart i Bärradar</th>
+            <th style="padding:10px;color:#ffb4be;">Förväxlingsart &amp; varningstecken</th>
+          </tr>
+        </thead>
+        <tbody>{tr_html}</tbody>
+      </table>
+    </article>
+
+    <div class="safety-box" style="margin-bottom:24px;">
+      <strong>Säkerhetsregel:</strong> Lämna alltid bär om en enda karaktär avviker. Vid misstänkt förtäring av giftiga växtdelar, kontakta genast <strong>112</strong> (Giftinformationscentralen) eller <a href="https://giftinformation.se/vaxter/" target="_blank" rel="noopener noreferrer">giftinformation.se</a>.
+    </div>
+
+    <section style="margin-bottom:22px;">
+      <h2 style="font-size:1.22rem;margin:0 0 12px;">Läs mer om de ätliga arterna</h2>
+      <div class="species-grid">{rel_cards}</div>
+    </section>
+
+    <p style="font-size:0.92rem;color:var(--muted);"><strong>Fler förväxlingsguider:</strong> {other_pairs} · <a href="/bar/forvaxling/">Till översikten</a></p>
+  </div>
+</section>"""
+    return layout_html(
+        title=p["meta_title"],
+        desc=p["desc"],
+        canonical=canonical, active_slug="bar", body=body, today_iso=today_iso, media=media, sp_count=sp_count, json_ld=json_ld,
+    )
+
+
+def build_bar_sasongskalender_page(today_iso: str, media, sp_count: int):
+    cur_month = int(today_iso[5:7])
+    month_names = ["Jan", "Feb", "Mar", "Apr", "Maj", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dec"]
+    rows = []
+    for b in sorted(BARRADAR_BERRIES, key=lambda x: (int(x.get("start", 7)), int(x.get("end", 9)), x["name"].lower())):
+        s = int(b.get("start", 7))
+        e = int(b.get("end", 9))
+        _, hab_label, _ = bar_species_habitat_meta(b)
+        icon_html = (
+            f'<img src="/assets/berries/pin-{b["slug"]}.png" width="26" height="26" alt="" '
+            f'loading="lazy" decoding="async" class="cal-sp-icon">'
+        )
+        if b.get("cookRequired"):
+            badge_cls, badge_txt = "cal-badge-cook", "Måste kokas"
+        elif b.get("frostKey") == "gynnas":
+            badge_cls, badge_txt = "cal-badge-frost", "Gynnas av frost"
+        elif b.get("free"):
+            badge_cls, badge_txt = "cal-badge-free", f"Gratis · {b.get('season', '')}"
+        else:
+            badge_cls, badge_txt = "cal-badge-safe", f"{b.get('season', '')} · {hab_label}"
+
+        cells = []
+        for m in range(1, 13):
+            active = (s <= m <= e) if s <= e else (m >= s or m <= e)
+            is_now = (m == cur_month)
+            td_cls = "cal-m" + (" is-on" if active else "") + (" is-now" if is_now else "")
+            inner = '<span class="cal-dot" aria-label="I säsong">●</span>' if active else '<span class="cal-off" aria-hidden="true">·</span>'
+            cells.append(f'<td class="{td_cls}">{inner}</td>')
+
+        rows.append(
+            f'<tr>'
+            f'<td class="cal-sp-cell">'
+            f'<a href="/bar/{b["slug"]}/" class="cal-sp-link">{icon_html}<span class="cal-sp-name">{esc(b["name"])}</span></a>'
+            f'<span class="cal-badge {badge_cls}">{esc(badge_txt)}</span>'
+            f'</td>'
+            f'{"".join(cells)}'
+            f'</tr>'
+        )
+
+    th_months = "".join(
+        f'<th scope="col" class="cal-mh{" is-now" if m == cur_month else ""}">{month_names[m-1]}</th>'
+        for m in range(1, 13)
+    )
+
+    bar_cal_css = """<style id="nr-bar-cal-css">
+html body .bar-cal-page .card.cal-table-card {
+  overflow-x: auto;
+  padding: 0 !important;
+  border: 1px solid rgba(223, 148, 56, 0.32) !important;
+  background: linear-gradient(165deg, rgba(25, 31, 56, 0.92), rgba(16, 20, 36, 0.96)) !important;
+  border-radius: 18px !important;
+  box-shadow: 0 20px 44px rgba(7, 10, 20, 0.48) !important;
+}
+.bar-cal-page .cal-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.88rem; }
+.bar-cal-page .cal-table thead th {
+  position: sticky; top: 0; z-index: 2;
+  background: #14192C; color: #F7DA96; font-weight: 700; font-size: 0.79rem;
+  letter-spacing: 0.03em; text-transform: uppercase;
+  padding: 13px 6px; border-bottom: 1px solid rgba(223, 148, 56, 0.30);
+}
+.bar-cal-page .cal-table thead th:first-child { text-align: left; padding-left: 18px; }
+.bar-cal-page .cal-table thead th.is-now { background: rgba(223, 148, 56, 0.24); color: #FFFDF8; }
+.bar-cal-page .cal-table tbody tr { transition: background 0.14s ease; }
+.bar-cal-page .cal-table tbody tr:nth-child(even) { background: rgba(255, 255, 255, 0.024); }
+.bar-cal-page .cal-table tbody tr:hover { background: rgba(196, 62, 82, 0.12); }
+.bar-cal-page .cal-table tbody td { border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.bar-cal-page .cal-sp-cell {
+  padding: 9px 14px 9px 16px; white-space: nowrap;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+html body .bar-cal-page a.cal-sp-link {
+  display: inline-flex !important; align-items: center !important; gap: 9px !important;
+  text-decoration: none !important; color: #FFFDF8 !important; font-weight: 700 !important;
+  padding: 4px 12px 4px 5px !important; border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.055) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease, transform 0.15s ease;
+}
+html body .bar-cal-page a.cal-sp-link:hover {
+  color: #F7DA96 !important;
+  background: rgba(196, 62, 82, 0.24) !important;
+  border-color: rgba(247, 218, 150, 0.55) !important;
+  transform: translateY(-1px);
+}
+.bar-cal-page .cal-sp-name { text-decoration: none !important; }
+.bar-cal-page .cal-sp-icon {
+  width: 26px; height: 26px; object-fit: contain; flex: 0 0 26px;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.48));
+}
+.bar-cal-page .cal-badge {
+  display: inline-flex; align-items: center;
+  font-size: 0.72rem; font-weight: 600; padding: 5px 11px; line-height: 1.25;
+  border-radius: 999px; letter-spacing: 0.01em; white-space: nowrap;
+}
+.bar-cal-page .cal-badge-safe { background: rgba(52, 66, 117, 0.38); color: #DCE4FF; border: 1px solid rgba(158, 180, 255, 0.28); }
+.bar-cal-page .cal-badge-free { background: rgba(74, 173, 112, 0.18); color: #9FE6B8; border: 1px solid rgba(74, 173, 112, 0.38); }
+.bar-cal-page .cal-badge-frost { background: rgba(223, 148, 56, 0.18); color: #F7DA96; border: 1px solid rgba(223, 148, 56, 0.42); }
+.bar-cal-page .cal-badge-cook { background: rgba(196, 62, 82, 0.22); color: #FFB8C3; border: 1px solid rgba(196, 62, 82, 0.48); }
+.bar-cal-page .cal-mh { text-align: center; width: 44px; }
+.bar-cal-page .cal-m { text-align: center; padding: 6px 3px; width: 44px; }
+.bar-cal-page .cal-m.is-now { background: rgba(223, 148, 56, 0.08) !important; }
+.bar-cal-page .cal-m.is-on { background: rgba(196, 62, 82, 0.16) !important; }
+.bar-cal-page .cal-m.is-on.is-now { background: rgba(223, 148, 56, 0.28) !important; }
+.bar-cal-page .cal-dot {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; border-radius: 999px;
+  background: linear-gradient(135deg, #F2B35E, #C43E52);
+  color: #FFFDF8; font-size: 0.68rem; line-height: 1;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+.bar-cal-page .cal-off { color: rgba(255, 255, 255, 0.22); font-size: 0.9rem; }
+@media print {
+  header, nav, footer, .no-print, .crumb, .cal-sp-icon, html::after { display: none !important; }
+  body, main, .sec, .card, .cal-table-card { background: #ffffff !important; color: #111111 !important; box-shadow: none !important; border: none !important; padding: 0 !important; margin: 0 !important; }
+  a, .cal-sp-link { color: #111111 !important; text-decoration: none !important; background: none !important; border: none !important; padding: 0 !important; }
+  .cal-badge { background: none !important; border: none !important; color: #444444 !important; padding: 0 !important; }
+  .cal-table { font-size: 8.5pt !important; border-collapse: collapse !important; width: 100% !important; }
+  .cal-table th, .cal-table td { border: 1px solid #888888 !important; padding: 3px 4px !important; color: #111111 !important; background: #ffffff !important; }
+  .cal-dot { background: #222222 !important; color: #222222 !important; width: 8px !important; height: 8px !important; box-shadow: none !important; }
+}
+</style>"""
+
+    canonical = f"{DOMAIN}/bar/sasongskalender/"
+    json_ld = [{
+        "@context": "https://schema.org",
+        "@type": "Dataset",
+        "name": "Svensk bärsäsongskalender – 17 vilda bärarter (Bärradar / Naturradar)",
+        "description": "Månadsvis säsongskalender, frostväxel och tillagningskrav för 17 vilda svenska bärarter.",
+        "url": canonical,
+        "inLanguage": "sv-SE",
+        "creator": {"@type": "Organization", "name": "Naturradar", "url": DOMAIN},
+    }]
+
+    body = f"""{BAR_SHARED_CSS}{BAR_LAN_CSS}{bar_cal_css}
+<section class="sec sec-organic-bg bar-lan-page bar-cal-page" style="--sec-bg:url('/assets/bg/bg-bar-bryn.jpg?v=bar3')">
+  <div class="wrap" style="max-width:1120px;">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/bar/">Bärradar</a> / Säsongskalender (utskrift &amp; PDF)</div>
+    <div style="display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:18px;">
+      <div>
+        <span class="card-kicker">Utskriftsvänlig översikt · Alla 17 svenska bärarter</span>
+        <h1 style="margin:6px 0 8px;">Svensk bärsäsongskalender</h1>
+        <p style="color:var(--muted);margin:0;max-width:740px;line-height:1.6;">Komplett månadskalender över samtliga 17 bärarter i Bärradar, sorterad efter säsongsstart. Klicka på valfri bärart för växtmiljö, GDD5-mognad och fältfoton – eller skriv ut som A4/PDF inför bärturen.</p>
+      </div>
+      <button class="btn btn-primary no-print" type="button" onclick="window.print()">Skriv ut / Spara som PDF</button>
+    </div>
+
+    <div class="card cal-table-card" style="margin-bottom:14px;">
+      <table class="cal-table">
+        <thead>
+          <tr>
+            <th scope="col">Bärart, biotop &amp; skördestatus</th>
+            {th_months}
+          </tr>
+        </thead>
+        <tbody>{"".join(rows)}</tbody>
+      </table>
+    </div>
+    <p style="margin:0 0 22px;font-size:0.84rem;color:var(--muted);">Källa: Naturradar &amp; Bärradar (naturradar.se/bar/) · Uppdaterad {today_iso}. Aktuell månad är markerad i kolumnhuvudet; faktisk mognadsstart förskjuts med breddgrad och SMHI:s värmesumma (GDD5).</p>
+
+    <div class="grid-2 no-print" style="gap:16px;">
+      <article class="card">
+        <span class="card-kicker">Försommar &amp; högsommar (Juni–Augusti)</span>
+        <h2 style="margin:6px 0 8px;font-size:1.16rem;">Smultron först ut – följt av blåbär, hjortron &amp; hallon</h2>
+        <p style="margin:0;color:var(--muted);line-height:1.62;">Säsongen öppnar runt midsommar med <strong>skogssmultron</strong> i soliga sydslänter (380–520 GDD5). I juli mognar <strong>blåbär</strong> i Götaland och Svealand samtidigt som <strong>hjortron</strong>, <strong>åkerbär</strong>, <strong>kråkbär</strong>, <strong>odon</strong>, <strong>stenbär</strong> och <strong>vildhallon</strong> når sin höjdpunkt från slutet av juli genom augusti.</p>
+      </article>
+      <article class="card">
+        <span class="card-kicker">Sensommar &amp; frosthöst (Augusti–November)</span>
+        <h2 style="margin:6px 0 8px;font-size:1.16rem;">Lingon, kustsnår och höstens frostmognad</h2>
+        <p style="margin:0;color:var(--muted);line-height:1.62;">Från slutet av augusti tar <strong>lingon</strong>, <strong>björnbär</strong>, <strong>blåhallon</strong>, <strong>havtorn</strong> och <strong>nypon</strong> vid. I september–oktober mognar <strong>äkta fläder</strong> och <strong>rönnbär</strong> (båda tillagas), och efter första nattfrosten i oktober–november kulminerar <strong>slånbär</strong> och <strong>tranbär</strong> (som även kan plockas på myren efter snösmältningen på våren).</p>
+      </article>
+    </div>
+  </div>
+</section>"""
+    return layout_html(
+        title="Säsongskalender för bär (utskrift/PDF) – 17 svenska bärarter | Bärradar",
+        desc="Se när blåbär, lingon, hjortron, hallon, smultron, havtorn, slånbär och 10 andra vilda bär mognar i Sverige. Utskriftsvänlig PDF-kalender.",
+        canonical=canonical, active_slug="bar", body=body, today_iso=today_iso, media=media, sp_count=sp_count, json_ld=json_ld,
+    )
+
+
+def build_bar_faq_page(today_iso: str, media, sp_count: int):
+    faqs = [
+        ("Hur fungerar Bärradar i praktiken?", "Bärradar är en svensk iOS- och Apple Watch-app som visar var 17 vilda svenska bärarter har sina bästa naturliga växtplatser i 10×10 meters upplösning och hur långt mognaden har kommit i ditt län. Växtplatsmodellen (R3) är validerad mot observationer i SLU Artportalen och bygger på öppna geodata från SLU Skogskarta, Naturvårdsverket (NMD), SGU jordarter, Skogsstyrelsen och SMHI."),
+        ("Vilka bärarter ingår gratis när jag laddar ner appen?", "Tre bärarter ingår gratis direkt från start utan konto eller tidsbegränsning i Gratis startkorg: blåbär, nypon och kråkbär. Du får även tillgång till länsstatus och Apple Watch-kompanjonen."),
+        ("Vad kostar Bärradars bärkorgar, enskilda arter och Årskort Pro?", ("Bärradar har inga löpande månadsabonnemang. Du kan låsa upp enstaka bärarter permanent för 39 kr/st, fyra temakorgar som permanenta engångsköp för 69–99 kr (Bryn, backe & höstskörd 69 kr, Skogens klassiker 79 kr, Kust & södra snår 89 kr samt Myr & nordiskt guld 99 kr) eller Alla 17 bärarter permanent för 249 kr. Årskort Pro 2027 kostar 139 kr under Early Bird t.o.m. 31 maj (ord. 179 kr fr.o.m. 1 juni) som engångsköp utan automatisk förnyelse och ger 5×5 km offlinekartor, bärvädersnotiser samt tillgång till hjortron och åkerbär under säsongen." if get_barradar_pricing()["earlyBirdActive"] else "Bärradar har inga löpande månadsabonnemang. Du kan låsa upp enstaka bärarter permanent för 39 kr/st, fyra temakorgar som permanenta engångsköp för 69–99 kr (Bryn, backe & höstskörd 69 kr, Skogens klassiker 79 kr, Kust & södra snår 89 kr samt Myr & nordiskt guld 99 kr) eller Alla 17 bärarter permanent för 249 kr. Årskort Pro 2027 kostar 179 kr som engångsköp utan automatisk förnyelse och ger 5×5 km offlinekartor, bärvädersnotiser samt tillgång till hjortron och åkerbär under säsongen.")),
+        ("Fungerar Bärradar offline på myrar och i skog utan mobiltäckning?", "Ja. Med Årskort Pro kan du ladda ner valfri 5×5 km offlinekarta inklusive bakgrundskarta och artens växtplatser på din iPhone innan du åker hemifrån, så att GPS-positionering och bärzoner fungerar helt i flygplansläge. Appen cachar dessutom nyligen visade kartutsnitt lokalt."),
+        ("Hur beräknar Bärradar när bären är mogna i mitt län?", "Appen kombinerar artens biologiska tröskel för värmesumma över +5 °C (GDD5) med de senaste 30–60 dygnens nederbörd och registrerade frostnätter från SMHI. Det gör att mognadsprognosen automatiskt följer om sommaren är tidig eller sen från Skåne till Norrbotten."),
+        ("Visar Bärradar andra användares hemliga bärställen?", "Nej, aldrig. Kartans växtplatser är beräknade ur offentliga skogs-, våtmarks- och jordartskartor. De bärställen och fyndnoteringar du själv sparar i appen lagras privat på din enhet och delas aldrig på en publik karta."),
+        ("Måste jag skapa konto eller logga in med e-post?", "Nej. Bärradar kräver varken konto, namn eller e-postadress. Dina köp hanteras direkt via ditt Apple-ID i App Store (StoreKit 2)."),
+        ("Hur fungerar Bärradar på Apple Watch?", "På Apple Watch ser du avstånd och riktning till närmaste högklassiga bärmark och dina egna sparade bärställen direkt på handleden, så att du kan ha telefonen i fickan när du plockar med båda händerna."),
+        ("Kan jag lita på kartan utan att kontrollera arten i fält?", "Nej – kartan visar var växtmiljön stämmer för en art, inte en artbestämning av varje buske eller tuva på platsen. Du ska alltid själv identifiera växten med säkerhet innan du äter bären. Vid misstänkt förgiftning, ring 112 och begär Giftinformationscentralen."),
+        ("Vilka bär i katalogen måste kokas eller förbehandlas?", "Äkta fläderbär (Sambucus nigra) måste alltid repas fria från stjälkar och gröna kart och kokas i minst 15–20 minuter eftersom råa bär ger illamående. Rönnbär bör frysas eller plockas efter frost och kokas till gelé/sylt, och hos slånbär ska kärnorna inte krossas."),
+        ("Kan jag använda kartan på vintern eller våren inför bärsäsongen?", "Ja. I Habitat-läge visar Bärradar var de starkaste blåbärsskogarna, hallonhyggena, hjortronmyrarna och havtornsstränderna ligger oberoende av årstid, så att du kan planera utflykter i förväg."),
+        ("Hur återställer jag tidigare köp om jag byter iPhone?", "Öppna butiksvyn i Bärradar och tryck på ”Återställ köp”. StoreKit 2 hämtar då dina permanenta korgar, enskilda arter och aktivt Årskort direkt från ditt Apple-ID utan kostnad."),
+    ]
+    faq_html = "".join(f'<details class="faq" open><summary>{esc(q)}</summary><p>{esc(a)}</p></details>' for q, a in faqs)
+    canonical = f"{DOMAIN}/bar/faq/"
+    json_ld = [{
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+            {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}}
+            for q, a in faqs
+        ],
+    }]
+    body = f"""{BAR_SHARED_CSS}{BAR_LAN_CSS}
+<section class="sec sec-organic-bg bar-lan-page" style="--sec-bg:url('/assets/bg/bg-bar-hero.jpg?v=bar3')">
+  <div class="wrap" style="max-width:900px;">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/bar/">Bärradar</a> / Vanliga frågor</div>
+    <span class="card-kicker">FAQ · Priser, Offline, Geodata &amp; Säkerhet</span>
+    <h1 style="margin:8px 0 12px;">Vanliga frågor om Bärradar</h1>
+    <p style="color:var(--muted);margin:0 0 20px;line-height:1.62;">Här hittar du raka svar om hur Bärradars 10-meters växtplatsmodell, värmesumma (GDD5), offlinekartor, Apple Watch-stöd och engångsköp utan abonnemang fungerar.</p>
+    <div class="card" style="margin-bottom:20px;"><div class="faq-list">{faq_html}</div></div>
+    <p style="margin:0;display:flex;gap:10px;flex-wrap:wrap;">
+      <a class="btn btn-primary" href="/bar/korgar/">Se alla bärkorgar &amp; priser →</a>
+      <a class="btn btn-secondary" href="/support/">Kontakta supporten</a>
+    </p>
+  </div>
+</section>"""
+    return layout_html(
+        title="Vanliga frågor (FAQ) om Bärradar – priser, offline & geodata | Naturradar",
+        desc=("Svar på 12 vanliga frågor om Bärradar: 3 gratisarter, enskild art 39 kr, korgpriser (69–99 kr), Early Bird på Årskort Pro (139 kr t.o.m. 31 maj), Alla 17 arter (249 kr), offline-kartor och GDD5." if get_barradar_pricing()["earlyBirdActive"] else "Svar på 12 vanliga frågor om Bärradar: 3 gratisarter, enskild art 39 kr, korgpriser (69–99 kr), Årskort Pro (179 kr), offline-kartor, GDD5 och säker bärplockning."),
+        canonical=canonical, active_slug="bar", body=body, today_iso=today_iso, media=media, sp_count=sp_count, json_ld=json_ld,
+    )
+
+
+def build_bar_jamforelse_page(today_iso: str, media, sp_count: int):
+    rows = [
+        ("10 m växtplatsmodell per bärart (SLU, NMD, SGU)", "Ja – 17 kalibrerade svenska bärarter", "Nej (visar bara allmän skog/myr)", "Nej (kräver att du redan hittat växten)"),
+        ("Hygge- & skogsåldersanalys (hallon & lingon)", "Ja – Skogsstyrelsens avverkningar + SLU", "Nej", "Nej"),
+        ("Kust- & kalkstråksmodell (havtorn & blåhallon)", "Ja – SGU jordarter + kustbuffert", "Nej", "Nej"),
+        ("Mognadsprognos med värmesumma (GDD5)", "Ja – löpande per län via SMHI", "Nej", "Nej"),
+        ("Vårfrost- & höstfrostväxel (hjortron & slån)", "Ja – artspecifik frostlogik", "Nej", "Nej"),
+        ("5×5 km offlinekarta i flygplansläge", ("Ja (i Årskort Pro – Early Bird 139 kr t.o.m. 31 maj, ord. 179 kr, ej abonnemang)" if get_barradar_pricing()["earlyBirdActive"] else "Ja (i Årskort Pro 179 kr, ej abonnemang)"), "Varierar, ofta dyrt årsabonnemang", "Kräver ofta nät för AI-analys"),
+        ("Apple Watch på handleden i bärskogen", "Ja – riktning & avstånd utan telefon i hand", "Begränsat", "Nej"),
+        ("Privata bärställen utan konto", "Ja – lagras lokalt, inget konto krävs", "Kräver oftast inloggning/molnkonto", "Delar ofta fyndposition i publik databas"),
+        ("Fokus på svensk säkerhet & kokkrav", "Ja – svensk förväxlingskontroll & 112-råd", "Saknas helt", "Globala automatöversatta texter"),
+        ("Prismodell", "3 gratisarter · Engångsköp 39 / 69–99 / 249 kr", "Ofta 300–600 kr/år i prenumeration", "Ofta 300–500 kr/år i prenumeration"),
+    ]
+    tbody = "".join(
+        f'<tr>'
+        f'<th style="text-align:left;padding:10px;border-bottom:1px solid rgba(247,218,150,0.12);">{esc(r[0])}</th>'
+        f'<td style="padding:10px;border-bottom:1px solid rgba(247,218,150,0.12);color:#9fe6b8;font-weight:600;">{esc(r[1])}</td>'
+        f'<td style="padding:10px;border-bottom:1px solid rgba(247,218,150,0.12);color:var(--muted);">{esc(r[2])}</td>'
+        f'<td style="padding:10px;border-bottom:1px solid rgba(247,218,150,0.12);color:var(--muted);">{esc(r[3])}</td>'
+        f'</tr>'
+        for r in rows
+    )
+    body = f"""{BAR_SHARED_CSS}{BAR_LAN_CSS}
+<section class="sec sec-organic-bg bar-lan-page" style="--sec-bg:url('/assets/bg/bg-watch-bar.jpg?v=bar3')">
+  <div class="wrap" style="max-width:1020px;">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/bar/">Bärradar</a> / Jämför bärappar</div>
+    <span class="card-kicker">Jämförelse · Geodata &amp; Mognad mot Allmänna Appar</span>
+    <h1 style="margin:8px 0 12px;">Jämför Bärradar med vanliga kart- och växtappar</h1>
+    <p style="color:var(--muted);max-width:780px;margin:0 0 22px;line-height:1.65;">En vanlig friluftskarta visar var det finns granskog eller myr, och en fotoapp försöker gissa en växt du redan står framför. Bärradar är byggd för steget innan: att visa <strong>vilken del av skogen, hygget, myren eller kusten</strong> som matchar en specifik svensk bärart och om årets värmesumma (GDD5) nått skördefönstret.</p>
+
+    <div class="card" style="overflow-x:auto;margin-bottom:22px;">
+      <table style="width:100%;border-collapse:collapse;font-size:0.92rem;">
+        <thead>
+          <tr>
+            <th style="text-align:left;padding:10px;color:#F7DA96;border-bottom:1px solid rgba(247,218,150,0.25);">Funktion i fält</th>
+            <th style="text-align:left;padding:10px;color:#F7DA96;border-bottom:1px solid rgba(247,218,150,0.25);">Bärradar</th>
+            <th style="text-align:left;padding:10px;color:#F7DA96;border-bottom:1px solid rgba(247,218,150,0.25);">Vanlig friluftskarta</th>
+            <th style="text-align:left;padding:10px;color:#F7DA96;border-bottom:1px solid rgba(247,218,150,0.25);">Foto-/AI-växtapp</th>
+          </tr>
+        </thead>
+        <tbody>{tbody}</tbody>
+      </table>
+    </div>
+
+    <div class="grid-2" style="gap:18px;">
+      <article class="card">
+        <span class="card-kicker">Svenska 10-metersdata</span>
+        <h2 style="margin:6px 0 8px;font-size:1.18rem;">Varför globala appar missar svenska bärmarker</h2>
+        <p style="margin:0;color:var(--muted);line-height:1.62;">Sverige har unikt öppna och högupplösta geodata genom SLU Skogskarta, NMD, SGU och Skogsstyrelsen. Genom att kombinera dessa i SWEREF 99 TM ser Bärradar skillnaden mellan en mörk, tät granskog utan bär och en 70-årig frisk blåbärsgranskog, eller mellan en torr tallmosse med odon och ett blött vitmossplan med hjortron och tranbär.</p>
+      </article>
+      <article class="card">
+        <span class="card-kicker">Äg dina arter utan prenumeration</span>
+        <h2 style="margin:6px 0 8px;font-size:1.18rem;">Byggd för bärsäsongen – inte för månadskostnader</h2>
+        <p style="margin:0 0 12px;color:var(--muted);line-height:1.62;">Bärplockning är säsongsbetonad. Därför kostar Bärradar aldrig varje månad under vintern – du har alltid 3 gratisarter och äger de bärkorgar eller enskilda arter du köper permanent.</p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <a class="btn btn-primary" href="/bar/korgar/">Se korgar &amp; engångspriser →</a>
+          <a class="btn btn-ghost" href="/bar/arter/">Alla 17 bärarter</a>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>"""
+    canonical = f"{DOMAIN}/bar/jamforelse/"
+    return layout_html(
+        title="Jämför bärappar i Sverige – Bärradar vs. kartappar | Naturradar",
+        desc="Jämför Bärradar med vanliga friluftskartor och fotoappar: 10 m svensk geodata, GDD5-mognadsprognos, Apple Watch, offline-stöd och engångsköp.",
+        canonical=canonical, active_slug="bar", body=body, today_iso=today_iso, media=media, sp_count=sp_count,
+    )
+
+
+def build_bar_invite_page(today_iso: str, media, sp_count: int):
+    body = f"""{BAR_SHARED_CSS}{BAR_LAN_CSS}
+<section class="sec sec-organic-bg bar-lan-page" style="--sec-bg:url('/assets/bg/bg-bar-hero.jpg?v=bar3')">
+  <div class="wrap" style="max-width:780px;">
+    <div class="crumb"><a href="/">Naturradar</a> / <a href="/bar/">Bärradar</a> / Bjud in</div>
+    <div class="card" style="padding:30px;margin-bottom:18px;border-left:4px solid #C43E52;">
+      <span class="card-kicker">Inbjudan till Bärradar</span>
+      <h1 style="margin:6px 0 10px;">Du har blivit inbjuden till Bärradar</h1>
+      <p style="margin:0 0 12px;color:var(--muted);line-height:1.65;">Utforska 17 vilda svenska bärarter på iPhone och Apple Watch med 10-meters skogs-, myr- och jordartsdata från SLU, NMD, SGU och Skogsstyrelsen samt aktuell mognadsprognos (GDD5) från SMHI.</p>
+      <p id="barInviteCodeBox" style="font-weight:700;margin:0 0 16px;color:#F7DA96;">Öppna inbjudan direkt i Bärradar på din iPhone.</p>
+      <div class="cta-row" style="display:flex;gap:10px;flex-wrap:wrap;">
+        <a id="barOpenAppBtn" class="btn btn-primary" href="barradar://bjud-in">Öppna i Bärradar</a>
+        <a class="btn btn-ghost" href="/bar/">Läs mer om Bärradar</a>
+        <a class="btn btn-ghost" href="/bar/arter/">Se alla 17 bärarter</a>
+      </div>
+    </div>
+    <div class="grid-2" style="gap:14px;">
+      <article class="card">
+        <span class="card-kicker">Steg 1 · Gratis startkorg</span>
+        <h2 style="margin:6px 0 6px;font-size:1.1rem;">3 bärarter ingår direkt utan konto</h2>
+        <p style="margin:0;color:var(--muted);font-size:0.92rem;line-height:1.6;">Blåbär, nypon och kråkbär är upplåsta från första starten – ingen e-postregistrering eller inloggning krävs.</p>
+      </article>
+      <article class="card">
+        <span class="card-kicker">Steg 2 · Privat GPS</span>
+        <h2 style="margin:6px 0 6px;font-size:1.1rem;">Dina bärställen stannar på din enhet</h2>
+        <p style="margin:0;color:var(--muted);font-size:0.92rem;line-height:1.6;">Inbjudningslänken kopplar aldrig ihop era privata kartnålar – de bärställen du sparar i skogen förblir helt dina egna.</p>
+      </article>
+    </div>
+  </div>
+</section>
+<script>
+(function(){{
+  const ref = (new URLSearchParams(window.location.search).get('ref') || '').trim();
+  const box = document.getElementById('barInviteCodeBox');
+  const btn = document.getElementById('barOpenAppBtn');
+  if (ref) {{
+    if (box) box.textContent = 'Aktiv inbjudningskod: ' + ref;
+    if (btn) btn.href = 'barradar://bjud-in?ref=' + encodeURIComponent(ref);
+  }}
+}})();
+</script>"""
+    return layout_html(
+        title="Bjud in till Bärradar – så fungerar inbjudan | Naturradar",
+        desc="Acceptera en inbjudan till Bärradar på iPhone och utforska 17 svenska bärarter med 3 gratisarter från start och privat GPS.",
+        canonical=f"{DOMAIN}/bar/bjud-in/",
+        active_slug="bar",
+        today_iso=today_iso,
+        media=media,
+        sp_count=sp_count,
+        body=body,
+    )
+# === BARRADAR_EXTRA_PAGES_END ===
+
+
 def build_county_page(c: dict, species_list, today_iso: str, media, sp_count: int):
     short = county_short_name(c)
     full_name = c["name"]
@@ -6949,6 +10911,21 @@ def build_county_page(c: dict, species_list, today_iso: str, media, sp_count: in
     featured = sorted(matched, key=_rank)[:12]
     featured_html = "".join(species_card_html(sp, media) for sp in featured)
 
+    _z = c.get("zone", "southCentral")
+    if _z in ("northCentral", "subalpine"):
+        _berry_slugs = ["hjortron", "akerbar", "blabar", "lingon", "tranbar", "krakbar"]
+        _berry_note = f"I {full_name} dominerar myr- och hedmarkernas bär: hjortron, åkerbär, tranbär och kråkbär tillsammans med blåbär och lingon."
+    elif _z == "south":
+        _berry_slugs = ["bjornbar", "slanbar", "fladerbar", "smultron", "hallon", "blabar"]
+        _berry_note = f"I {full_name} ger det milda klimatet lång säsong för björnbär, slånbär, fläderbär och smultron utöver skogens blåbär och hallon."
+    else:
+        _berry_slugs = ["blabar", "lingon", "hallon", "smultron", "havtorn", "nypon"]
+        _berry_note = f"I {full_name} möts klassisk barrskog (blåbär, lingon, hallon) med soliga bryn och kuststråk (smultron, nypon, havtorn)."
+    _b_map = {x["slug"]: x for x in BARRADAR_BERRIES}
+    berry_county_pills = "".join(
+        f'<a class="hero-pin-chip" href="/bar/{sl}/"><img src="/assets/berries/pin-{sl}.png" width="24" height="24" loading="lazy" alt=""><span>{esc(_b_map[sl]["name"])}</span></a>'
+        for sl in _berry_slugs if sl in _b_map
+    )
     other_links = "".join(
         f'<a class="link-pill" href="/lan/{o["slug"]}/">{esc(county_short_name(o))}</a>'
         for o in SWEDISH_COUNTIES
@@ -7060,6 +11037,17 @@ def build_county_page(c: dict, species_list, today_iso: str, media, sp_count: in
       <p style="color:var(--muted);margin:0 0 14px;font-size:0.94rem;">Klicka på en art för att se värdträd, marktyp, graddagsfönster (GDD) och förväxlingskontroll.</p>
       <div class="species-grid">{featured_html}</div>
       <p style="margin:14px 0 0;"><a class="btn btn-secondary" href="/svamp/arter/">Visa alla {sp_count} svamparter →</a></p>
+    </div>
+
+    <div class="card" style="margin-bottom:18px;border-left:4px solid #C43E52;">
+      <span class="card-kicker" style="background:rgba(196,62,82,0.18);color:#F5B8C1;">Bärradar · Vilda bär</span>
+      <h2 style="margin:8px 0 6px;">Vilda bär {prep} {esc(short)}</h2>
+      <p style="color:var(--muted);margin:0 0 12px;font-size:0.94rem;">{esc(_berry_note)}</p>
+      <div class="hero-species-strip" style="margin:0 0 14px;">{berry_county_pills}</div>
+      <p style="margin:0;display:flex;gap:10px;flex-wrap:wrap;">
+        <a class="btn btn-secondary" href="/bar/korgar/?lan={c['slug']}">Bästa bärkorgen för {esc(short)} →</a>
+        <a class="btn btn-ghost" href="/bar/arter/">Alla 17 bärarter</a>
+      </p>
     </div>
 
     <div class="card" style="margin-bottom:18px;">
@@ -7792,6 +11780,14 @@ def main():
     parse_ecology_from_habitat(species_list)
     write_file("data/baskets.json", json.dumps(packs, ensure_ascii=False, indent=2))
     write_file("data/species.json", json.dumps(species_list, ensure_ascii=False, indent=2))
+    _berries_src = os.path.join(SITE_DIR, "assets", "berries")
+    _berries_dst = os.path.join(DIST_DIR, "assets", "berries")
+    if os.path.isdir(_berries_src):
+        os.makedirs(_berries_dst, exist_ok=True)
+        for _fn in os.listdir(_berries_src):
+            if _fn.endswith(".png"):
+                shutil.copy2(os.path.join(_berries_src, _fn), os.path.join(_berries_dst, _fn))
+
     write_file("index.html", build_svamp_landing(species_list, today_iso, f"{DOMAIN}/", media, packs=packs))
     write_file("svamp/index.html", build_svamp_landing(species_list, today_iso, f"{DOMAIN}/svamp/", media, packs=packs))
     write_file("svamp/arter/index.html", build_species_directory(species_list, today_iso, media))
@@ -7800,7 +11796,13 @@ def main():
         write_file(f"svamp/{sp['urlSlug']}/index.html", build_species_page(sp, species_list, today_iso, media))
 
     for app in FAMILY_APPS:
-        if app["status"] == "soon":
+        if app["slug"] == "bar":
+            write_file(f"{app['slug']}/index.html", build_barradar_page(app, today_iso, media, sp_count))
+            write_file(f"{app['slug']}/arter/index.html", build_barradar_directory(app, today_iso, media, sp_count))
+            write_file(f"{app['slug']}/korgar/index.html", build_barradar_baskets_page(app, today_iso, media, sp_count))
+            for _b in BARRADAR_BERRIES:
+                write_file(f"{app['slug']}/{_b['slug']}/index.html", build_barradar_species_page(_b, app, today_iso, media, sp_count))
+        elif app["status"] == "soon":
             write_file(f"{app['slug']}/index.html", build_coming_soon_page(app, today_iso, media, sp_count))
 
     write_file("privacy/index.html", build_privacy_page(today_iso, media, sp_count))
@@ -7811,13 +11813,19 @@ def main():
     # IndexNow-verifieringsfil (för direkt-ping till Bing / ChatGPT Search / Yandex)
     write_file(f"{INDEXNOW_KEY}.txt", INDEXNOW_KEY)
 
+    write_file("bar/bjud-in/index.html", build_bar_invite_page(today_iso, media, sp_count))
+
     aasa = {
         "applinks": {
             "details": [
                 {
                     "appIDs": [f"{APPLE_TEAM_ID}.se.naturradar.svampradar"],
                     "components": [{"/": "/bjud-in/*"}, {"/": "/bjud-in"}],
-                }
+                },
+                {
+                    "appIDs": [f"{APPLE_TEAM_ID}.se.naturradar.barradar"],
+                    "components": [{"/": "/bar/bjud-in/*"}, {"/": "/bar/bjud-in"}],
+                },
             ]
         }
     }
@@ -7853,6 +11861,8 @@ def main():
 /svamp/mandelkremla/ /svamp/kantkremla/ 301
 /svamp/gulsopp       /svamp/sammetssopp/ 301
 /svamp/gulsopp/      /svamp/sammetssopp/ 301
+/barradar            /bar/ 301
+/barradar/           /bar/ 301
 """)
 
     write_file("_headers", """/*
@@ -7994,11 +12004,15 @@ External AI agents do not register accounts, sign in, or log in on behalf of use
 - [Metod & källor]({DOMAIN}/metod/)
 - [Integritetspolicy]({DOMAIN}/privacy/)
 
+## Bärradar (17 svenska bärarter)
+- **Huvudsida & katalog:** [Bärradar]({DOMAIN}/bar/) · [Alla 17 bärarter]({DOMAIN}/bar/arter/) · [Bärkorgar per län]({DOMAIN}/bar/korgar/)
+- **Prismodell (StoreKit 2, inga abonnemang):** 3 gratisarter ingår alltid (Blåbär, Nypon, Kråkbär). Enskild bärart 39 kr, 4 temakorgar 69–99 kr (Bryn, backe & höstskörd 69 kr, Skogens klassiker 79 kr, Kust & södra snår 89 kr, Myr & nordiskt guld 99 kr), Alla 17 bärarter permanent 249 kr, Årskort Pro 2027 {"Early Bird 139 kr t.o.m. 31 maj (ord. 179 kr fr.o.m. 1 juni, engångsköp utan automatisk förnyelse, inkl. 5×5 km offlinekarta samt Hjortron & Åkerbär)" if get_barradar_pricing()["earlyBirdActive"] else "179 kr (engångsköp utan automatisk förnyelse, inkl. 5×5 km offlinekarta samt Hjortron & Åkerbär)"}.
+- **Undersidor:** [Bär per län (21 län)]({DOMAIN}/bar/lan/) · [Guider om bär & GDD5]({DOMAIN}/bar/guider/) · [Förväxlingspar för bär]({DOMAIN}/bar/forvaxling/) · [Säsongskalender (PDF)]({DOMAIN}/bar/sasongskalender/) · [Bärordlista]({DOMAIN}/bar/ordlista/) · [FAQ Bärradar]({DOMAIN}/bar/faq/) · [Jämför bärappar]({DOMAIN}/bar/jamforelse/)
+
 ## Kommande appar i Naturradar-familjen
-- [Bärradar]({DOMAIN}/bar/)
 - [Blomradar]({DOMAIN}/blommor/)
 - [Pollenradar]({DOMAIN}/pollen/)
-- [Svenska Naturapoteket]({DOMAIN}/naturapoteket/)
+- [Örtradar]({DOMAIN}/naturapoteket/)
 
 ## Alla {sp_count} svamparter i Svampradar
 {sp_lines}
@@ -8010,6 +12024,20 @@ External AI agents do not register accounts, sign in, or log in on behalf of use
         f"{DOMAIN}/svamp/arter/",
         f"{DOMAIN}/svamp/korgar/",
         f"{DOMAIN}/bar/",
+        f"{DOMAIN}/bar/arter/",
+        f"{DOMAIN}/bar/korgar/",
+        *[f"{DOMAIN}/bar/{_b['slug']}/" for _b in BARRADAR_BERRIES],
+        f"{DOMAIN}/bar/lan/",
+        *[f"{DOMAIN}/bar/lan/{_c['slug']}/" for _c in SWEDISH_COUNTIES],
+        f"{DOMAIN}/bar/guider/",
+        *[f"{DOMAIN}/bar/guider/{_bg['slug']}/" for _bg in BAR_GUIDES_DATA],
+        f"{DOMAIN}/bar/forvaxling/",
+        *[f"{DOMAIN}/bar/forvaxling/{_bp['slug']}/" for _bp in BAR_CONFUSION_PAIRS],
+        f"{DOMAIN}/bar/ordlista/",
+        f"{DOMAIN}/bar/sasongskalender/",
+        f"{DOMAIN}/bar/faq/",
+        f"{DOMAIN}/bar/jamforelse/",
+        f"{DOMAIN}/bar/bjud-in/",
         f"{DOMAIN}/blommor/",
         f"{DOMAIN}/pollen/",
         f"{DOMAIN}/naturapoteket/",
@@ -8050,6 +12078,19 @@ External AI agents do not register accounts, sign in, or log in on behalf of use
     write_file("lan/index.html", build_counties_hub_page(species_list, today_iso, media, sp_count))
     for _c in SWEDISH_COUNTIES:
         write_file(f"lan/{_c['slug']}/index.html", build_county_page(_c, species_list, today_iso, media, sp_count))
+    write_file("bar/lan/index.html", build_bar_counties_hub_page(today_iso, media, sp_count))
+    write_file("bar/guider/index.html", build_bar_guider_page(today_iso, media, sp_count))
+    for _bg in BAR_GUIDES_DATA:
+        write_file(f"bar/guider/{_bg['slug']}/index.html", build_bar_guide_article_page(_bg, today_iso, media, sp_count))
+    write_file("bar/ordlista/index.html", build_bar_ordlista_page(today_iso, media, sp_count))
+    write_file("bar/forvaxling/index.html", build_bar_forvaxling_page(today_iso, media, sp_count))
+    for _bp in BAR_CONFUSION_PAIRS:
+        write_file(f"bar/forvaxling/{_bp['slug']}/index.html", build_bar_forvaxling_pair_page(_bp, today_iso, media, sp_count))
+    write_file("bar/sasongskalender/index.html", build_bar_sasongskalender_page(today_iso, media, sp_count))
+    write_file("bar/faq/index.html", build_bar_faq_page(today_iso, media, sp_count))
+    write_file("bar/jamforelse/index.html", build_bar_jamforelse_page(today_iso, media, sp_count))
+    for _c in SWEDISH_COUNTIES:
+        write_file(f"bar/lan/{_c['slug']}/index.html", build_bar_county_page(_c, today_iso, media, sp_count))
     write_file("ordlista/index.html", build_glossary_page(today_iso, media, sp_count))
     write_file("guider/index.html", build_guides_hub_page(today_iso, media, sp_count))
     for _g in GUIDES_DATA:

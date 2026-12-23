@@ -35,6 +35,7 @@ export interface Env {
   RESEND_FROM?: string;
   SUPPORT_EMAIL?: string;
   ADMIN_REPORT_EMAIL?: string;
+  ADMIN_REPORT_SECRET?: string;
   CF_API_TOKEN?: string;
   CF_ZONE_ID?: string;
   SERPER_API_KEY?: string;

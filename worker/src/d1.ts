@@ -60,7 +60,7 @@ function aliasFor(device: string, appId: string): string {
   let h = 2166136261;
   const s = appId + "|" + device;
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
-  return "svamp-" + (h >>> 0).toString(36);
+  return (appId === "barradar" ? "bar-" : "svamp-") + (h >>> 0).toString(36);
 }
 
 
@@ -648,7 +648,7 @@ export async function redeemReferralReward(req: Request, env: Env, allowedSpecie
   const device = String(body.device || body.deviceId || "").trim();
   const species = String(body.species || "").trim().toLowerCase();
   if (device.length < 8 || !/^[a-z0-9-]+$/.test(species)) {
-    return Response.json({ ok: false, error: "invalid_payload", message: "Ogiltig enhet eller svampart." }, { status: 400 });
+    return Response.json({ ok: false, error: "invalid_payload", message: app === "barradar" ? "Ogiltig enhet eller bärart." : "Ogiltig enhet eller svampart." }, { status: 400 });
   }
   if (allowedSpecies && allowedSpecies.size > 0 && !allowedSpecies.has(species)) {
     return Response.json({ ok: false, error: "ineligible_species", message: "Vald art kan inte lösas in som belöningsart." }, { status: 400 });
@@ -673,7 +673,7 @@ export async function redeemReferralReward(req: Request, env: Env, allowedSpecie
   const earnedClaims = Math.min(MAX_REFERRAL_REWARDS, verifiedCount);
   if (claimedSpecies.length >= earnedClaims) {
     return Response.json(
-      { ok: false, error: "insufficient_referrals", message: "Bjud in en vän först — varje verifierad nedladdning ger 1 valfri belöningssvamp." },
+      { ok: false, error: "insufficient_referrals", message: app === "barradar" ? "Bjud in en vän först — varje verifierad nedladdning ger 1 valfritt belöningsbär." : "Bjud in en vän först — varje verifierad nedladdning ger 1 valfri belöningssvamp." },
       { status: 403 },
     );
   }

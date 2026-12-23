@@ -1,3 +1,6 @@
+import { handleBerriesSocialRoute, handleBarInviteHtml, syncBerriesArtportalenRecent } from "./berries-social.js";
+import { handleAppSubscribe, handleAppSubscribeCors, handleAppVerify, handleAppUnsubscribe } from "./app-subscribe";
+import { handleBarSubscribe, handleBarSubscribeCors, handleBarVerify, handleBarUnsubscribe } from "./berries-subscribe";
 import { handleCountyCors, handleCountyForecast, handleSeasonSubscribe, handlePageview, handleSeasonUnsubscribe, handleSeasonVerify, handleSeoVisibilityGet, runAdminDailyReport, trackAppUsage, trackSecurityEvent, trackAppStoreClick, runSeasonAlertDispatch, runSeoVisibilityCheck } from "./county_api";
 // Svampradar edge-Worker — origin-fri variant (R2 + D1 + SMHI-cron).
 //
@@ -12,6 +15,7 @@ import { handleCountyCors, handleCountyForecast, handleSeasonSubscribe, handlePa
 //
 // R2-layout (bucket svampradar-tiles):  domains/fungi/<TILE_REV>/...  +  promo/family.json
 import { handleBerriesRoute } from "./berries.js";
+import { computeBerryLiveFactor } from "./berries-weather.js";
 import { getR2, getR2Json, r2Response, r2Prefix, putR2Json, IMMUTABLE, SECURITY_HEADERS, contentTypeFor, listR2, edgeCache } from "./r2.js";
 import { toSWEREF } from "./sweref.js";
 import { encodePng } from "./png.js";
@@ -631,6 +635,166 @@ async function overviewFromR2(req: Request, env: Env): Promise<Response | null> 
   return Response.json(ovPayload, { headers: { ...SECURITY_HEADERS, "Cache-Control": "public, max-age=60", "X-Edge-Cache": "MISS", "Access-Control-Allow-Origin": "*" } });
 }
 
+async function berriesOverviewFromR2(req: Request, env: Env): Promise<Response> {
+  const url = new URL(req.url);
+  const rawSpecies = (url.searchParams.get("species") ?? "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const speciesList = rawSpecies.length ? [...new Set(rawSpecies)] : ["blabar", "lingon", "hallon"];
+  const staticOnly = url.searchParams.get("static") === "1";
+  const minScore = Math.max(0, Math.min(100, Number(url.searchParams.get("minScore") ?? (staticOnly ? 55 : 65)) || 55));
+
+  const ec = edgeCache();
+  const cacheReq = ec
+    ? new Request(`https://api.naturradar.se/__edge/berries-overview/v3?sp=${speciesList.slice().sort().join(",")}&st=${staticOnly ? 1 : 0}&ms=${minScore}`)
+    : null;
+  if (ec && cacheReq) {
+    try {
+      const hit = await ec.match(cacheReq);
+      if (hit) {
+        const body = await hit.json();
+        return Response.json(body, {
+          headers: { ...SECURITY_HEADERS, "Cache-Control": "public, max-age=300", "X-Edge-Cache": "HIT", "Access-Control-Allow-Origin": "*" },
+        });
+      }
+    } catch { /* miss */ }
+  }
+
+  type R2Like = {
+    get: (key: string) => Promise<{ json: () => Promise<unknown> } | null>;
+    list: (opts: { prefix: string; limit?: number; cursor?: string }) => Promise<{ objects: Array<{ key: string }>; truncated?: boolean; cursor?: string }>;
+  };
+  const envMap = env as unknown as { TILES?: R2Like; R2?: R2Like; TILES_BUCKET?: R2Like; BUCKET?: R2Like };
+  const bucket = envMap.TILES ?? envMap.R2 ?? envMap.TILES_BUCKET ?? envMap.BUCKET;
+  const prefix = "domains/berries/r3";
+  const liveCtx = staticOnly ? null : await loadLiveContext(env, url.searchParams.get("date")).catch(() => null);
+
+  type TierSpot = { species: string; lat: number; lon: number; northing: number; easting: number; score: number; count: number; gold: boolean };
+  const tiers: Record<string, TierSpot[]> = { "55km": [], "18km": [], "6km": [] };
+  const TIER_SIZES: Array<[string, number]> = [["55km", 55000], ["18km", 18000], ["6km", 6000]];
+
+  if (bucket) {
+    // Håll antalet subrequests säkert per anrop även när flera arter är valda samtidigt
+    const maxBlocksPerSp = Math.max(12, Math.min(36, Math.floor(40 / Math.max(1, speciesList.length))));
+    for (const sp of speciesList) {
+      const maps = new Map<string, Map<string, TierSpot>>();
+      for (const [label] of TIER_SIZES) maps.set(label, new Map());
+
+      // 1) Förbakad overview/<sp>.json om den finns i R2
+      const ovObj = await bucket.get(`${prefix}/overview/${sp}.json`);
+      if (ovObj) {
+        const ov = (await ovObj.json()) as { cells?: Array<{ lat: number; lon: number; e: number; n: number; max: number }> };
+        if (ov?.cells?.length) {
+          for (const c of ov.cells) {
+            const adjMax = liveCtx ? Math.min(100, Math.round(c.max * computeBerryLiveFactor(liveCtx, c.lat, c.lon, sp))) : c.max;
+            if (adjMax < minScore) continue;
+            c.max = adjMax;
+            for (const [label, size] of TIER_SIZES) {
+              const m = maps.get(label)!;
+              const k = `${Math.floor(c.e / size)},${Math.floor(c.n / size)}`;
+              const prev = m.get(k);
+              if (!prev || c.max > prev.score) {
+                m.set(k, { species: sp, lat: c.lat, lon: c.lon, northing: c.n, easting: c.e, score: c.max, count: (prev?.count ?? 0) + 1, gold: c.max >= 76 });
+              } else {
+                prev.count += 1;
+              }
+            }
+          }
+          for (const [label, m] of maps) tiers[label].push(...m.values());
+          continue;
+        }
+      }
+
+      // 2) Fallback: lista alla block i hotspots/<sp>/ och sampla jämnt över hela Sverige (75 km-rutor)
+      const allKeys: string[] = [];
+      let cursor: string | undefined = undefined;
+      for (let page = 0; page < 5; page++) {
+        const res = await bucket.list({ prefix: `${prefix}/hotspots/${sp}/`, limit: 1000, ...(cursor ? { cursor } : {}) });
+        for (const o of res.objects) allKeys.push(o.key);
+        if (!res.truncated || !res.cursor) break;
+        cursor = res.cursor;
+      }
+
+      const cellPick = new Map<string, { key: string; e: number; n: number }>();
+      for (const key of allKeys) {
+        const match = key.match(/(\d+)_(\d+)\.json\$/);
+        if (!match) continue;
+        const e = Number(match[1]);
+        const n = Number(match[2]);
+        const ck = `${Math.floor(e / 75000)},${Math.floor(n / 75000)}`;
+        if (!cellPick.has(ck)) cellPick.set(ck, { key, e, n });
+      }
+      const candidates = [...cellPick.values()].sort((a, b) => (a.n - b.n) || (a.e - b.e));
+      const stride = Math.max(1, candidates.length / maxBlocksPerSp);
+      const selected: Array<{ key: string; e: number; n: number }> = [];
+      for (let i = 0; i < candidates.length && selected.length < maxBlocksPerSp; i++) {
+        if (Math.floor(i % stride) === 0 || candidates.length <= maxBlocksPerSp) selected.push(candidates[i]);
+      }
+
+      const fetched = await Promise.all(selected.map(async (item) => {
+        const obj = await bucket.get(item.key);
+        if (!obj) return null;
+        const data = (await obj.json()) as { pins?: Array<{ lat?: number; lon?: number; s?: number; score?: number }> };
+        return { item, pins: data?.pins ?? [] };
+      }));
+
+      for (const entry of fetched) {
+        if (!entry) continue;
+        const easting = entry.item.e + 5000;
+        const northing = entry.item.n + 5000;
+        for (const pin of entry.pins) {
+          const sc = typeof pin.score === "number" ? pin.score : Math.round((pin.s ?? 0) * 100);
+          if (sc < minScore || typeof pin.lat !== "number" || typeof pin.lon !== "number") continue;
+          for (const [label, size] of TIER_SIZES) {
+            const m = maps.get(label)!;
+            const k = `${Math.floor(easting / size)},${Math.floor(northing / size)}`;
+            const prev = m.get(k);
+            if (!prev || sc > prev.score) {
+              m.set(k, { species: sp, lat: pin.lat, lon: pin.lon, northing, easting, score: sc, count: (prev?.count ?? 0) + 1, gold: sc >= 76 });
+            } else {
+              prev.count += 1;
+            }
+          }
+        }
+      }
+      for (const [label, m] of maps) tiers[label].push(...m.values());
+    }
+  }
+
+  let goldPeaks = 0;
+  for (const arr of Object.values(tiers)) goldPeaks += arr.filter((c) => c.gold).length;
+
+  const payload = {
+    overviewRevision: `${tileRev(env)}-berries-r3`,
+    mode: staticOnly ? "habitat" : "live",
+    capped: false,
+    trial: false,
+    goldPeaks,
+    skipped: [],
+    profiles: {},
+    tiers,
+    asOf: new Date().toISOString().slice(0, 10),
+    minScore,
+  };
+
+  if (ec && cacheReq) {
+    try {
+      await ec.put(cacheReq, new Response(JSON.stringify(payload), {
+        headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=3600" },
+      }));
+    } catch { /* ignore */ }
+  }
+
+  return Response.json(payload, {
+    headers: { ...SECURITY_HEADERS, "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" },
+  });
+}
+
+
+
+
+
 // ---------- proxy-fallback ----------
 async function proxyOrigin(req: Request, env: Env): Promise<Response> {
   if (!env.ORIGIN_URL) return Response.json({ error: "not found (origin ej satt)" }, { status: 404 });
@@ -665,7 +829,8 @@ async function withEdgeCache(request: Request, next: () => Promise<Response>): P
   );
   if (
     reqPath === "/api/unlocked" ||
-    (hasUserParams && (reqPath === "/api/shop" || reqPath === "/api/v1/berries/shop" || reqPath === "/api/v1/bootstrap" || reqPath === "/api/bootstrap"))
+    reqPath === "/api/v1/berries/unlocked" ||
+    (hasUserParams && (reqPath === "/api/shop" || reqPath === "/api/v1/berries/shop" || reqPath === "/api/v1/berries/bootstrap" || reqPath === "/api/v1/bootstrap" || reqPath === "/api/bootstrap"))
   ) {
     return next();
   }
@@ -692,6 +857,10 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContextLike): P
       const pub = handlePublicPages(request, p, env);
       if (pub) return pub;
       const bg = (task: Promise<unknown>) => { if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(task); else task.catch(() => {}); };
+      if (request.method === "OPTIONS" && p.startsWith("/api/v1/berries/")) {
+        const bsOpt = await handleBerriesSocialRoute(request, env, url, p);
+        if (bsOpt) return bsOpt;
+      }
       const blocked = guardApiRequest(request, p);
       if (blocked) {
         if (env.DB) bg(trackSecurityEvent(env, { kind: "api_guard", path: p, ip: request.headers.get("CF-Connecting-IP") || "", country: String((request as any).cf?.country || ""), status: blocked.status }));
@@ -752,6 +921,13 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContextLike): P
             const o = await getR2(env, key);
             if (o) return r2Response(o);
           }
+        }
+        if (p === "/api/v1/berries/overview") {
+          return await berriesOverviewFromR2(request, env);
+        }
+        if (p === "/api/v1/berries/finds" || p === "/api/v1/berries/activity" || p === "/api/v1/berries/public-activity" || p === "/api/v1/berries/meta" || p === "/api/v1/berries/bootstrap" || p === "/api/v1/berries/unlocked") {
+          const bs = await handleBerriesSocialRoute(request, env, url, p);
+          if (bs) return bs;
         }
         if (p.startsWith("/api/v1/berries/")) {
           const br = await handleBerriesRoute(request, env, p);
@@ -1063,6 +1239,37 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContextLike): P
       if (request.method === "GET" && p === "/api/v1/county-forecast") {
         return await handleCountyForecast(url, env, SECURITY_HEADERS);
       }
+      if (request.method === "GET" && (p === "/bar/bjud-in" || p === "/bar/bjud-in/")) {
+        return handleBarInviteHtml(url);
+      }
+      if (p.startsWith("/api/v1/berries/")) {
+        const bs = await handleBerriesSocialRoute(request, env, url, p);
+        if (bs) return bs;
+      }
+      if (request.method === "OPTIONS" && (p === "/api/v1/berries/subscribe" || p === "/api/v1/berries/verify" || p === "/api/v1/berries/unsubscribe")) {
+        return handleBarSubscribeCors(SECURITY_HEADERS);
+      }
+      if (request.method === "OPTIONS" && (p === "/api/v1/app-subscribe" || p === "/api/v1/app-verify" || p === "/api/v1/app-unsubscribe")) {
+        return handleAppSubscribeCors(SECURITY_HEADERS);
+      }
+      if (request.method === "POST" && p === "/api/v1/app-subscribe") {
+        return await handleAppSubscribe(request, env, SECURITY_HEADERS);
+      }
+      if (request.method === "GET" && p === "/api/v1/app-verify") {
+        return await handleAppVerify(url, env, SECURITY_HEADERS);
+      }
+      if ((request.method === "GET" || request.method === "POST") && p === "/api/v1/app-unsubscribe") {
+        return await handleAppUnsubscribe(url, env, SECURITY_HEADERS);
+      }
+      if (request.method === "POST" && p === "/api/v1/berries/subscribe") {
+        return await handleBarSubscribe(request, env, SECURITY_HEADERS);
+      }
+      if (request.method === "GET" && p === "/api/v1/berries/verify") {
+        return await handleBarVerify(url, env, SECURITY_HEADERS);
+      }
+      if ((request.method === "GET" || request.method === "POST") && p === "/api/v1/berries/unsubscribe") {
+        return await handleBarUnsubscribe(url, env, SECURITY_HEADERS);
+      }
       if (request.method === "POST" && p === "/api/v1/season-subscribe") {
         return await handleSeasonSubscribe(request, env, SECURITY_HEADERS);
       }
@@ -1094,8 +1301,10 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContextLike): P
       }
       if (request.method === "POST" && p === "/api/v1/admin-report-test") {
         const auth = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
-        const expected = (env.RESEND_API_KEY || "").trim();
-        if (!expected || auth !== expected) {
+        const expAdmin = (env.ADMIN_REPORT_SECRET || "").trim();
+        const expResend = (env.RESEND_API_KEY || "").trim();
+        const authOk = auth.length >= 16 && ((expAdmin !== "" && auth === expAdmin) || (expResend !== "" && auth === expResend));
+        if (!authOk) {
           { if (env.DB) bg(trackSecurityEvent(env, { kind: "admin_401", path: p, ip: request.headers.get("CF-Connecting-IP") || "", country: String((request as any).cf?.country || ""), status: 401 })); return Response.json({ ok: false, error: "unauthorized" }, { status: 401, headers: SECURITY_HEADERS }); }
         }
         const rep = await runAdminDailyReport(env, { force: true });
@@ -1179,6 +1388,9 @@ export default {
         syncArtportalenRecent(env)
           .then((r) => console.log(`cron artportalen klar: ${JSON.stringify(r)}`))
           .catch((e) => console.error("cron artportalen misslyckades:", (e as Error).message)),
+        syncBerriesArtportalenRecent(env)
+          .then((r) => console.log(`cron berries-artportalen klar: ${JSON.stringify(r)}`))
+          .catch((e) => console.error("cron berries-artportalen misslyckades:", (e as Error).message)),
         prewarmHotCaches(env)
           .then((r) => console.log(`cron prewarm klar: ${JSON.stringify(r)}`))
           .catch((e) => console.error("cron prewarm misslyckades:", (e as Error).message)),
