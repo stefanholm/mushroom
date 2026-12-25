@@ -19,15 +19,17 @@ import { computeBerryLiveFactor } from "./berries-weather.js";
 import { getR2, getR2Json, r2Response, r2Prefix, putR2Json, IMMUTABLE, SECURITY_HEADERS, contentTypeFor, listR2, edgeCache } from "./r2.js";
 import { toSWEREF } from "./sweref.js";
 import { encodePng } from "./png.js";
-import { bakeWeatherBatchStep, bakeLiveCloudsStep, getLiveFactor, loadLiveContext, computeLiveFactor } from "./smhi.js";
+import { bakeWeatherBatchStep, bakeLiveCloudsStep, buildOrLoadGdd5Grid, getLiveFactor, loadLiveContext, computeLiveFactor } from "./smhi.js";
 import { reportSignal, leaderboard, leaderboardData, myScore, deleteDevice, resolveEnts, setEnts, getEnts, registerReferralCode, claimReferral, referralStatus, redeemReferralReward, getTakenNicknames, reserveNickname, clearDeviceSignals } from "./d1.js";
 import type { Env, ExecutionContextLike } from "./cf-types.js";
 import { handleBasemapMask, handleBasemapStyle, handleBasemapTile } from "./basemap.js";
 import { guardApiRequest, handlePublicPages } from "./security-and-pages.js";
 import { handleVerifyReceipt } from "./apple-jws.js";
+import { handleAdminConsoleRoute, getActiveSystemNotice } from "./admin-console.js";
 import { buildNearbyActivity, buildPublicActivityFeed, syncArtportalenRecent } from "./activity.js";
 
 const APPSTORE_ID = "6843344740";
+const BAR_APPSTORE_ID = "6850561445";
 function canonicalSpeciesId(raw: string): string {
   const id = raw.trim().toLowerCase();
   return id === "goliatmusseron" ? "jattemusseron" : id;
@@ -647,7 +649,7 @@ async function berriesOverviewFromR2(req: Request, env: Env): Promise<Response> 
 
   const ec = edgeCache();
   const cacheReq = ec
-    ? new Request(`https://api.naturradar.se/__edge/berries-overview/v3?sp=${speciesList.slice().sort().join(",")}&st=${staticOnly ? 1 : 0}&ms=${minScore}`)
+    ? new Request(`https://api.naturradar.se/__edge/berries-overview/v4?sp=${speciesList.slice().sort().join(",")}&st=${staticOnly ? 1 : 0}&ms=${minScore}`)
     : null;
   if (ec && cacheReq) {
     try {
@@ -672,6 +674,7 @@ async function berriesOverviewFromR2(req: Request, env: Env): Promise<Response> 
 
   type TierSpot = { species: string; lat: number; lon: number; northing: number; easting: number; score: number; count: number; gold: boolean };
   const tiers: Record<string, TierSpot[]> = { "55km": [], "18km": [], "6km": [] };
+  const profiles: Record<string, unknown> = {};
   const TIER_SIZES: Array<[string, number]> = [["55km", 55000], ["18km", 18000], ["6km", 6000]];
 
   if (bucket) {
@@ -701,6 +704,7 @@ async function berriesOverviewFromR2(req: Request, env: Env): Promise<Response> 
               }
             }
           }
+          profiles[sp] = defaultProfile(sp, { cells: ov.cells.filter((c) => c.max >= minScore) });
           for (const [label, m] of maps) tiers[label].push(...m.values());
           continue;
         }
@@ -772,7 +776,7 @@ async function berriesOverviewFromR2(req: Request, env: Env): Promise<Response> 
     trial: false,
     goldPeaks,
     skipped: [],
-    profiles: {},
+    profiles,
     tiers,
     asOf: new Date().toISOString().slice(0, 10),
     minScore,
@@ -828,6 +832,8 @@ async function withEdgeCache(request: Request, next: () => Promise<Response>): P
     reqUrl.searchParams.get("entitlements")
   );
   if (
+    reqPath.startsWith("/api/v1/admin/") ||
+    reqPath === "/api/v1/system-notice" ||
     reqPath === "/api/unlocked" ||
     reqPath === "/api/v1/berries/unlocked" ||
     (hasUserParams && (reqPath === "/api/shop" || reqPath === "/api/v1/berries/shop" || reqPath === "/api/v1/berries/bootstrap" || reqPath === "/api/v1/bootstrap" || reqPath === "/api/bootstrap"))
@@ -860,6 +866,9 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContextLike): P
       if (request.method === "OPTIONS" && p.startsWith("/api/v1/berries/")) {
         const bsOpt = await handleBerriesSocialRoute(request, env, url, p);
         if (bsOpt) return bsOpt;
+      }
+      if (p.startsWith("/api/v1/admin/") || p === "/api/v1/system-notice") {
+        return await handleAdminConsoleRoute(request, env, url, p, bg);
       }
       const blocked = guardApiRequest(request, p);
       if (blocked) {
@@ -952,6 +961,13 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContextLike): P
           if (o) return r2Response(o);
         }
         // väder-manifest + frames från R2
+        if (p === "/api/v1/weather/gdd5-grid") {
+          const isStatic = url.searchParams.get("static") === "1";
+          const payload = await buildOrLoadGdd5Grid(env, isStatic);
+          return Response.json(payload, {
+            headers: { ...SECURITY_HEADERS, "Cache-Control": "public, max-age=600", "Access-Control-Allow-Origin": "*" },
+          });
+        }
         if (p === "/api/v1/weather/rain-history/v1/manifest") {
           const days = url.searchParams.get("days") || "14";
           const o = await getR2(env, `${r2Prefix(env)}/frames/rain/v1/manifest-${days}d.json`);
@@ -1191,10 +1207,28 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContextLike): P
         const html = `<!doctype html><html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Svampradar – Inbjudan</title><meta property="og:type" content="website"><meta property="og:site_name" content="Naturradar"><meta property="og:title" content="Inbjudan till Svampradar"><meta property="og:description" content="Du har blivit inbjuden till Sveriges svampkarta med riktiga skogs- och regndata."><meta property="og:url" content="${shareUrl}"><meta property="og:image" content="${ogImg}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Inbjudan till Svampradar"><meta name="twitter:description" content="Du har blivit inbjuden till Sveriges svampkarta med riktiga skogs- och regndata."><meta name="twitter:image" content="${ogImg}"><link rel="icon" type="image/png" href="${logoImg}"><link rel="apple-touch-icon" href="${logoImg}"><style>body{margin:0;font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#101b14;color:#f5efe0;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:20px;box-sizing:border-box}.card{max-width:420px;width:100%;background:#18281e;border:1px solid rgba(217,164,65,.45);border-radius:18px;padding:24px;text-align:center}.logo{width:84px;height:84px;border-radius:20px;object-fit:cover;margin:0 auto 14px;display:block;box-shadow:0 6px 20px rgba(0,0,0,.35)}h1{margin:0 0 8px;font-size:24px}p{color:#c7d1c4;font-size:15px;line-height:1.45}.code{display:inline-block;margin:12px 0 18px;padding:8px 14px;border-radius:10px;background:rgba(217,164,65,.18);color:#f3c46b;font-weight:700;letter-spacing:1px}a.btn{display:block;text-decoration:none;padding:13px 16px;border-radius:12px;font-weight:700;margin-top:10px}.primary{background:#d9a441;color:#111}.secondary{background:rgba(255,255,255,.12);color:#f5efe0}</style></head><body><div class="card"><img class="logo" src="${logoImg}" alt="Svampradar"><h1 style="margin:0 0 8px;font-size:24px">Inbjudan till Svampradar</h1><p>Du har blivit inbjuden till Sveriges svampkarta med riktiga skogs- och regndata.</p>${ref ? `<div class="code">${ref}</div>` : ""}<a class="btn primary" href="${appStoreUrl}">1. Ladda ner Svampradar</a><a class="btn secondary" href="${deepLink}">2. Aktivera inbjudan i appen</a></div></body></html>`;
         return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
       }
-      if (request.method === "GET" && p === "/r/appstore") {
+      if ((request.method === "GET" || request.method === "HEAD") && p === "/r/bar-appstore") {
+        const srcTag = (url.searchParams.get("src") || url.searchParams.get("utm_source") || "direct").trim().toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 44) || "direct";
+        const fromPage = (url.searchParams.get("page") || url.searchParams.get("from") || "/bar/").trim().slice(0, 120) || "/bar/";
+        if (env.DB && request.method === "GET") {
+          bg(trackAppStoreClick(env, { source: `bar_${srcTag}`, page: fromPage }));
+        }
+        const target = new URL(`https://apps.apple.com/se/app/barradar/id${BAR_APPSTORE_ID}`);
+        target.searchParams.set("mt", "8");
+        if (srcTag && srcTag !== "direct") target.searchParams.set("ct", `nr_bar_${srcTag}`);
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: target.toString(),
+            "Cache-Control": "no-store",
+            ...SECURITY_HEADERS,
+          },
+        });
+      }
+      if ((request.method === "GET" || request.method === "HEAD") && p === "/r/appstore") {
         const srcTag = (url.searchParams.get("src") || url.searchParams.get("utm_source") || "direct").trim().toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 48) || "direct";
         const fromPage = (url.searchParams.get("page") || url.searchParams.get("from") || "/").trim().slice(0, 120) || "/";
-        if (env.DB) {
+        if (env.DB && request.method === "GET") {
           bg(trackAppStoreClick(env, { source: srcTag, page: fromPage }));
         }
         const target = new URL(`https://apps.apple.com/se/app/svampradar/id${APPSTORE_ID}`);
@@ -1509,6 +1543,7 @@ async function bootstrapWorker(req: Request, env: Env): Promise<Response> {
       unlocked: { entitlements: [...ents], unlocked, svenskaKlassiker: cat.klassiker, svenskaKlassikerActive: canSeeTopSpots(ents), topSpots: canSeeTopSpots(ents) },
       leaderboard: leaderboardRes,
       rainHistory,
+      systemNotice: await getActiveSystemNotice(env, env.APP_ID || "svampradar"),
       fungi: want.length > 0 ? fungi : undefined,
       skippedSpecies: lockedF.length > 0 ? lockedF : undefined,
     }, {

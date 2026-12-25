@@ -1929,10 +1929,10 @@ function formatSpeciesSlugLabel(p: string): string {
 
 export async function runAdminDailyReport(
   env: WorkerEnv,
-  opts?: { scheduledTime?: number; force?: boolean },
+  opts?: { scheduledTime?: number; force?: boolean; skipEmail?: boolean },
 ): Promise<{ sent: boolean; skipped?: boolean; reason?: string; error?: string }> {
   const recipient = (env.ADMIN_REPORT_EMAIL || "stefan.holm.mail@gmail.com").trim();
-  if (!env.DB || !(env.RESEND_API_KEY || "").trim() || !recipient) return { sent: false, skipped: true, reason: "missing_config" };
+  if (!env.DB || (!opts?.skipEmail && (!(env.RESEND_API_KEY || "").trim() || !recipient))) return { sent: false, skipped: true, reason: "missing_config" };
 
   const nowMs = typeof opts?.scheduledTime === "number" ? opts.scheduledTime : Date.now();
   const { dateSv, hourSv, timeSv } = stockholmParts(nowMs);
@@ -2475,6 +2475,31 @@ export async function runAdminDailyReport(
 </div></body></html>`;
 
   const textBody = `${subject}\n${statusHeadline}\nKöp (Production, alla appar): 24h ${pTx24h} st (${pSek24h} kr) | 7d ${pTx7d} st (${pSek7d} kr) | 30d ${pTx30d} st (${pSek30d} kr) | Totalt ${pTxTot} st (${pSekTot} kr)\nBäst just nu: ${bestCountyNow}\nWebb 24h/7d/30d: ${wTodayU}/${w7U}/${w30U} unika | App Store-klick 7d: ${appStoreClicks?.c7d ?? 0} | App DAU/WAU/MAU: ${d24}/${d7}/${d30}\nDagens en sak: ${todayOneThing}\nCommit: ${gitSha}`;
+  try {
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS admin_report_snapshots (id INTEGER PRIMARY KEY AUTOINCREMENT, date_sv TEXT NOT NULL, time_sv TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL, headline TEXT NOT NULL, html_body TEXT NOT NULL, text_body TEXT NOT NULL, metrics_json TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL)").run();
+    const snapMetrics = JSON.stringify({ pTx24h, pSek24h, pTx7d, pSek7d, pTx30d, pSek30d, pTxTot, pSekTot, wTodayU, w7U, w30U, d24, d7, d30, dTot, payingDevices, appStoreClicksToday: appStoreClicks?.cToday ?? 0, appStoreClicks7d: appStoreClicks?.c7d ?? 0, bestCountyNow, gitSha });
+    const snapKind = opts?.skipEmail ? "snapshot-manual" : (opts?.force ? "admin-daily-test" : "admin-daily");
+    const fullSnapshotHtml = `<!doctype html><html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:22px 12px;background:#101b14;color:#f5efe0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;line-height:1.55;">
+<div class="nr-rep-box" style="max-width:720px;margin:0 auto;background:#18281e;border:1px solid rgba(217,164,65,0.4);border-radius:16px;padding:24px;">
+  <p style="margin:0 0 6px;font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#f3c46b;">Naturradar · Samtliga appar &amp; webb · 17:00-rapport · ${escapeHtml(dateSv)} kl. ${escapeHtml(timeSv)}</p>
+  <h1 style="margin:0 0 12px;font-size:22px;color:#f5efe0;">Kvällsrapport, köp, säkerhet &amp; utveckling (alla appar)</h1>
+  <div style="background:${bannerBg};border:1px solid ${bannerBorder};border-radius:10px;padding:12px 14px;margin:0 0 10px;font-size:14px;"><strong>${hasUrgentAlert ? "Varning / åtgärd:" : "Status just nu:"}</strong> ${escapeHtml(statusHeadline)}</div>
+  <div style="background:rgba(143,214,148,0.10);border:1px solid rgba(143,214,148,0.32);border-radius:10px;padding:10px 14px;margin:0 0 18px;font-size:13px;"><strong>Prognos-canary bäst just nu:</strong> ${escapeHtml(bestCountyNow)}</div>
+  ${dailyPurchasesHtml}
+  ${fullSectionsHtml}
+  <div style="background:rgba(217,164,65,0.12);border:1px solid rgba(217,164,65,0.35);border-radius:10px;padding:11px 14px;margin:20px 0 12px;font-size:13px;"><strong>Dagens fokus:</strong> ${escapeHtml(todayOneThing)}</div>
+  <p style="margin:12px 0 0;font-size:11px;color:#8fa18c;border-top:1px solid rgba(255,255,255,0.08);padding-top:10px;">Worker <code>api.naturradar.se</code> · Commit <code>${escapeHtml(gitSha)}</code>${deployedAt ? ` · Deployad ${escapeHtml(deployedAt)}` : ""} · Tiles <code>${escapeHtml(smhiStatus.rev)}</code></p>
+</div></body></html>`;
+    await env.DB.prepare("INSERT INTO admin_report_snapshots (date_sv, time_sv, kind, subject, headline, html_body, text_body, metrics_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)")
+      .bind(dateSv, timeSv, snapKind, subject, statusHeadline, fullSnapshotHtml, textBody, snapMetrics, Date.now()).run();
+    await env.DB.prepare("DELETE FROM admin_report_snapshots WHERE id NOT IN (SELECT id FROM admin_report_snapshots ORDER BY id DESC LIMIT 60)").run();
+  } catch (e) {
+    console.error("Kunde inte spara admin_report_snapshots:", e);
+  }
+  if (opts?.skipEmail) {
+    return { sent: true, reason: "snapshot_only" };
+  }
   const res = await sendResendEmail(env, { to: recipient, subject, html: htmlBody, text: textBody, unsubUrl: "https://naturradar.se/" });
   await logEmailSend(env, { kind: opts?.force ? "admin-daily-test" : "admin-daily", recipient, subject, sent: res.sent, error: res.error });
   return { sent: res.sent, error: res.error };

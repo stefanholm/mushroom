@@ -16,6 +16,7 @@ const SCHEMA_STATEMENTS: string[] = [
   "CREATE TABLE IF NOT EXISTS referral_claims (id INTEGER PRIMARY KEY AUTOINCREMENT, app_id TEXT NOT NULL, code TEXT NOT NULL, owner_device TEXT NOT NULL, claimer_device TEXT NOT NULL, ip_hash TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS nicknames (app_id TEXT NOT NULL, device TEXT NOT NULL, alias TEXT NOT NULL, alias_key TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (app_id, device))",
   "CREATE TABLE IF NOT EXISTS observation_archive (id INTEGER PRIMARY KEY AUTOINCREMENT, app_id TEXT NOT NULL, source TEXT NOT NULL, ext_key TEXT NOT NULL, species TEXT NOT NULL, scientific_name TEXT, lat REAL NOT NULL, lon REAL NOT NULL, coord_uncertainty_m REAL, observed_at INTEGER NOT NULL, recorded_at INTEGER NOT NULL, locality TEXT, municipality TEXT, county TEXT, kind TEXT NOT NULL DEFAULT 'find', rain14 REAL, rain28 REAL, rain42 REAL, temp_mean_7d REAL, temp_min_3d REAL, thaw_frac_14d REAL)",
+  "CREATE TABLE IF NOT EXISTS admin_blocked_devices (app_id TEXT NOT NULL, device TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, PRIMARY KEY (app_id, device))",
 ];
 // Själv-helande migration för legacy-tabeller (t.ex. gammal profiles(app_id, device_uuid, username, points, ...)):
 // ALTER TABLE ADD COLUMN failar med "duplicate column name" när kolumnen redan finns — fångas och hoppas över.
@@ -187,6 +188,10 @@ export async function reportSignal(req: Request, env: Env): Promise<Response> {
   }
   const appId = env.APP_ID ?? "svampradar";
   const at = Date.now();
+  if (rawDevice) {
+    const blk = await env.DB.prepare("SELECT reason FROM admin_blocked_devices WHERE device=? AND (app_id=? OR app_id='all') LIMIT 1").bind(device, appId).first<{ reason: string }>().catch(() => null);
+    if (blk) return Response.json({ error: "Enheten är spärrad." }, { status: 403 });
+  }
   // anti-cheat (förenklad port av src/signals.ts): travel > 250 km/h -> 403, dygnscap 100
   const allowDevBypass = body?.debugBypass === true && (!!env.ORIGIN_URL || env.ALLOW_QUERY_ENTS === "1");
   if (rawDevice && !allowDevBypass) {
@@ -315,6 +320,8 @@ export async function reserveNickname(req: Request, env: Env): Promise<Response>
   if (device.length < 8 || alias.length < 3) {
     return Response.json({ ok: false, error: "invalid_payload", message: "Välj ett giltigt svampnamn." }, { status: 400 });
   }
+  const blkNick = await env.DB.prepare("SELECT reason FROM admin_blocked_devices WHERE device=? AND (app_id=? OR app_id='all') LIMIT 1").bind(device, app).first<{ reason: string }>().catch(() => null);
+  if (blkNick) return Response.json({ ok: false, error: "blocked", message: "Enheten är spärrad." }, { status: 403 });
   const key = nicknameKey(alias);
   const existingOwner = await env.DB.prepare(
     "SELECT device, alias FROM nicknames WHERE app_id=? AND alias_key=? LIMIT 1",

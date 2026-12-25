@@ -172,8 +172,17 @@ DOMAIN = "https://naturradar.se"
 APP_STORE_URL = "https://apps.apple.com/se/app/svampradar/id6843344740"
 APP_STORE_ID = "6843344740"
 APP_LIVE = True  # Svampradar är publicerad på App Store
+BAR_APP_STORE_ID = "6850561445"
+BAR_APP_STORE_URL = "https://apps.apple.com/se/app/barradar/id6850561445"
+BAR_APP_LIVE = True
 APP_LAUNCH_ETA = "Beräknas klar december 2026"
 APPLE_SVG_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.69-.84 1.16-2 1.03-3.17-.99.04-2.19.66-2.9 1.5-.63.73-1.19 1.92-1.04 3.06 1.11.09 2.22-.56 2.91-1.39z"/></svg>'
+BAR_APPLE_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" style="flex-shrink:0;" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.69-.84 1.16-2 1.03-3.17-.99.04-2.19.66-2.9 1.5-.63.73-1.19 1.92-1.04 3.06 1.11.09 2.22-.56 2.91-1.39z"/></svg>'
+
+
+def render_bar_app_cta(src: str, label: str = "Ladda ner på App Store", extra_style: str = "") -> str:
+    st = f' style="{extra_style}"' if extra_style else ""
+    return f'<a class="btn btn-primary"{st} href="/r/bar-appstore?src={src}">{BAR_APPLE_SVG} {label}</a>'
 
 
 def render_hero_app_cta(src: str) -> str:
@@ -194,8 +203,8 @@ def render_hero_launch_notice() -> str:
         return (
             '<p id="app-status" style="margin:10px 0 0;font-size:0.9rem;color:var(--muted);">'
             '<strong style="color:#8fe3ad;">● Ute nu på App Store:</strong> '
-            'Svampradar är släppt för iPhone &amp; Apple Watch (5 gratisarter ingår). '
-            '<a href="/bar/" style="color:inherit;text-decoration:underline;">Bärradar</a> är under utveckling och '
+            'Svampradar (5 gratisarter) och '
+            '<a href="/bar/" style="color:inherit;text-decoration:underline;"><strong>Bärradar</strong></a> (3 gratisbär) är släppta för iPhone &amp; Apple Watch. '
             '<a href="/blommor/" style="color:inherit;text-decoration:underline;">Blomradar</a> står näst på tur.</p>'
         )
     return (
@@ -278,7 +287,7 @@ FAMILY_APPS = [
         "slug": "bar",
         "name": "Bärradar",
         "tab": "Bärradar",
-        "status": "soon",
+        "status": "live",
         "icon": "/assets/brand/icon-barradar.png?v=3",
         "logo": "/assets/brand/logo-barradar.png?v=3",
         "forest": "#171B2E",
@@ -414,6 +423,10 @@ def build_media_assets(species_list):
         run_quiet(["magick", app_icon_src, "-resize", "180x180", os.path.join(out_brand, "apple-touch-icon.png")])
         run_quiet(["magick", app_icon_src, "-resize", "64x64", os.path.join(out_brand, "favicon.png")])
         run_quiet(["cwebp", "-quiet", "-q", "88", "-resize", "192", "192", app_icon_src, "-o", os.path.join(out_brand, "appicon.webp")])
+    for _ai in ("appicon-svampradar.png", "appicon-barradar.png"):
+        _ai_src = os.path.join(ASSETS_DIR, "brand", _ai)
+        if os.path.isfile(_ai_src):
+            shutil.copy2(_ai_src, os.path.join(out_brand, _ai))
 
     # 2b. Uniform family brand PNGs (site/assets/brand/icon-*.png & logo-*.png -> dist/assets/brand/)
     brand_src_dir = os.path.join(ASSETS_DIR, "brand")
@@ -1832,7 +1845,7 @@ def nav_html(active_slug: str, media) -> str:
         icon_html = f'<img class="tab-brand-icon" src="{app["icon"]}" width="32" height="32" alt="" aria-hidden="true">'
         title_attr = ' title="Kommer snart i Naturradar-familjen"' if is_soon else ''
         href = f'/{app["slug"]}/'
-        if idx == 1:
+        if is_soon and idx > 0 and FAMILY_APPS[idx - 1]["status"] != "soon":
             tabs.append('<span class="tabs-sep" aria-hidden="true"></span>')
         tabs.append(f'<a class="{cls}" href="{href}"{title_attr}>{icon_html}<span>{esc(app["tab"])}</span></a>')
     brand_icon = (
@@ -1877,7 +1890,8 @@ def footer_html(today_iso: str, sp_count: int, active_slug: str = "svamp") -> st
           <li><a href="/bar/">Om Bärradar</a></li>
           <li><a href="/bar/arter/">Alla {len(BARRADAR_BERRIES)} bärarter</a></li>
           <li><a href="/bar/korgar/">Bärkorgar per län</a></li>
-          <li><a href="/bar/#barvader">Bevaka lansering &amp; mognad</a></li>
+          <li><a href="/r/bar-appstore?src=footer">Ladda ner på App Store</a></li>
+          <li><a href="{BAR_APP_STORE_URL}?action=write-review" target="_blank" rel="noopener">Betygsätt på App Store</a></li>
           <li><a href="/bar/bjud-in/">Bjud in vänner</a></li>
         </ul>
       </div>
@@ -1982,9 +1996,10 @@ def layout_html(*, title: str, desc: str, canonical: str, active_slug: str, body
         blocks = json_ld if isinstance(json_ld, list) else [json_ld]
         for b in blocks:
             ld_tags += f'\n<script type="application/ld+json">{json.dumps(b, ensure_ascii=False)}</script>'
+    _banner_app_id = BAR_APP_STORE_ID if active_slug == "bar" else APP_STORE_ID
     smart_banner = (
-        f'\n<meta name="apple-itunes-app" content="app-id={APP_STORE_ID}, app-argument={canonical}">'
-        if APP_STORE_ID else ""
+        f'\n<meta name="apple-itunes-app" content="app-id={_banner_app_id}, app-argument={canonical}">'
+        if _banner_app_id else ""
     )
     icon_tags = ""
     if media["hasAppIcon"]:
@@ -2579,10 +2594,10 @@ def build_phone_mockup(media, domain: str = "fungi") -> str:
         all5_label = "Alla 5 bärarter"
         app_label = "Bärradar"
         sp_noun = "bärart"
-        cta_href_sheet = "#korgar"
-        cta_text_sheet = "Se korgar & bevaka lansering"
-        cta_href_lock = "#korgar"
-        cta_text_lock = "Se bärkorgar & priser"
+        cta_href_sheet = "/r/bar-appstore?src=bar-demo-sheet"
+        cta_text_sheet = "Hämta Bärradar gratis i App Store"
+        cta_href_lock = "/r/bar-appstore?src=bar-demo-lock"
+        cta_text_lock = "Ladda ner Bärradar på App Store"
         rain_title = "Säsong & mognad (i appen)"
         rain_body = "Följ mognadsfönster från söder till norr, torka och frost direkt i Bärradar på iPhone."
         cap_body = "I webbdemon visas ett urval av 5 bärarter medan detaljzoom, sökzoner och alla 17 arter finns i Bärradar för iPhone & Apple Watch."
@@ -4622,12 +4637,12 @@ def build_svamp_landing(species_list, today_iso: str, canonical: str, media, pac
         f"""<a class="card reveal" href="/{a['slug']}/" style="text-decoration:none;color:inherit;">
           <div class="family-card-head">
             <img class="family-card-logo" src="{a['logo']}" width="76" height="76" loading="lazy" alt="{esc(a['tab'])} logotyp">
-            <span class="card-kicker" style="margin:0;background:{a['accent_soft']};color:{a['accent']};">Kommer snart</span>
+            <span class="card-kicker" style="margin:0;background:{'#E3F5EA' if a['status'] == 'live' else a['accent_soft']};color:{'#1B6B3A' if a['status'] == 'live' else a['accent']};">{'Ute på App Store' if a['status'] == 'live' else 'Kommer snart'}</span>
           </div>
           <h3>{esc(a['name'])}</h3>
           <p>{esc(a['desc'])}</p>
         </a>"""
-        for a in FAMILY_APPS if a["status"] == "soon"
+        for a in FAMILY_APPS if a["slug"] != "svamp"
     )
     embed_code = f'<iframe src="{DOMAIN}/widget/sasong.html" width="100%" height="230" style="border:0;border-radius:16px;overflow:hidden;" loading="lazy" title="Svampsäsongen i Sverige – Svampradar"></iframe>'
 
@@ -5974,7 +5989,7 @@ def build_coming_soon_page(app, today_iso: str, media, sp_count: int):
     <h1>{esc(app['name'])} – {esc(app['tagline'])}</h1>
     <p class="hero-lead">{esc(app['desc'])}</p>
     <p style="margin:10px 0 0;font-size:0.92rem;color:rgba(255,253,248,0.88);line-height:1.5;">
-      {"<strong>Status: Näst på tur</strong> – Blomradar står näst i tur efter <a href='/bar/' style='color:#FFFDF8;text-decoration:underline;'>Bärradar</a> (under utveckling), medan <a href='https://apps.apple.com/se/app/svampradar/id6843344740' target='_blank' rel='noopener' style='color:#FFFDF8;text-decoration:underline;'>Svampradar nu är släppt på App Store</a>." if app["slug"] == "blommor" else "<strong>Status: Planerad</strong> – följer efter <a href='/bar/' style='color:#FFFDF8;text-decoration:underline;'>Bärradar</a> (under utveckling) och <a href='/blommor/' style='color:#FFFDF8;text-decoration:underline;'>Blomradar</a> (näst på tur)."}
+      {"<strong>Status: Näst på tur</strong> – Blomradar står näst på tur nu när både <a href='https://apps.apple.com/se/app/svampradar/id6843344740' target='_blank' rel='noopener' style='color:#FFFDF8;text-decoration:underline;'>Svampradar</a> och <a href='/bar/' style='color:#FFFDF8;text-decoration:underline;'>Bärradar</a> är släppta på App Store." if app["slug"] == "blommor" else "<strong>Status: Planerad</strong> – följer efter <a href='/blommor/' style='color:#FFFDF8;text-decoration:underline;'>Blomradar</a> (näst på tur), medan <a href='/svamp/' style='color:#FFFDF8;text-decoration:underline;'>Svampradar</a> och <a href='/bar/' style='color:#FFFDF8;text-decoration:underline;'>Bärradar</a> redan finns på App Store."}
     </p>
     <form id="appFollowForm" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:18px;max-width:560px;">
       <input type="email" id="appFollowEmail" required placeholder="din@epost.se" aria-label="Din e-postadress" style="flex:1 1 230px;padding:12px 14px;border-radius:10px;border:1px solid rgba(255,253,248,0.28);background:rgba(12,18,24,0.62);color:#FFFDF8;font-size:0.98rem;">
@@ -5982,8 +5997,8 @@ def build_coming_soon_page(app, today_iso: str, media, sp_count: int):
     </form>
     <p id="appFollowStatus" role="status" aria-live="polite" style="margin:10px 0 0;font-size:0.92rem;color:#FFFDF8;min-height:1.2em;"></p>
     <div class="cta-row" style="margin-top:12px;">
-      <a class="btn btn-ghost" href="https://apps.apple.com/se/app/svampradar/id6843344740" target="_blank" rel="noopener">Hämta Svampradar på App Store</a>
-      <a class="btn btn-ghost" href="/bar/">Utforska Bärradar (under utveckling)</a>
+      <a class="btn btn-ghost" href="/r/appstore?src=coming-{app['slug']}">Hämta Svampradar på App Store</a>
+      <a class="btn btn-ghost" href="/r/bar-appstore?src=coming-{app['slug']}">Hämta Bärradar på App Store</a>
     </div>
     <script>
     (() => {{
@@ -6441,12 +6456,15 @@ def _bar_sp_card_html(b: dict) -> str:
 
 def _bar_basket_card_html(bk: dict, sp_by_slug: dict) -> str:
     mini_links = "".join(
-        f'<a href="/bar/{slug}/" title="{esc(sp_by_slug[slug]["name"])}" style="display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border-radius:999px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);text-decoration:none;color:inherit;font-size:.76rem;">'
-        f'<img src="/assets/berries/pin-{slug}.png" width="20" height="20" loading="lazy" alt="{esc(sp_by_slug[slug]["name"])}" style="object-fit:contain;">'
+        f'<a class="bar-bk-chip" href="/bar/{slug}/" title="{esc(sp_by_slug[slug]["name"])}">'
+        f'<img src="/assets/berries/pin-{slug}.png" width="20" height="20" loading="lazy" alt="{esc(sp_by_slug[slug]["name"])}">'
         f'<span>{esc(sp_by_slug[slug]["name"])}</span></a>'
         for slug in bk["species"][:6] if slug in sp_by_slug
     )
-    extra_note = f'<span style="font-size:.76rem;color:var(--muted);">+{len(bk["species"]) - 6} fler arter</span>' if len(bk["species"]) > 6 else ""
+    extra_note = (
+        f'<a class="bar-bk-more" href="/bar/arter/">+{len(bk["species"]) - 6} fler arter</a>'
+        if len(bk["species"]) > 6 else ""
+    )
     return (
         f'<article class="card bk-card bar-bk-card reveal" data-basket-id="{bk["id"]}" data-basket-months="{",".join(str(m) for m in bk["months"])}">'
         f'<div class="bk-top">'
@@ -6458,7 +6476,8 @@ def _bar_basket_card_html(bk: dict, sp_by_slug: dict) -> str:
         f'</div>'
         f'<h3 class="bk-title" style="margin:2px 0 0;font-size:1.22rem;">{esc(bk["title"])}</h3>'
         f'<p style="margin:0 0 10px;color:rgba(255,253,248,.82);font-size:.9rem;line-height:1.45;">{esc(bk["desc"])}</p>'
-        f'<div class="bar-bk-chips">{mini_links}{extra_note}</div>'
+        f'<div class="bar-bk-chips" style="margin-bottom:12px;">{mini_links}{extra_note}</div>'
+        f'<div class="bk-actions" style="margin-top:auto;">{render_bar_app_cta("bar-korg-" + bk["id"], "Lås upp korgen i appen", "width:100%;justify-content:center;")}</div>'
         f'</article>'
     )
 
@@ -6488,12 +6507,58 @@ html body .card.bar-cta-card{
 .bar-hab-chip{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:.72rem;font-weight:700;background:rgba(17,21,38,0.72);color:#F7DA96;border:1px solid rgba(247,218,150,0.32);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);}
 .bar-sp-head{display:flex;align-items:center;gap:12px;}
 .bar-sp-head img{width:44px;height:44px;object-fit:contain;flex:0 0 44px;filter:drop-shadow(0 4px 10px rgba(0,0,0,.35));}
-.bar-sp-head h3{margin:0;font-size:1.05rem;line-height:1.2;}
-.bar-sp-latin{font-size:.78rem;color:var(--muted);font-style:italic;margin-top:2px;}
+.bar-sp-head h3{margin:0;font-size:1.06rem;line-height:1.22;font-weight:700;color:#FFFDF8 !important;letter-spacing:-0.01em;}
+.bar-sp-latin{font-size:.79rem;color:rgba(226,232,246,0.76) !important;font-style:italic;margin-top:2px;}
 .bar-sp-meta{display:flex;flex-wrap:wrap;gap:6px;}
-.bar-pill{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;font-size:.74rem;font-weight:700;background:rgba(196,62,82,.18);color:#F7B4BE;border:1px solid rgba(196,62,82,.42);}
-.bar-pill-soft{background:rgba(255,255,255,.07);color:rgba(255,253,248,.82);border-color:rgba(255,255,255,.16);}
-.bar-sp-hab{margin:0;font-size:.86rem;color:var(--muted);line-height:1.45;}
+.bar-pill{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;font-size:.74rem;font-weight:700;background:rgba(196,62,82,.20);color:#FFD6DC;border:1px solid rgba(196,62,82,.45);}
+.bar-pill-soft{background:rgba(255,255,255,.08);color:rgba(255,253,248,.90);border-color:rgba(255,255,255,.18);}
+.bar-sp-hab{margin:0;font-size:.87rem;color:rgba(246,248,253,0.90) !important;line-height:1.48;}
+.bar-bk-chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;}
+html body .bar-bk-chip,
+html body #korgar .bar-bk-chip{
+  display:inline-flex !important;align-items:center;gap:6px;
+  padding:4px 10px 4px 6px !important;border-radius:999px !important;
+  background:rgba(14,19,36,0.66) !important;
+  border:1px solid rgba(245,240,230,0.20) !important;
+  color:#FFFDF8 !important;font-size:.79rem;font-weight:600;line-height:1.2;
+  text-decoration:none !important;box-shadow:none !important;
+  transition:background .15s ease,border-color .15s ease,transform .15s ease;
+}
+html body .bar-bk-chip:hover,
+html body #korgar .bar-bk-chip:hover{
+  background:rgba(52,66,117,0.58) !important;
+  border-color:rgba(247,218,150,0.55) !important;
+  color:#FFFDF8 !important;transform:translateY(-1px);
+}
+html body .bar-bk-chip img{width:20px;height:20px;object-fit:contain;flex-shrink:0;filter:drop-shadow(0 2px 4px rgba(0,0,0,.35));}
+html body .bar-bk-chip span,
+html body #korgar .bar-bk-chip span,
+html body .hero-pin-chip span{
+  background:transparent !important;border:0 !important;padding:0 !important;
+  box-shadow:none !important;color:inherit !important;
+}
+html body .hero-pin-chip{
+  background:rgba(16,22,40,0.68) !important;
+  border:1px solid rgba(245,240,230,0.22) !important;
+  color:#FFFDF8 !important;
+}
+html body .hero-pin-chip:hover{
+  background:rgba(52,66,117,0.60) !important;
+  border-color:rgba(247,218,150,0.55) !important;
+}
+html body .bar-bk-more,
+html body #korgar .bar-bk-more{
+  display:inline-flex !important;align-items:center;
+  padding:4px 10px !important;border-radius:999px !important;
+  background:rgba(223,148,56,0.14) !important;
+  border:1px solid rgba(247,218,150,0.30) !important;
+  color:#F7E5BE !important;font-size:.76rem;font-weight:600;
+  white-space:nowrap;text-decoration:none !important;
+}
+html body .bar-bk-more:hover,
+html body #korgar .bar-bk-more:hover{
+  background:rgba(223,148,56,0.24) !important;color:#FFFDF8 !important;
+}
 .bar-filter-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin:14px 0 12px;}
 .bar-search{flex:1 1 220px;max-width:340px;padding:9px 13px;border-radius:11px;border:1px solid rgba(255,255,255,.16);background:rgba(12,17,28,.72);color:#fffdf8;font-size:.9rem;}
 .bar-watch-stage{display:flex;justify-content:center;align-items:center;padding:28px 18px;border-radius:20px;background:radial-gradient(circle at 50% 35%,rgba(196,62,82,.26),rgba(18,24,42,.92) 72%);border:1px solid rgba(255,255,255,.12);box-shadow:0 20px 44px rgba(0,0,0,.42);}
@@ -6520,6 +6585,7 @@ html body .card.bar-cta-card{
   --accent-soft:rgba(196,62,82,0.18);
   --paper:#F5F0E6;
   --surface:#FFFDF8;
+  --muted:rgba(226,232,246,0.78);
 }
 html body{
   background:#171B2E !important;
@@ -7238,7 +7304,7 @@ def build_barradar_page(app, today_iso: str, media, sp_count: int):
       tip = "Tips i " + c.name + ": leta öppna gungflymyrar för tranbär och soliga snår för slånbär efter första frosten.";
     } else if (nowM === 6) {
       score = isSouth ? 7 : 5;
-      desc = "Tidig mognad: smultron på soliga dikeskanter och bryn, medan blåbär och hjortron bygger värmesumma-värmesumma.";
+      desc = "Tidig mognad: smultron på soliga dikeskanter och bryn, medan blåbär och hjortron bygger upp värmesumma (GDD5).";
       tip = "Tips i " + c.name + ": kolla sydvända gläntor för de första smultronen.";
     } else {
       score = 4;
@@ -7374,7 +7440,7 @@ def build_barradar_page(app, today_iso: str, media, sp_count: int):
     .then(r => r.ok ? r.json() : null)
     .then(j => {
       const list = (j && Array.isArray(j.finds)) ? j.finds : [];
-      if (proofEl) proofEl.textContent = list.length > 0 ? (list.length + " bärfynd rapporterade") : "Bärdata live · lanseras snart";
+      if (proofEl) proofEl.textContent = list.length > 0 ? (list.length + " bärfynd rapporterade") : "Ute nu på App Store · 17 bärarter";
       if (findsBox && list.length > 0) {
         findsBox.innerHTML = list.slice(0, 6).map(f => {
           const sp = f.species || "blabar";
@@ -7410,14 +7476,11 @@ def build_barradar_page(app, today_iso: str, media, sp_count: int):
       <h1>Hitta bär – direkt i markerna</h1>
       <p class="hero-lead"><strong>Bärradar</strong> är en svensk iOS-app från Naturradar som förutsäger var {bar_count} vilda bärarter växer utifrån mark-, skogs-, myr- och väderdata från SLU, NMD, SGU, Skogsstyrelsen och SMHI.</p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="{mailto}">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.73-.89 1.22-2.12 1.09-3.32-1.05.04-2.32.7-3.08 1.58-.67.77-1.26 2.02-1.1 3.21 1.18.09 2.36-.59 3.09-1.47z"/></svg>
-          Bevaka lansering i App Store
-        </a>
+        {render_bar_app_cta("bar-hero", "Ladda ner på App Store")}
         <a class="btn btn-ghost" href="/bar/arter/">Utforska {bar_count} bärarter</a>
       </div>
-      <p style="margin:12px 0 0;font-size:0.86rem;opacity:0.9;line-height:1.45;">
-        Status: <strong>Under utveckling</strong> för iPhone &amp; Apple Watch. <a href="https://apps.apple.com/se/app/svampradar/id6843344740" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;">Svampradar är släppt på App Store</a> och <a href="/blommor/" style="color:inherit;text-decoration:underline;">Blomradar står näst på tur</a>.
+      <p id="app-status" style="margin:12px 0 0;font-size:0.9rem;color:rgba(255,253,248,0.9);line-height:1.45;">
+        <strong style="color:#8fe3ad;">● Ute nu på App Store:</strong> Bärradar är släppt för iPhone &amp; Apple Watch (3 gratisbär ingår). Även <a href="/svamp/" style="color:inherit;text-decoration:underline;">Svampradar</a> finns på App Store och <a href="/blommor/" style="color:inherit;text-decoration:underline;">Blomradar</a> står näst på tur.
       </p>
       <div class="hero-micro">
         <span><span class="chk">✓</span>3 gratisbär ingår alltid</span>
@@ -7468,7 +7531,7 @@ def build_barradar_page(app, today_iso: str, media, sp_count: int):
       </article>
       <article class="card reveal">
         <span class="card-kicker">Mognad, frost &amp; offline</span>
-        <h3>värmesumma-värmesumma &amp; offlinekarta i flygplansläge</h3>
+        <h3>Värmesumma (GDD5) &amp; offlinekarta i flygplansläge</h3>
         <p>Kombinera året-runt Habitat-läge med värmesumma som skiftar mognaden från söder till norr, frostväxel för höstbär och krypterad 5×5 km offlinekarta utan mobiltäckning.</p>
       </article>
     </div>
@@ -7524,8 +7587,6 @@ def build_barradar_page(app, today_iso: str, media, sp_count: int):
 }}
 #korgar .bk-save-pill,
 #korgar .bk-sp-chip,
-#korgar .bar-bk-chips span,
-#korgar .bar-bk-chips a,
 #korgar .chip,
 #korgar .pill {{
   background: rgba(247, 218, 150, 0.14) !important;
@@ -7630,8 +7691,8 @@ def build_barradar_page(app, today_iso: str, media, sp_count: int):
 
       <article class="card reveal" id="folj-ditt-lan">
         <span class="card-kicker">Följ ditt län</span>
-        <h3 style="margin:6px 0 4px;">Få mejl när Bärradar släpps &amp; bären mognar</h3>
-        <p style="margin:0 0 8px;font-size:.9rem;color:var(--muted);">Välj län och favoritbär så meddelar vi vid lansering och när värmesumman slår in. Ingen spam.</p>
+        <h3 style="margin:6px 0 4px;">Få mejl när bären mognar i ditt län</h3>
+        <p style="margin:0 0 8px;font-size:.9rem;color:var(--muted);">Välj län och favoritbär så meddelar vi när värmesumman (GDD5) och skördefönstret slår in. Ingen spam.</p>
         <form id="barFollowCountyForm" class="follow-form">
           <select id="barFollowCounty" aria-label="Välj län att följa"><option value="all">Alla län (Hela Sverige)</option>{county_opts}</select>
           <details class="follow-box" open>
@@ -7654,14 +7715,14 @@ def build_barradar_page(app, today_iso: str, media, sp_count: int):
           <div class="follow-opts-block">
             <span class="follow-sub-lbl">Vad vill du bli påmind om?</span>
             <div class="follow-opts-grid">
-              <label class="follow-chk"><input type="checkbox" name="barAlert" value="launch" checked><span>App Store-lansering</span></label>
               <label class="follow-chk"><input type="checkbox" name="barAlert" value="gdd5" checked><span>Mognadsprognos &amp; säsong</span></label>
               <label class="follow-chk"><input type="checkbox" name="barAlert" value="frost" checked><span>Första frosten (slånbär/tranbär)</span></label>
               <label class="follow-chk"><input type="checkbox" name="barAlert" value="finds"><span>Nya bärfynd i länet</span></label>
+              <label class="follow-chk"><input type="checkbox" name="barAlert" value="launch"><span>Större appnyheter</span></label>
             </div>
           </div>
           <input type="email" id="barFollowEmail" required placeholder="din@epost.se" aria-label="Din e-postadress">
-          <button type="submit" class="btn btn-primary" style="justify-content:center;">Bevaka Bärradar via mejl</button>
+          <button type="submit" class="btn btn-primary" style="justify-content:center;">Bevaka bärsäsongen via mejl</button>
           <p id="barFollowStatus" class="follow-status" role="status" aria-live="polite"></p>
         </form>
       </article>
@@ -7903,7 +7964,7 @@ def build_barradar_page(app, today_iso: str, media, sp_count: int):
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           </span>
         </div>
-        <h3>mognadsprognos &amp; frostväxel</h3>
+        <h3>Mognadsprognos &amp; frostväxel</h3>
         <p style="margin-bottom:0;">Aktuell <strong>SMHI</strong>-temperatur, sommarfukt och graddagar anpassar mognaden efter breddgrad – eller slå på <em>Habitat-läge</em> året runt.</p>
       </li>
       <li id="bar-steg-3" class="card how-step reveal">
@@ -7957,10 +8018,14 @@ def build_barradar_page(app, today_iso: str, media, sp_count: int):
         <ul class="price-list">
           <li><strong>Nordiskt guld</strong> (Hjortron &amp; Åkerbär) ingår under aktivt årskort</li>
           <li>Offlinekarta som fungerar i flygplansläge (5×5 km)</li>
-          <li>Full mognadsprognossradar, frostväxel &amp; proffsverktyg</li>
+          <li>Full mognadsprognos, frostväxel &amp; proffsverktyg</li>
           <li>Full Apple Watch-synk i fält</li>
         </ul>
       </article>
+    </div>
+    <div style="margin-top:22px;display:flex;justify-content:center;flex-wrap:wrap;gap:12px;">
+      {render_bar_app_cta("bar-priser", "Ladda ner Bärradar gratis på App Store")}
+      <a class="btn btn-ghost" href="/bar/korgar/">Jämför bärkorgar per län →</a>
     </div>
   </div>
 </section>
@@ -8018,6 +8083,9 @@ def build_barradar_page(app, today_iso: str, media, sp_count: int):
             "operatingSystem": "iOS",
             "inLanguage": "sv",
             "url": canonical,
+            "downloadUrl": f"{DOMAIN}/r/bar-appstore",
+            "installUrl": BAR_APP_STORE_URL,
+            "image": f"{DOMAIN}/assets/brand/og-barradar.jpg?v=4",
             "description": f"Bärradar är en svensk iOS-app från Naturradar som förutsäger var {bar_count} vilda svenska bärarter växer utifrån mark-, skogs-, myr- och väderdata från SLU, NMD, SGU, Skogsstyrelsen och SMHI.",
             "offers": {
                 "@type": "AggregateOffer",
@@ -8043,7 +8111,7 @@ def build_barradar_page(app, today_iso: str, media, sp_count: int):
             "name": "Så fungerar Bärradar – 3 steg från satellit till bärhink",
             "step": [
                 {"@type": "HowToStep", "position": 1, "name": "Skog, myr, kust & bryn (10 m)", "text": "SLU Skogskarta, NMD, SGU och Skogsstyrelsen matchar varje bärarts växtmiljö."},
-                {"@type": "HowToStep", "position": 2, "name": "mognadsprognos & frostväxel", "text": "SMHI-temperatur, sommarfukt och graddagar anpassar mognaden efter breddgrad."},
+                {"@type": "HowToStep", "position": 2, "name": "Mognadsprognos & frostväxel", "text": "SMHI-temperatur, sommarfukt och graddagar anpassar mognaden efter breddgrad."},
                 {"@type": "HowToStep", "position": 3, "name": "Privat bärkarta & handled", "text": "Gå direkt på zonen i iPhone eller Apple Watch och spara dina bärställen 100 % privat."},
             ],
         },
@@ -8313,8 +8381,9 @@ def build_barradar_baskets_page(app, today_iso: str, media, sp_count: int):
         <h2 style="margin:6px 0 8px;font-size:1.2rem;">Synkas mellan iPhone och Apple Watch utan konto</h2>
         <p style="margin:0 0 12px;color:var(--muted);line-height:1.6;">Alla köp hanteras säkert via Apple App Store (StoreKit 2) och knyts till ditt Apple-ID så att du enkelt återställer dina upplåsta bärkorgar vid telefonbyte. Dina sparade bärställen ligger krypterade lokalt på din enhet och delas inte med andra användare.</p>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
-          <a class="btn btn-primary" href="/bar/arter/">Utforska alla 17 bärarter →</a>
-          <a class="btn btn-ghost" href="/bar/faq/">Vanliga frågor om priser</a>
+          {render_bar_app_cta("bar-korgar-page", "Ladda ner på App Store")}
+          <a class="btn btn-ghost" href="/bar/arter/">Alla 17 bärarter →</a>
+          <a class="btn btn-ghost" href="/bar/faq/">FAQ om priser</a>
         </div>
       </article>
     </div>
@@ -8441,6 +8510,7 @@ def build_barradar_species_page(b: dict, app, today_iso: str, media, sp_count: i
             f'<div style="padding:12px;border-radius:12px;background:rgba(255,255,255,0.05);border:1px solid rgba(247,218,150,0.3);margin-bottom:12px;">'
             f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><strong>Ingår gratis i Bärradar</strong><span class="bar-pill">0 kr</span></div>'
             f'<p style="margin:0;font-size:0.88rem;color:var(--muted);">{esc(b["name"])} är alltid upplåst utan konto i Gratis startkorg.</p></div>'
+            f'{render_bar_app_cta("bar-art-" + b["slug"], "Öppna gratis i App Store", "width:100%;justify-content:center;margin-bottom:8px;")}'
         )
     else:
         sibs_html = " ".join(
@@ -8465,6 +8535,7 @@ def build_barradar_species_page(b: dict, app, today_iso: str, media, sp_count: i
             f'<div style="text-align:center;margin:8px 0;"><img src="/assets/berries/{esc(my_basket["img"])}" width="108" height="108" loading="lazy" alt="{esc(my_basket["title"])}" style="object-fit:contain;"></div>'
             f'<p style="margin:0 0 8px;font-size:0.86rem;color:var(--muted);">{esc(my_basket["save"])} – du får även dessa arter permanent:</p>'
             f'<div style="display:flex;flex-wrap:wrap;gap:6px;">{sibs_html}</div></div>'
+            f'{render_bar_app_cta("bar-art-" + b["slug"], "Öppna i App Store", "width:100%;justify-content:center;margin-bottom:8px;")}'
         )
 
     sp_faqs = [
@@ -8511,7 +8582,7 @@ def build_barradar_species_page(b: dict, app, today_iso: str, media, sp_count: i
         <p style="margin:0;color:var(--muted);">{esc(b.get("family", ""))} · {esc(b["habitat"])} · {esc(b["zone"])}</p>
       </div>
       <div style="display:flex;flex-direction:column;gap:8px;">
-        <a class="btn btn-primary" href="/bar/#heroSection">Testa bärkartan →</a>
+        {render_bar_app_cta("bar-art-top-" + b["slug"], "Ladda ner på App Store")}
         <a class="btn btn-ghost" href="/bar/korgar/">Korg: {esc(b["basket"])}</a>
       </div>
     </article>
@@ -8781,7 +8852,7 @@ def build_support_page(today_iso: str, media, sp_count: int):
     </div>
   </div>
 </section>"""
-    return layout_html(
+    out_html = layout_html(
         title="Support – Svampradar | Naturradar",
         desc="Support och vanliga frågor för Svampradar på iPhone: återställa köp, offlinekartor, datakällor och kontakt.",
         canonical=f"{DOMAIN}/support/",
@@ -8791,6 +8862,217 @@ def build_support_page(today_iso: str, media, sp_count: int):
         media=media,
         sp_count=sp_count,
     )
+    ops_entry = ' · <a href="/support/konsol/" rel="nofollow" style="color:rgba(255,253,248,0.34);text-decoration:none;font-size:0.78rem;" title="Systemdrift">Drift</a>'
+    needle_upd = f"<span>Senast uppdaterad: {today_iso}</span>"
+    assert needle_upd in out_html, "Kunde inte hitta footer-bottom i support-sidan"
+    return out_html.replace(needle_upd, f"<span>Senast uppdaterad: {today_iso}{ops_entry}</span>", 1)
+
+def build_admin_shell_page() -> str:
+    return """<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Systemverifiering – Naturradar</title>
+<style>
+  body{margin:0;min-height:100vh;background:#0c130f;color:#e8e4d9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;display:flex;align-items:center;justify-content:center}
+  body.is-auth{display:block}
+  .gate{max-width:390px;width:calc(100% - 32px);background:#141f19;border:1px solid rgba(217,164,65,.28);border-radius:16px;padding:24px;box-sizing:border-box;box-shadow:0 18px 42px rgba(0,0,0,.5)}
+  .gate h1{margin:0 0 6px;font-size:1.15rem}
+  .gate p{margin:0 0 14px;font-size:.86rem;color:#9fb0a4;line-height:1.45}
+  .inp{width:100%;box-sizing:border-box;background:#0b120e;color:#f3efe6;border:1px solid rgba(255,255,255,.18);border-radius:10px;padding:10px 12px;font-size:.9rem;margin-bottom:10px}
+  .btn{width:100%;background:#d9a441;color:#111;border:0;border-radius:10px;padding:12px 14px;font-weight:700;font-size:.92rem;cursor:pointer}
+  .btn:disabled{opacity:.55;cursor:default}
+  .hp{position:absolute;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none}
+  .st{margin-top:10px;font-size:.82rem;color:#f3c46b;min-height:1.2em}
+</style>
+</head>
+<body>
+<div id="nrShellRoot">
+  <div class="gate" id="nrGateCard">
+    <h1>Hårdvarulåst åtkomst</h1>
+    <p id="nrGateDesc">Verifierar kryptografisk session…</p>
+    <input class="hp" type="text" id="hpWebsite" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+    <div id="nrBootFields" hidden>
+      <input class="inp" type="text" id="nrPkLabel" value="Mac / iPhone Passkey" aria-label="Enhetsnamn">
+      <input class="inp" type="password" id="nrBootSecret" placeholder="Engångsnyckel (ADMIN_REPORT_SECRET)" autocomplete="off">
+    </div>
+    <button class="btn" id="nrAuthBtn" type="button" disabled>Väntar…</button>
+    <div class="st" id="nrGateStatus" role="status" aria-live="polite"></div>
+  </div>
+</div>
+<script>
+(() => {
+  const API = "https://api.naturradar.se";
+  const btn = document.getElementById("nrAuthBtn");
+  const desc = document.getElementById("nrGateDesc");
+  const st = document.getElementById("nrGateStatus");
+  const bootBox = document.getElementById("nrBootFields");
+  const hp = document.getElementById("hpWebsite");
+  let bootstrapped = true;
+  let cachedPow = null;
+  let powPromise = null;
+
+  const b64ToBytes = (s) => {
+    const p = s.replace(/-/g, "+").replace(/_/g, "/");
+    const bin = atob(p + "===".slice((p.length + 3) % 4));
+    const u = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return u;
+  };
+  const bytesToB64 = (buf) => {
+    const u = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    let s = "";
+    for (let i = 0; i < u.length; i++) s += String.fromCharCode(u[i]);
+    return btoa(s).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+  };
+  const hasZeroBits = (u, bits) => {
+    const fb = bits >> 3, rb = bits & 7;
+    for (let i = 0; i < fb; i++) if (u[i] !== 0) return false;
+    return rb === 0 ? true : (u[fb] & (0xff << (8 - rb))) === 0;
+  };
+
+  async function postJson(path, body) {
+    const r = await fetch(API + path, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", "X-NR-Admin": "1" },
+      body: JSON.stringify(body || {})
+    });
+    const j = await r.json().catch(() => ({ ok: false }));
+    if (!r.ok || !j.ok) throw new Error(j.error || ("HTTP " + r.status));
+    return j;
+  }
+
+  async function preparePow() {
+    if (cachedPow && cachedPow.expiresAt - Date.now() > 15000) return cachedPow;
+    if (powPromise) return powPromise;
+    powPromise = (async () => {
+      const ch = await postJson("/api/v1/admin/pow", {});
+      const enc = new TextEncoder();
+      let nonce = 0;
+      const BATCH = 96;
+      while (true) {
+        const jobs = [];
+        for (let i = 0; i < BATCH; i++) {
+          const n = nonce + i;
+          jobs.push(crypto.subtle.digest("SHA-256", enc.encode(ch.seed + ":" + n)).then(buf => [n, new Uint8Array(buf)]));
+        }
+        const res = await Promise.all(jobs);
+        for (const [n, arr] of res) {
+          if (hasZeroBits(arr, ch.difficulty)) {
+            cachedPow = { seed: ch.seed, nonce: String(n), expiresAt: ch.expiresAt, sig: ch.sig };
+            powPromise = null;
+            return cachedPow;
+          }
+        }
+        nonce += BATCH;
+      }
+    })().catch(e => { powPromise = null; throw e; });
+    return powPromise;
+  }
+
+  async function mountConsole() {
+    const r = await fetch(API + "/api/v1/admin/ui.js", { credentials: "include", headers: { "X-NR-Admin": "1" } });
+    if (!r.ok) throw new Error("Kunde inte ladda konsolen");
+    const code = await r.text();
+    document.body.classList.add("is-auth");
+    new Function(code)();
+  }
+
+  async function doRegister(labelOverride) {
+    const pow = await preparePow();
+    cachedPow = null;
+    const secretEl = document.getElementById("nrBootSecret");
+    const labelEl = document.getElementById("nrPkLabel");
+    const opt = await postJson("/api/v1/admin/webauthn/register-options", {
+      pow,
+      website: hp ? hp.value : "",
+      label: labelOverride || (labelEl ? labelEl.value : "Passkey"),
+      bootstrapSecret: secretEl ? secretEl.value.trim() : ""
+    });
+    const pk = opt.publicKey;
+    pk.challenge = b64ToBytes(pk.challenge);
+    pk.user.id = b64ToBytes(pk.user.id);
+    pk.excludeCredentials = (pk.excludeCredentials || []).map(c => ({ ...c, id: b64ToBytes(c.id) }));
+    const cred = await navigator.credentials.create({ publicKey: pk });
+    await postJson("/api/v1/admin/webauthn/register-verify", {
+      challengeId: opt.challengeId,
+      rawId: bytesToB64(cred.rawId),
+      clientDataJSON: bytesToB64(cred.response.clientDataJSON),
+      attestationObject: bytesToB64(cred.response.attestationObject),
+      transports: typeof cred.response.getTransports === "function" ? cred.response.getTransports() : []
+    });
+  }
+
+  window.__nrRegisterAdditionalPasskey = async (lbl) => {
+    try { await doRegister(lbl); alert("Ny Passkey registrerad!"); }
+    catch (e) { alert("Passkey-fel: " + e.message); }
+  };
+
+  async function doLogin() {
+    const pow = await preparePow();
+    cachedPow = null;
+    const opt = await postJson("/api/v1/admin/webauthn/login-options", {
+      pow,
+      website: hp ? hp.value : ""
+    });
+    const pk = opt.publicKey;
+    pk.challenge = b64ToBytes(pk.challenge);
+    pk.allowCredentials = (pk.allowCredentials || []).map(c => ({ ...c, id: b64ToBytes(c.id) }));
+    const cred = await navigator.credentials.get({ publicKey: pk });
+    await postJson("/api/v1/admin/webauthn/login-verify", {
+      challengeId: opt.challengeId,
+      rawId: bytesToB64(cred.rawId),
+      clientDataJSON: bytesToB64(cred.response.clientDataJSON),
+      authenticatorData: bytesToB64(cred.response.authenticatorData),
+      signature: bytesToB64(cred.response.signature)
+    });
+  }
+
+  btn.addEventListener("click", async () => {
+    if (!window.PublicKeyCredential) { st.textContent = "WebAuthn/Passkey stöds ej i denna webbläsare."; return; }
+    btn.disabled = true;
+    st.textContent = "Väntar på Touch ID / Face ID…";
+    try {
+      if (bootstrapped) await doLogin(); else await doRegister();
+      st.textContent = "Verifierad – öppnar konsol…";
+      await mountConsole();
+    } catch (e) {
+      st.textContent = "Nekad: " + (e.message || "avbruten");
+      btn.disabled = false;
+      preparePow().catch(() => {});
+    }
+  });
+
+  (async () => {
+    try {
+      const r = await fetch(API + "/api/v1/admin/session", { credentials: "include", headers: { "X-NR-Admin": "1" } });
+      const s = await r.json();
+      if (s.authenticated) { await mountConsole(); return; }
+      bootstrapped = Boolean(s.bootstrapped);
+      if (!bootstrapped) {
+        desc.textContent = "Första gången: lås upp Passkey-registrering med ADMIN_REPORT_SECRET och bekräfta med Touch ID / Face ID.";
+        bootBox.hidden = false;
+        btn.textContent = "Registrera Passkey (Touch ID / Face ID)";
+      } else {
+        desc.textContent = "Logga in med registrerad hårdvaru-Passkey (Touch ID / Face ID).";
+        btn.textContent = "Logga in med Passkey";
+      }
+      await preparePow();
+      btn.disabled = false;
+    } catch (e) {
+      desc.textContent = "Kunde inte nå säkerhetstjänsten.";
+      st.textContent = e.message;
+    }
+  })();
+})();
+</script>
+</body>
+</html>"""
+
 
 
 def build_invite_page(today_iso: str, media, sp_count: int):
@@ -9569,6 +9851,8 @@ def build_printable_calendar_page(species_list, today_iso: str, media, sp_count:
             "description": f"Månadsvis säsongskalender och säkerhetsklassning för {sp_count} svenska svamparter.",
             "url": canonical,
             "inLanguage": "sv-SE",
+            "license": "https://creativecommons.org/licenses/by/4.0/",
+            "isAccessibleForFree": True,
             "creator": {"@type": "Organization", "name": "Naturradar", "url": DOMAIN},
         }
     ]
@@ -10048,12 +10332,12 @@ def build_bar_county_page(c: dict, today_iso: str, media, sp_count: int):
     <div class="card" style="margin-bottom:22px;border-left:4px solid #C43E52;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;">
       <div style="max-width:640px;">
         <span class="card-kicker" style="margin-bottom:6px;">Bärradar · Mognad &amp; värmesumma</span>
-        <h2 style="margin:0 0 6px;font-size:1.25rem;">Följ bärsäsongen i {esc(full_name)}</h2>
-        <p style="margin:0;color:var(--muted);font-size:0.94rem;">Se vilka bärkorgar som passar {esc(full_name)} bäst och bevaka lanseringen med mognadspåminnelser utifrån årets värmesumma (GDD5).</p>
+        <h2 style="margin:0 0 6px;font-size:1.25rem;">Utforska bärkartan i {esc(full_name)}</h2>
+        <p style="margin:0;color:var(--muted);font-size:0.94rem;">Öppna 10-meters bärkartan på iPhone &amp; Apple Watch eller se vilka bärkorgar och mognadsfönster (GDD5) som passar {esc(full_name)} bäst.</p>
       </div>
       <div style="display:flex;gap:10px;flex-wrap:wrap;">
-        <a class="btn btn-primary" href="/bar/korgar/?lan={c['slug']}">Bästa korgen för {esc(short)} →</a>
-        <a class="btn btn-secondary" href="/bar/#barvader">Bevaka {esc(short)}</a>
+        {render_bar_app_cta("bar-lan-" + c["slug"], "Hämta Bärradar")}
+        <a class="btn btn-secondary" href="/bar/korgar/?lan={c['slug']}">Bästa korgen för {esc(short)} →</a>
       </div>
     </div>
 
@@ -10673,6 +10957,8 @@ html body .bar-cal-page a.cal-sp-link:hover {
         "description": "Månadsvis säsongskalender, frostväxel och tillagningskrav för 17 vilda svenska bärarter.",
         "url": canonical,
         "inLanguage": "sv-SE",
+        "license": "https://creativecommons.org/licenses/by/4.0/",
+        "isAccessibleForFree": True,
         "creator": {"@type": "Organization", "name": "Naturradar", "url": DOMAIN},
     }]
 
@@ -10757,7 +11043,8 @@ def build_bar_faq_page(today_iso: str, media, sp_count: int):
     <p style="color:var(--muted);margin:0 0 20px;line-height:1.62;">Här hittar du raka svar om hur Bärradars 10-meters växtplatsmodell, värmesumma (GDD5), offlinekartor, Apple Watch-stöd och engångsköp utan abonnemang fungerar.</p>
     <div class="card" style="margin-bottom:20px;"><div class="faq-list">{faq_html}</div></div>
     <p style="margin:0;display:flex;gap:10px;flex-wrap:wrap;">
-      <a class="btn btn-primary" href="/bar/korgar/">Se alla bärkorgar &amp; priser →</a>
+      {render_bar_app_cta("bar-faq", "Ladda ner på App Store")}
+      <a class="btn btn-secondary" href="/bar/korgar/">Se alla bärkorgar &amp; priser →</a>
       <a class="btn btn-secondary" href="/support/">Kontakta supporten</a>
     </p>
   </div>
@@ -10824,7 +11111,8 @@ def build_bar_jamforelse_page(today_iso: str, media, sp_count: int):
         <h2 style="margin:6px 0 8px;font-size:1.18rem;">Byggd för bärsäsongen – inte för månadskostnader</h2>
         <p style="margin:0 0 12px;color:var(--muted);line-height:1.62;">Bärplockning är säsongsbetonad. Därför kostar Bärradar aldrig varje månad under vintern – du har alltid 3 gratisarter och äger de bärkorgar eller enskilda arter du köper permanent.</p>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
-          <a class="btn btn-primary" href="/bar/korgar/">Se korgar &amp; engångspriser →</a>
+          {render_bar_app_cta("bar-jamforelse", "Ladda ner på App Store")}
+          <a class="btn btn-ghost" href="/bar/korgar/">Korgar &amp; priser →</a>
           <a class="btn btn-ghost" href="/bar/arter/">Alla 17 bärarter</a>
         </div>
       </article>
@@ -10850,9 +11138,9 @@ def build_bar_invite_page(today_iso: str, media, sp_count: int):
       <p style="margin:0 0 12px;color:var(--muted);line-height:1.65;">Utforska 17 vilda svenska bärarter på iPhone och Apple Watch med 10-meters skogs-, myr- och jordartsdata från SLU, NMD, SGU och Skogsstyrelsen samt aktuell mognadsprognos (GDD5) från SMHI.</p>
       <p id="barInviteCodeBox" style="font-weight:700;margin:0 0 16px;color:#F7DA96;">Öppna inbjudan direkt i Bärradar på din iPhone.</p>
       <div class="cta-row" style="display:flex;gap:10px;flex-wrap:wrap;">
-        <a id="barOpenAppBtn" class="btn btn-primary" href="barradar://bjud-in">Öppna i Bärradar</a>
-        <a class="btn btn-ghost" href="/bar/">Läs mer om Bärradar</a>
-        <a class="btn btn-ghost" href="/bar/arter/">Se alla 17 bärarter</a>
+        {render_bar_app_cta("bar-invite", "1. Ladda ner på App Store")}
+        <a id="barOpenAppBtn" class="btn btn-ghost" href="barradar://bjud-in">2. Öppna i Bärradar</a>
+        <a class="btn btn-ghost" href="/bar/">Om Bärradar</a>
       </div>
     </div>
     <div class="grid-2" style="gap:14px;">
@@ -10877,6 +11165,8 @@ def build_bar_invite_page(today_iso: str, media, sp_count: int):
   if (ref) {{
     if (box) box.textContent = 'Aktiv inbjudningskod: ' + ref;
     if (btn) btn.href = 'barradar://bjud-in?ref=' + encodeURIComponent(ref);
+    const meta = document.querySelector('meta[name="apple-itunes-app"]');
+    if (meta) meta.setAttribute('content', 'app-id=6850561445, app-argument=https://naturradar.se/bar/bjud-in/?ref=' + encodeURIComponent(ref));
   }}
 }})();
 </script>"""
@@ -11190,12 +11480,12 @@ def _render_ai_prompts_html(sp_count: int = 55) -> str:
         f"""<a class="card reveal" href="/{a['slug']}/" style="text-decoration:none;color:inherit;">
           <div class="family-card-head">
             <img class="family-card-logo" src="{a['logo']}" width="76" height="76" loading="lazy" alt="{esc(a['tab'])} logotyp">
-            <span class="card-kicker" style="margin:0;background:{a['accent_soft']};color:{a['accent']};">Kommer snart</span>
+            <span class="card-kicker" style="margin:0;background:{'#E3F5EA' if a['status'] == 'live' else a['accent_soft']};color:{'#1B6B3A' if a['status'] == 'live' else a['accent']};">{'Ute på App Store' if a['status'] == 'live' else 'Kommer snart'}</span>
           </div>
           <h3>{esc(a['name'])}</h3>
           <p>{esc(a['desc'])}</p>
         </a>"""
-        for a in FAMILY_APPS if a["status"] == "soon"
+        for a in FAMILY_APPS if a["slug"] != "svamp"
     )
     return prompts_html
 
@@ -11413,6 +11703,8 @@ def build_metod_page(today_iso: str, media, sp_count: int):
             "description": "Kombinerad svensk geodatamodell baserad på SLU Skogskarta, Naturvårdsverkets NMD (10 m), SGU jordarter/kalkmark, Skogsstyrelsens avverkningar, SMHI väder/GDD och Artportalen.",
             "url": canonical,
             "inLanguage": "sv-SE",
+            "license": "https://creativecommons.org/licenses/by/4.0/",
+            "isAccessibleForFree": True,
             "creator": {"@type": "Organization", "name": "Naturradar", "url": DOMAIN},
         },
     ]
@@ -11807,6 +12099,7 @@ def main():
 
     write_file("privacy/index.html", build_privacy_page(today_iso, media, sp_count))
     write_file("support/index.html", build_support_page(today_iso, media, sp_count))
+    write_file("support/konsol/index.html", build_admin_shell_page())
     write_file("bjud-in/index.html", build_invite_page(today_iso, media, sp_count))
     write_file("widget/sasong.html", build_widget_html(today_iso, sp_count))
 
@@ -11853,6 +12146,8 @@ def main():
     ))
     write_file("_redirects", f"""/r/appstore      {APP_STORE_URL if APP_LIVE else "/#app-status"} 302
 /r/appstore/*    {APP_STORE_URL if APP_LIVE else "/#app-status"} 302
+/r/bar-appstore      {BAR_APP_STORE_URL if BAR_APP_LIVE else "/bar/#app-status"} 302
+/r/bar-appstore/*    {BAR_APP_STORE_URL if BAR_APP_LIVE else "/bar/#app-status"} 302
 /r/support       /support/ 302
 /r/privacy       /privacy/ 302
 /svamp/stensopp      /svamp/karljohan/ 301
@@ -11869,6 +12164,11 @@ def main():
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   X-Frame-Options: SAMEORIGIN
+
+/support/konsol/*
+  X-Robots-Tag: noindex, nofollow, noarchive, nosnippet
+  Cache-Control: private, no-store, max-age=0
+  X-Frame-Options: DENY
 
 /assets/*
   Cache-Control: public, max-age=2592000, immutable
@@ -12005,6 +12305,7 @@ External AI agents do not register accounts, sign in, or log in on behalf of use
 - [Integritetspolicy]({DOMAIN}/privacy/)
 
 ## Bärradar (17 svenska bärarter)
+- **Status & App Store:** Släppt på App Store för iPhone & Apple Watch (Apple ID `6850561445`) — [Ladda ner Bärradar på App Store]({BAR_APP_STORE_URL}) · [Redirect]({DOMAIN}/r/bar-appstore)
 - **Huvudsida & katalog:** [Bärradar]({DOMAIN}/bar/) · [Alla 17 bärarter]({DOMAIN}/bar/arter/) · [Bärkorgar per län]({DOMAIN}/bar/korgar/)
 - **Prismodell (StoreKit 2, inga abonnemang):** 3 gratisarter ingår alltid (Blåbär, Nypon, Kråkbär). Enskild bärart 39 kr, 4 temakorgar 69–99 kr (Bryn, backe & höstskörd 69 kr, Skogens klassiker 79 kr, Kust & södra snår 89 kr, Myr & nordiskt guld 99 kr), Alla 17 bärarter permanent 249 kr, Årskort Pro 2027 {"Early Bird 139 kr t.o.m. 31 maj (ord. 179 kr fr.o.m. 1 juni, engångsköp utan automatisk förnyelse, inkl. 5×5 km offlinekarta samt Hjortron & Åkerbär)" if get_barradar_pricing()["earlyBirdActive"] else "179 kr (engångsköp utan automatisk förnyelse, inkl. 5×5 km offlinekarta samt Hjortron & Åkerbär)"}.
 - **Undersidor:** [Bär per län (21 län)]({DOMAIN}/bar/lan/) · [Guider om bär & GDD5]({DOMAIN}/bar/guider/) · [Förväxlingspar för bär]({DOMAIN}/bar/forvaxling/) · [Säsongskalender (PDF)]({DOMAIN}/bar/sasongskalender/) · [Bärordlista]({DOMAIN}/bar/ordlista/) · [FAQ Bärradar]({DOMAIN}/bar/faq/) · [Jämför bärappar]({DOMAIN}/bar/jamforelse/)

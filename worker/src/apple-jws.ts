@@ -401,13 +401,14 @@ interface RawJwsTxMeta {
   storefront: string | null;
   txType: string | null;
   ownershipType: string | null;
+  offerDiscountType: string | null;
 }
 
 function decodeVerifiedJwsMeta(jws: string): RawJwsTxMeta {
   try {
     const parts = jws.split(".");
     if (parts.length !== 3) {
-      return { bundleId: null, purchaseDate: null, priceMilli: null, currency: null, storefront: null, txType: null, ownershipType: null };
+      return { bundleId: null, purchaseDate: null, priceMilli: null, currency: null, storefront: null, txType: null, ownershipType: null, offerDiscountType: null };
     }
     const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
     const pad = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
@@ -420,9 +421,10 @@ function decodeVerifiedJwsMeta(jws: string): RawJwsTxMeta {
       storefront: typeof raw.storefront === "string" ? raw.storefront : null,
       txType: typeof raw.type === "string" ? raw.type : null,
       ownershipType: typeof raw.inAppOwnershipType === "string" ? raw.inAppOwnershipType : null,
+      offerDiscountType: typeof raw.offerDiscountType === "string" ? raw.offerDiscountType : null,
     };
   } catch {
-    return { bundleId: null, purchaseDate: null, priceMilli: null, currency: null, storefront: null, txType: null, ownershipType: null };
+    return { bundleId: null, purchaseDate: null, priceMilli: null, currency: null, storefront: null, txType: null, ownershipType: null, offerDiscountType: null };
   }
 }
 
@@ -481,11 +483,92 @@ export async function handleVerifyReceipt(
     species?: string;
     transactions?: Array<{ jws?: string; species?: string }>;
     ents?: string[];
+    claimSingleCreditSpecies?: string;
   } | null;
 
   const device = String(body?.device ?? "").trim();
   if (!device) {
     return Response.json({ ok: false, error: "device krävs" }, { status: 400, headers: securityHeaders });
+  }
+
+  if (typeof body?.claimSingleCreditSpecies === "string" && body.claimSingleCreditSpecies.trim()) {
+    await ensureVerifiedTxSchema(env);
+    const appId = (env.APP_ID || "svampradar").trim();
+    const nowMs = Date.now();
+    const rawSp = body.claimSingleCreditSpecies.trim().toLowerCase().replace(/[^a-z0-9-]/g, "");
+    let chosenSlug = rawSp;
+    if (appId === "barradar") {
+      if (!chosenSlug || !VALID_BERRY_SPECIES.has(chosenSlug)) {
+        return Response.json(
+          { ok: false, error: "invalid_single_species", message: "Välj en giltig bärart i listan." },
+          { status: 400, headers: securityHeaders },
+        );
+      }
+    } else {
+      chosenSlug = chosenSlug === "goliatmusseron" ? "jattemusseron" : chosenSlug;
+      if (!chosenSlug || chosenSlug === "jattemusseron") {
+        return Response.json(
+          { ok: false, error: "invalid_single_species", message: "Välj en giltig svampart i listan." },
+          { status: 400, headers: securityHeaders },
+        );
+      }
+    }
+
+    const currentEnts = new Set<string>(await getEnts(env, device));
+    if (currentEnts.has(`species:${chosenSlug}`) || currentEnts.has(`reward:${chosenSlug}`)) {
+      return Response.json(
+        { ok: false, error: "already_unlocked", message: "Den valda arten är redan upplåst på din enhet." },
+        { status: 400, headers: securityHeaders },
+      );
+    }
+
+    let creditRow = await env.DB.prepare(
+      "SELECT transaction_id, entitlement FROM verified_transactions WHERE app_id = ?1 AND device = ?2 AND entitlement LIKE 'credit:single:%' ORDER BY verified_at ASC LIMIT 1"
+    ).bind(appId, device).first<{ transaction_id: string; entitlement: string }>();
+
+    if (!creditRow) {
+      const localCredit = [...currentEnts].find((e) => e.startsWith("credit:single:"));
+      if (localCredit) {
+        const txIdFromEnt = localCredit.slice("credit:single:".length);
+        creditRow = await env.DB.prepare(
+          "SELECT transaction_id, entitlement FROM verified_transactions WHERE app_id = ?1 AND transaction_id = ?2 AND entitlement LIKE 'credit:single:%' LIMIT 1"
+        ).bind(appId, txIdFromEnt).first<{ transaction_id: string; entitlement: string }>();
+      }
+    }
+
+    if (!creditRow) {
+      return Response.json(
+        { ok: false, error: "no_single_credit", message: "Ingen outnyttjad gåvokredit hittades. Tryck gärna på Återställ köp längst ner i Affär." },
+        { status: 404, headers: securityHeaders },
+      );
+    }
+
+    const newEnt = `species:${chosenSlug}`;
+    const claimUpd = await env.DB.prepare(
+      "UPDATE verified_transactions SET entitlement = ?1, device = ?2, verified_at = ?3 WHERE app_id = ?4 AND transaction_id = ?5 AND entitlement LIKE 'credit:single:%'"
+    ).bind(newEnt, device, nowMs, appId, creditRow.transaction_id).run() as { meta?: { changes?: number } };
+
+    if (!(claimUpd?.meta?.changes)) {
+      return Response.json(
+        { ok: false, error: "credit_already_used", message: "Gåvokrediten har redan använts." },
+        { status: 409, headers: securityHeaders },
+      );
+    }
+
+    await env.DB.prepare(
+      "UPDATE purchase_log SET entitlement = ?1, last_verified_at = ?2 WHERE app_id = ?3 AND transaction_id = ?4"
+    ).bind(newEnt, nowMs, appId, creditRow.transaction_id).run().catch(() => {});
+
+    currentEnts.delete(creditRow.entitlement);
+    currentEnts.delete(`credit:single:${creditRow.transaction_id}`);
+    currentEnts.add(newEnt);
+    const nextEnts = [...currentEnts];
+    await setEnts(env, device, nextEnts);
+
+    return Response.json(
+      { ok: true, claimedSpecies: chosenSlug, entitlement: newEnt, entitlements: nextEnts },
+      { headers: { ...securityHeaders, "Cache-Control": "no-store" } },
+    );
   }
 
   // Dev-fallback endast när ALLOW_QUERY_ENTS === "1" och ingen JWS skickats
@@ -536,33 +619,32 @@ export async function handleVerifyReceipt(
     let entitlement = tx.productId;
 
     if (tx.productId === "single.species" || (appId === "barradar" && tx.productId === "barradar.enskild_art")) {
-      // Kontrollera om denna transactionId redan är bunden till en art i D1
       const existing = await env.DB.prepare(
         "SELECT entitlement FROM verified_transactions WHERE app_id = ?1 AND (transaction_id = ?2 OR original_transaction_id = ?3) LIMIT 1"
       )
         .bind(appId, tx.transactionId, tx.originalTransactionId)
         .first<{ entitlement: string }>();
 
-      if (existing?.entitlement) {
+      const rawCandidate = String(item.species || "").trim().toLowerCase().replace(/[^a-z0-9-]/g, "");
+
+      if (existing?.entitlement && existing.entitlement.startsWith("species:")) {
         entitlement = existing.entitlement;
+        currentEnts.delete(`credit:single:${tx.transactionId}`);
+      } else if (!rawCandidate) {
+        entitlement = existing?.entitlement?.startsWith("credit:single:")
+          ? existing.entitlement
+          : `credit:single:${tx.transactionId}`;
       } else if (appId === "barradar") {
-        const cleanBerry = String(item.species || "")
-          .trim()
-          .toLowerCase()
-          .replace(/[^a-z0-9-]/g, "");
-        if (!cleanBerry || !VALID_BERRY_SPECIES.has(cleanBerry)) {
+        if (!VALID_BERRY_SPECIES.has(rawCandidate)) {
           return Response.json(
             { ok: false, error: "invalid_single_species", message: "Giltig bärart krävs för barradar.enskild_art." },
             { status: 400, headers: securityHeaders },
           );
         }
-        entitlement = `species:${cleanBerry}`;
+        entitlement = `species:${rawCandidate}`;
+        currentEnts.delete(`credit:single:${tx.transactionId}`);
       } else {
-        const cleanSpecies = String(item.species || "")
-          .trim()
-          .toLowerCase()
-          .replace(/[^a-z0-9-]/g, "");
-        const canonical = cleanSpecies === "goliatmusseron" ? "jattemusseron" : cleanSpecies;
+        const canonical = rawCandidate === "goliatmusseron" ? "jattemusseron" : rawCandidate;
         if (!canonical || canonical === "jattemusseron") {
           return Response.json(
             { ok: false, error: "invalid_single_species", message: "Giltig art krävs för single.species." },
@@ -570,13 +652,14 @@ export async function handleVerifyReceipt(
           );
         }
         entitlement = `species:${canonical}`;
+        currentEnts.delete(`credit:single:${tx.transactionId}`);
       }
     }
 
     await env.DB.prepare(
       `INSERT INTO verified_transactions (app_id, transaction_id, original_transaction_id, device, product_id, entitlement, environment, expires_at, verified_at)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-       ON CONFLICT(app_id, transaction_id) DO UPDATE SET device = excluded.device, expires_at = excluded.expires_at, verified_at = excluded.verified_at`
+       ON CONFLICT(app_id, transaction_id) DO UPDATE SET device = excluded.device, entitlement = excluded.entitlement, expires_at = excluded.expires_at, verified_at = excluded.verified_at`
     )
       .bind(
         appId,
@@ -594,6 +677,12 @@ export async function handleVerifyReceipt(
     const rawMeta = decodeVerifiedJwsMeta(item.jws);
     const resolvedBundleId = rawMeta.bundleId || env.APP_BUNDLE_ID || `se.naturradar.${appId}`;
     const catalogPriceSek = (() => {
+      if (
+        (typeof rawMeta.priceMilli === "number" && Number.isFinite(rawMeta.priceMilli) && rawMeta.priceMilli === 0) ||
+        rawMeta.offerDiscountType === "FREE"
+      ) {
+        return 0;
+      }
       if (rawMeta.currency === "SEK" && typeof rawMeta.priceMilli === "number" && Number.isFinite(rawMeta.priceMilli) && rawMeta.priceMilli >= 0) {
         return Math.round(rawMeta.priceMilli / 1000);
       }
@@ -636,6 +725,7 @@ export async function handleVerifyReceipt(
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17, 1)
          ON CONFLICT(app_id, transaction_id) DO UPDATE SET
            device = excluded.device,
+           entitlement = excluded.entitlement,
            catalog_price_sek = COALESCE(purchase_log.catalog_price_sek, excluded.catalog_price_sek),
            apple_price_milli = COALESCE(purchase_log.apple_price_milli, excluded.apple_price_milli),
            currency = COALESCE(purchase_log.currency, excluded.currency),

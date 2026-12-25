@@ -850,6 +850,155 @@ export async function loadLiveWeatherCells(env: Env): Promise<LiveWeatherCell[]>
   return live?.cells ?? [];
 }
 
+function approxSwedenElevationM(lat: number, lon: number): number {
+  const ridgeLon = 12.2 + Math.max(0, lat - 61.0) * 0.82;
+  const dRidge = (lon - ridgeLon) * Math.cos((lat * Math.PI) / 180);
+  let elev = 0;
+  if (lat >= 60.8) {
+    const northBoost = Math.min(1.25, 0.72 + (lat - 60.8) * 0.075);
+    const mtn = 980 * northBoost * Math.exp(-(dRidge * dRidge) / 1.35);
+    const inland = dRidge > 0 ? Math.max(0, 410 - dRidge * 78) : 520;
+    elev = Math.max(elev, mtn + inland * 0.45);
+  }
+  const dSmLat = lat - 57.45, dSmLon = (lon - 14.55) * 0.62;
+  elev = Math.max(elev, 295 * Math.exp(-(dSmLat * dSmLat + dSmLon * dSmLon) / 0.72));
+  const dBgLat = lat - 60.55, dBgLon = (lon - 14.55) * 0.58;
+  elev = Math.max(elev, 285 * Math.exp(-(dBgLat * dBgLat + dBgLon * dBgLon) / 0.95));
+  const eastCoastLon = lat < 59.5 ? 16.6 + (lat - 56.0) * 0.55 : 17.6 + Math.max(0, lat - 60.0) * 0.72;
+  if (lon >= eastCoastLon - 0.8) {
+    const cFrac = Math.min(1, Math.max(0, (lon - (eastCoastLon - 0.8)) / 1.1));
+    elev *= 1 - 0.78 * cFrac;
+  }
+  if (lat <= 56.3) elev *= 0.35;
+  return Math.max(0, Math.min(1350, elev));
+}
+
+function normalTempForDoy(lat: number, elevM: number, doy: number): number {
+  const meanAnnual = 8.4 - (lat - 55.2) * 0.72 - elevM * 0.0055;
+  const amp = 10.6 + (lat - 55.2) * 0.34;
+  const phase = ((doy - 202) / 365) * 2 * Math.PI;
+  return meanAnnual + amp * Math.cos(phase);
+}
+
+export async function buildOrLoadGdd5Grid(env: Env, isStatic = false): Promise<Record<string, unknown>> {
+  const cells = await loadLiveWeatherCells(env);
+  const now = new Date();
+  const startUtc = Date.UTC(now.getUTCFullYear(), 0, 1);
+  const doy = Math.floor((now.getTime() - startUtc) / 86_400_000) + 1;
+  const W = 72, H = 90;
+  const gdd5: number[] = new Array(W * H);
+  const rateTenths: number[] = new Array(W * H);
+
+  const CW = 18, CH = 24;
+  const anomGrid = new Float32Array(CW * CH);
+  const rateGrid = new Float32Array(CW * CH);
+  let rateSum = 0, rateCnt = 0;
+
+  for (let cy = 0; cy < CH; cy++) {
+    const lat = BOUNDS.maxLat - ((cy + 0.5) / CH) * (BOUNDS.maxLat - BOUNDS.minLat);
+    for (let cx = 0; cx < CW; cx++) {
+      const lon = BOUNDS.minLon + ((cx + 0.5) / CW) * (BOUNDS.maxLon - BOUNDS.minLon);
+      const elev = approxSwedenElevationM(lat, lon);
+      const wx = cells.length ? sampleLiveWeather(cells, lat, lon) : null;
+      const tNorm = normalTempForDoy(lat, elev, doy);
+      const tObs = wx?.tempMean7d ?? tNorm;
+      const anom = Math.max(-5.5, Math.min(5.5, tObs - tNorm));
+      const dailyGdd = Math.max(0, tObs - 5.0);
+      anomGrid[cy * CW + cx] = anom;
+      rateGrid[cy * CW + cx] = dailyGdd;
+      if (lat >= 55.5 && lat <= 67.5 && lon >= 11.5 && lon <= 22.5) {
+        rateSum += dailyGdd;
+        rateCnt++;
+      }
+    }
+  }
+
+  const sampleCoarse = (grid: Float32Array, u: number, v: number): number => {
+    const fx = Math.max(0, Math.min(CW - 1, u * (CW - 1)));
+    const fy = Math.max(0, Math.min(CH - 1, v * (CH - 1)));
+    const x0 = Math.floor(fx), y0 = Math.floor(fy);
+    const x1 = Math.min(CW - 1, x0 + 1), y1 = Math.min(CH - 1, y0 + 1);
+    const tx = fx - x0, ty = fy - y0;
+    const v00 = grid[y0 * CW + x0], v10 = grid[y0 * CW + x1];
+    const v01 = grid[y1 * CW + x0], v11 = grid[y1 * CW + x1];
+    return (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
+  };
+
+  let gddSum = 0, gddCnt = 0;
+
+  for (let y = 0; y < H; y++) {
+    const v = (y + 0.5) / H;
+    const lat = BOUNDS.maxLat - v * (BOUNDS.maxLat - BOUNDS.minLat);
+    for (let x = 0; x < W; x++) {
+      const u = (x + 0.5) / W;
+      const lon = BOUNDS.minLon + u * (BOUNDS.maxLon - BOUNDS.minLon);
+      const elev = approxSwedenElevationM(lat, lon);
+      const coastBonus = lon > 16.0 && lat > 59.5 ? Math.min(75, Math.max(0, (lon - 16.0) * 18)) : 0;
+      const annualSea = 1765 - Math.max(0, lat - 55.2) * 88.5 + coastBonus;
+      const annualPot = Math.max(170, annualSea - 1.15 * elev);
+
+      let val: number;
+      const liveRate = isStatic ? 9.5 : sampleCoarse(rateGrid, u, v);
+      const anom = isStatic ? 0 : sampleCoarse(anomGrid, u, v);
+      if (isStatic) {
+        val = annualPot;
+      } else {
+        const doyStart = 80 + Math.max(0, lat - 55.2) * 3.1 + elev * 0.024;
+        const doyEnd = 306 - Math.max(0, lat - 55.2) * 2.15 - elev * 0.018;
+        const tNormNow = normalTempForDoy(lat, elev, doy);
+        const tEstNow = tNormNow + anom;
+        const winterFloor = -Math.round(
+          35 + Math.max(0, 5.0 - tEstNow) * 11.5 + Math.max(0, lat - 55.2) * 5.5 + elev * 0.07
+        );
+        if (doy <= doyStart) {
+          const daysToSpring = doyStart - doy;
+          const thawFrac = Math.min(1, daysToSpring / 42.0);
+          val = Math.min(0, winterFloor * thawFrac + Math.max(0, tEstNow - 5.0) * 3.0);
+        } else if (doy <= doyEnd) {
+          const t = (doy - doyStart) / Math.max(15, doyEnd - doyStart);
+          const prog = 0.5 - 0.5 * Math.cos(t * Math.PI);
+          const anomShift = prog > 0.02 && prog < 0.99 ? anom * 13.5 : anom * 4.0;
+          val = Math.max(0, annualPot * prog + anomShift);
+        } else {
+          const daysAfter = doy - doyEnd;
+          const coldPerDay = 28.0 + Math.max(0, 5.0 - tEstNow) * 3.2;
+          const cooled = annualPot - daysAfter * coldPerDay;
+          val = Math.max(winterFloor, cooled);
+        }
+      }
+      const idxCell = y * W + x;
+      const rounded = Math.round(val);
+      gdd5[idxCell] = rounded;
+      rateTenths[idxCell] = Math.round(Math.min(18, Math.max(0, liveRate)) * 10);
+      if (lat >= 55.5 && lat <= 67.5 && lon >= 11.5 && lon <= 22.5) {
+        gddSum += rounded;
+        gddCnt++;
+      }
+    }
+  }
+
+  const meanDailyRate = rateCnt > 0 ? Number((rateSum / rateCnt).toFixed(2)) : 0;
+  const meanGdd5 = gddCnt > 0 ? Math.round(gddSum / gddCnt) : 0;
+  const isWinterDormant = !isStatic && (meanDailyRate < 1.2 || meanGdd5 <= 0);
+
+  return {
+    version: 2,
+    updatedAt: now.toISOString(),
+    asOf: dayOf(now),
+    mode: isStatic ? "habitat" : "live",
+    w: W,
+    h: H,
+    bounds: [BOUNDS.minLon, BOUNDS.minLat, BOUNDS.maxLon, BOUNDS.maxLat],
+    meanDailyRate,
+    meanGdd5,
+    refSeasonRate: 9.5,
+    isWinterDormant,
+    attribution: "Temperatur & GDD5: SMHI öppna data (Metobs), CC BY 4.0 — © SMHI",
+    gdd5,
+    rate: rateTenths,
+  };
+}
+
 function rainForAnalogWindow(wx: WeatherSnapshot, winDays: number): number | null {
   if (winDays <= 14 && wx.rain14 !== null) return wx.rain14;
   if (winDays <= 21) {
